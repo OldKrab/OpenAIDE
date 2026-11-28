@@ -54,6 +54,7 @@ export function applyAppServerReplica(
     terminals: undefined,
     taskInputs: initial.taskInputs,
     chatPages: initial.chatPages,
+    subagentChats: initial.subagentChats,
     toolDetails: initial.toolDetails,
     settings: initial.settings,
     newTask: initial.newTask,

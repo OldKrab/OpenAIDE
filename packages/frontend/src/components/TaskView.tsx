@@ -20,7 +20,13 @@ import { composerAvailability, composerCanSubmit } from "./composerAvailability"
 import { TaskHeader } from "./TaskHeader";
 import type { DesktopWindowCapability } from "../services/frontendShell";
 import { scrollTopAfterPrependedContent } from "./TaskViewModel";
-import { taskBackgroundWork, taskTurnOpen, taskWorkingStatusLabel, workspaceLabel } from "./taskSurfaceHelpers";
+import {
+  subagentChatStatus,
+  taskBackgroundWork,
+  taskTurnOpen,
+  taskWorkingStatusLabel,
+  workspaceLabel,
+} from "./taskSurfaceHelpers";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import {
   permissionResponseForMessage,
@@ -35,7 +41,10 @@ import type { AgentOption } from "../state/composerOptions";
 import { AgentRecoveryPanel, taskAgentRecovery, type AgentRecoveryActions } from "./AgentRecovery";
 import type { AgentIconLookup } from "./AgentIcon";
 import { useReturnToMainHistory } from "./useReturnToMainHistory";
-import { useTaskHistoryView } from "./useTaskHistoryView";
+import { useHistoryUpdatedNotice } from "./useHistoryUpdatedNotice";
+import { useTaskHistoryView, type OpenSubagentChat } from "./useTaskHistoryView";
+import { chatKey } from "../state/store";
+import { ToolDetailTelemetryProvider, type ToolDetailUnavailableEvent } from "./toolDetailTelemetry";
 import { AgentFileOpenContext } from "./agentFileOpen";
 import { ExistingFileReferencesContext, existingFileReferencesFor } from "./existingFileReferences";
 import { ProjectFilesButton } from "./ProjectFilesButton";
@@ -46,7 +55,8 @@ import { useFileSearchShortcuts } from "./useFileSearchShortcuts";
 import { useTaskProjectFiles } from "./useTaskProjectFiles";
 import { ComposerWithContextUsage } from "./ContextUsageIndicator";
 import { keepTextEntryFocusOnBlankTap } from "./mobileComposerBehavior";
-import { AgentPlanView, resetAgentPlanDisclosure } from "./AgentPlan";
+import { AgentPlanView } from "./AgentPlan";
+import { usePlanDrawerAnnouncement } from "./usePlanDrawerAnnouncement";
 import { TaskMessageQueueView } from "./TaskMessageQueue";
 import { buildTaskChatTimelineRows, TaskChatTimeline } from "./TaskChatTimeline";
 import { useChatMessageReveal } from "./useChatMessageReveal";
@@ -88,6 +98,7 @@ export function TaskView({
   backendReady,
   taskMutationReady = backendReady,
   chatPageState,
+  chatPages,
   desktopWindow,
   intents,
   onCancel,
@@ -105,6 +116,8 @@ export function TaskView({
   onLoadToolImagePreview,
   onManageWorktrees,
   onOpenProjectSettings,
+  onSubscribeSubagentChat,
+  onToolDetailUnavailable,
   onSubscribeToolDetail,
   onPermissionRespond,
   onQuestionRespond,
@@ -128,7 +141,9 @@ export function TaskView({
   permissionResponses,
   planDrawerOpen = false,
   liveTextPresentation,
+  liveTextPresentations,
   questionResponses = {},
+  subagentChats,
   startupConfigOptions,
   snapshot,
   savedScrollState,
@@ -148,6 +163,8 @@ export function TaskView({
   backendReady: boolean;
   taskMutationReady?: boolean;
   chatPageState: AppState["chatPages"][string] | undefined;
+  /** Earlier-page state by `chatKey`; holds the open Subagent's alongside the Task's. */
+  chatPages?: AppState["chatPages"];
   desktopWindow?: DesktopWindowCapability;
   intents: TaskViewIntents;
   onCancel: () => void;
@@ -162,11 +179,14 @@ export function TaskView({
   headerOverflowTarget?: HTMLElement | null;
   /** The Task's Project and its worktrees, from which the selectable workspaces are listed. */
   projectFiles?: Pick<Parameters<typeof useTaskProjectFiles>[0], "project" | "repository">;
-  onLoadChatPage: (beforeCursor: string) => number | undefined;
+  onLoadChatPage: (beforeCursor: string, subagentId?: string) => number | undefined;
   onLoadComposerHistory?: () => Promise<string[]>;
   onLoadToolImagePreview?: (artifactId: string) => Promise<ToolImagePreview | undefined>;
   onManageWorktrees?: (projectId: string) => void;
   onOpenProjectSettings?: () => void;
+  /** Keeps a Subagent's Chat in the app store while it is open; returns the stop function. */
+  onSubscribeSubagentChat?: (subagentId: string) => () => void;
+  onToolDetailUnavailable?: (event: ToolDetailUnavailableEvent) => void;
   onSubscribeToolDetail: (artifactId: string) => () => void;
   onPermissionRespond: (
     requestId: string,
@@ -193,7 +213,11 @@ export function TaskView({
   permissionResponses: AppState["permissionResponses"];
   planDrawerOpen?: boolean;
   liveTextPresentation?: TaskLiveTextPresentation;
+  /** Live-text signals by `chatKey`; holds the open Subagent's alongside the Task's. */
+  liveTextPresentations?: AppState["taskLiveTextPresentation"];
   questionResponses?: AppState["questionResponses"];
+  /** Open Subagent Chats by `chatKey`. */
+  subagentChats?: AppState["subagentChats"];
   startupConfigOptions?: ConfigOptionsCatalog;
   snapshot: TaskSnapshot;
   savedScrollState?: TaskChatScrollState;
@@ -221,17 +245,28 @@ export function TaskView({
   );
   const taskAgent = agents?.find((agent) => agent.id === snapshot.task.agent_id);
   const activeAgentIcon = agentIcons?.[snapshot.task.agent_id] ?? taskAgent?.icon;
+  const subscribeSubagentChat = useCurrentCallback(onSubscribeSubagentChat ?? noSubagentChatSubscription);
   const subagents = useSubagentSessions({
     connection: subagentConnection,
     enabled: backendReady,
+    subscribeChat: subscribeSubagentChat,
     taskId: snapshot.task.task_id,
   });
+  const openSubagentKey = subagents.selectedSubagentId
+    ? chatKey(snapshot.task.task_id, subagents.selectedSubagentId)
+    : undefined;
+  const openSubagentChat = openSubagentKey ? subagentChats?.[openSubagentKey] : undefined;
+  const openSubagentPage = openSubagentKey ? chatPages?.[openSubagentKey] : undefined;
+  const openSubagent = useMemo<OpenSubagentChat | undefined>(
+    () => openSubagentKey ? { chat: openSubagentChat, page: openSubagentPage } : undefined,
+    [openSubagentChat, openSubagentKey, openSubagentPage],
+  );
   // An Agent with no subagent history has nothing to navigate, so the header shows the Agent
   // identity (its configured icon) instead of an empty navigator.
   const subagentEntries = subagents.catalog?.entries ?? [];
   const runningSubagentCount = subagentEntries.filter(({ status }) => status === "running").length;
   useReturnToMainHistory(subagents.selectedSubagentId, subagents.selectSubagent);
-  const { chat, visiblePlan } = useTaskHistoryView({ chatPageState, snapshot, subagents });
+  const { chat, visiblePlan } = useTaskHistoryView({ chatPageState, snapshot, subagent: openSubagent });
   const chatItems = useMemo(() => [
     ...chat.items,
     ...snapshot.active_requests,
@@ -315,75 +350,30 @@ export function TaskView({
   const composerEmpty = taskInput.prompt.length === 0 && taskInput.context.length === 0;
   const completedPlanSteps = visiblePlan?.entries.filter((entry) => entry.status === "completed").length ?? 0;
   const taskConfigOptions = startupConfigOptions ?? snapshot.agent_config;
-  const [showHistoryUpdated, setShowHistoryUpdated] = useState(false);
   const [reloadPending, setReloadPending] = useState(false);
   const [reloadError, setReloadError] = useState<string>();
-  const historyUpdateKey = `${snapshot.task.task_id}:${snapshot.history_sync.generation}`;
-  const initialHistoryUpdateKey = snapshot.history_sync.state === "updated"
-    ? historyUpdateKey
-    : undefined;
-  // A terminal state in the opening baseline describes earlier work. Only a transition
-  // observed by this mounted Task surface should interrupt the live status with a notice.
-  const announcedHistoryUpdate = useRef<string | undefined>(initialHistoryUpdateKey);
-  const observedHistoryTask = useRef(snapshot.task.task_id);
-  useEffect(() => {
-    if (observedHistoryTask.current !== snapshot.task.task_id) {
-      observedHistoryTask.current = snapshot.task.task_id;
-      announcedHistoryUpdate.current = snapshot.history_sync.state === "updated"
-        ? historyUpdateKey
-        : undefined;
-      setShowHistoryUpdated(false);
-      return undefined;
-    }
-    if (snapshot.history_sync.state !== "updated") {
-      setShowHistoryUpdated(false);
-      return undefined;
-    }
-    if (announcedHistoryUpdate.current === historyUpdateKey) {
-      setShowHistoryUpdated(false);
-      return undefined;
-    }
-    announcedHistoryUpdate.current = historyUpdateKey;
-    setShowHistoryUpdated(true);
-    const timer = window.setTimeout(() => setShowHistoryUpdated(false), 2_000);
-    return () => window.clearTimeout(timer);
-  }, [snapshot.history_sync.generation, snapshot.history_sync.state, snapshot.task.task_id]);
+  const showCurrentHistoryUpdated = useHistoryUpdatedNotice(snapshot);
   useEffect(() => {
     if (snapshot.history_sync.state !== "reloadAvailable") {
       setReloadPending(false);
       setReloadError(undefined);
     }
   }, [snapshot.history_sync.state]);
-  const seenPlanForTask = useRef({
-    hasPlan: Boolean(visiblePlan),
-    taskId: snapshot.task.task_id,
-  });
-  useEffect(() => {
-    if (!visiblePlan) {
-      resetAgentPlanDisclosure(snapshot.task.task_id);
-      resetAgentPlanDisclosure(`${snapshot.task.task_id}:column`);
-      resetAgentPlanDisclosure(`${snapshot.task.task_id}:drawer`);
-    }
-  }, [visiblePlan, snapshot.task.task_id]);
-  useEffect(() => {
-    const seen = seenPlanForTask.current;
-    const hasPlan = Boolean(visiblePlan);
-    if (seen.taskId !== snapshot.task.task_id) {
-      seen.taskId = snapshot.task.task_id;
-      seen.hasPlan = hasPlan;
-      return;
-    }
-    if (hasPlan && !seen.hasPlan) onPlanDrawerOpenChange?.(true);
-    seen.hasPlan = hasPlan;
-  }, [onPlanDrawerOpenChange, visiblePlan, snapshot.task.task_id]);
-  const showCurrentHistoryUpdated = showHistoryUpdated
-    && announcedHistoryUpdate.current === historyUpdateKey;
+  usePlanDrawerAnnouncement(visiblePlan, snapshot.task.task_id, onPlanDrawerOpenChange);
+  // The footer describes the Chat on screen: the Task's own, or the open Subagent's, which has
+  // its own status and working time (the catalog entry) rather than borrowing the Task's.
+  const chatStatus = subagents.selected ? subagentChatStatus(subagents.selected.status) : snapshot.task.status;
+  const subagentLoading = subagents.selected !== undefined
+    && openSubagentChat?.window === undefined
+    && openSubagentChat?.error === undefined;
   const timelineStatusLabel = subagents.selected
-    ? subagents.history === undefined
+    ? subagentLoading
       ? "Loading subagent history"
-      : subagents.history.availability === "waitingForActivity"
+      : openSubagentChat?.availability === "waitingForActivity"
         ? "Waiting for subagent activity"
-        : undefined
+        : openSubagentChat?.error !== undefined
+          ? undefined
+          : taskWorkingStatusLabel(chatItems, chatStatus, false)
     : taskWorkingStatusLabel(
       chatItems,
       snapshot.task.status,
@@ -392,12 +382,14 @@ export function TaskView({
         ? { state: "idle", generation: snapshot.history_sync.generation }
         : snapshot.history_sync,
     );
-  const timelineStatusKind = showCurrentHistoryUpdated && snapshot.history_sync.state === "updated"
-    ? "notice"
+  const timelineStatusKind = subagents.selected
+    ? "progress"
+    : showCurrentHistoryUpdated && snapshot.history_sync.state === "updated"
+      ? "notice"
       : snapshot.task.status === "waiting"
-      ? "blocked"
-    : "progress";
-  const workingStartedAt = snapshot.active_turn_started_at;
+        ? "blocked"
+        : "progress";
+  const workingStartedAt = subagents.selected ? subagents.selected.runningSince ?? undefined : snapshot.active_turn_started_at;
   const backgroundWork = taskBackgroundWork(snapshot, Boolean(subagents.selected) || archived);
   const showBackgroundWork = backgroundWork.shown;
   const timelineRows = useMemo(
@@ -435,6 +427,14 @@ export function TaskView({
     workspaceLabel: workspaceLabel(snapshot.task.workspace_root),
   };
   const loadChatPage = useCurrentCallback(onLoadChatPage);
+  const openSubagentId = subagents.selectedSubagentId;
+  // One earlier-page path for both Chats; a Subagent's differs only by the id it names.
+  const loadEarlierChat = useCallback(
+    (beforeCursor: string) => (
+      openSubagentId ? loadChatPage(beforeCursor, openSubagentId) : loadChatPage(beforeCursor)
+    ),
+    [loadChatPage, openSubagentId],
+  );
   const scrollTaskId = subagents.selected
     ? `${snapshot.task.task_id}:${subagents.selected.subagentId}`
     : snapshot.task.task_id;
@@ -446,7 +446,7 @@ export function TaskView({
       : snapshot.history_sync.state,
     itemKeys: timelineRowKeys,
     latestMessageKey: chatItems.at(-1)?.message_id,
-    onLoadEarlier: subagents.selected ? subagents.loadEarlier : loadChatPage,
+    onLoadEarlier: loadEarlierChat,
     onScrollState: subagents.selected ? discardSubagentScroll : intents.recordScroll,
     pendingPrepend: chat.pending,
     savedScrollState: subagents.selected ? undefined : savedScrollState,
@@ -581,10 +581,14 @@ export function TaskView({
               onDismiss={onClosePlan}
               plan={visiblePlan}
               taskId={`${snapshot.task.task_id}:column`}
-              taskStatus={snapshot.task.status}
+              taskStatus={chatStatus}
             />
           </aside>
         ) : null}
+        <ToolDetailTelemetryProvider
+          onUnavailable={onToolDetailUnavailable}
+          scope={subagents.selected ? "subagent" : "main"}
+        >
         <TaskChatTimeline
           archived={archived}
           canRestoreTask={onRestoreTask !== undefined}
@@ -594,8 +598,8 @@ export function TaskView({
           headerActionsTarget={overflowTarget}
           commandCatalog={snapshot.agent_commands}
           items={chatItems}
-          liveTextPresentation={subagents.selected ? subagents.liveTextPresentation : liveTextPresentation}
-          onLoadChatPage={loadChatPage}
+          liveTextPresentation={openSubagentKey ? liveTextPresentations?.[openSubagentKey] : liveTextPresentation}
+          onLoadChatPage={loadEarlierChat}
           onLoadToolImagePreview={loadToolImagePreview}
           onOpenSubagent={subagents.selectSubagent}
           onPermissionRespond={respondToPermission}
@@ -607,7 +611,7 @@ export function TaskView({
           questionResponses={questionResponses}
           rows={timelineRows}
           taskId={snapshot.task.task_id}
-          taskStatus={snapshot.task.status}
+          taskStatus={chatStatus}
           toolDetails={toolDetails}
           timelineStatusKind={timelineStatusKind}
           timelineStatusLabel={timelineStatusLabel}
@@ -615,7 +619,9 @@ export function TaskView({
           backgroundCommands={backgroundWork.commands}
           runningSubagentCount={runningSubagentCount}
           onStopBackgroundCommand={backendReady ? onStopBackgroundCommand : undefined}
+          onRetryChat={openSubagentChat?.error !== undefined ? subagents.retryChat : undefined}
         />
+        </ToolDetailTelemetryProvider>
         {backendConnectionState?.status === "unavailable" ? (
           <div className="task-connection-notice" role="status" aria-live="polite">
             <span>Unable to refresh task.</span>
@@ -764,7 +770,7 @@ export function TaskView({
               onHide={() => onPlanDrawerOpenChange?.(false)}
               plan={visiblePlan}
               taskId={`${snapshot.task.task_id}:drawer`}
-              taskStatus={snapshot.task.status}
+              taskStatus={chatStatus}
             />
           </aside>
         </>
@@ -785,6 +791,10 @@ export function TaskView({
  * viewport, so recording its position would replace the place the reader returns to.
  */
 function discardSubagentScroll() {}
+
+function noSubagentChatSubscription() {
+  return () => undefined;
+}
 
 async function unavailableToolImagePreview() {
   return undefined;

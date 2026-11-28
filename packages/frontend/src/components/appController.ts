@@ -102,7 +102,12 @@ export type AppControllerView = {
   };
   primaryTask: {
     chatPageState?: AppState["chatPages"][string];
+    /** Earlier-page state by `chatKey`, which also holds each open Subagent's. */
+    chatPages: AppState["chatPages"];
     liveTextPresentation?: AppState["taskLiveTextPresentation"][string];
+    /** Live-text signals by `chatKey`. */
+    liveTextPresentations: AppState["taskLiveTextPresentation"];
+    subagentChats: AppState["subagentChats"];
     newTask: NewTaskViewState;
     permissionResponses: AppState["permissionResponses"];
     questionResponses: AppState["questionResponses"];
@@ -626,7 +631,10 @@ export function useAppController(options: AppControllerOptions = {}): AppControl
       },
       primaryTask: {
         chatPageState: routedTaskId ? state.chatPages[routedTaskId] : undefined,
+        chatPages: state.chatPages,
         liveTextPresentation: routedTaskId ? state.taskLiveTextPresentation[routedTaskId] : undefined,
+        liveTextPresentations: state.taskLiveTextPresentation,
+        subagentChats: state.subagentChats,
         newTask: {
           newTask: state.newTask,
           preparedTaskInput: preparedTaskId ? state.taskInputs[preparedTaskId] : undefined,

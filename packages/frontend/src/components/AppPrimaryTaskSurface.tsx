@@ -191,6 +191,9 @@ export function AppPrimaryTaskSurface({
           backendConnectionState={controller.backendConnectionState}
           subagentConnection={controller.backendConnection}
           chatPageState={primaryTask.chatPageState}
+          chatPages={primaryTask.chatPages}
+          liveTextPresentations={primaryTask.liveTextPresentations}
+          subagentChats={primaryTask.subagentChats}
           desktopWindow={desktopWindow}
           backendReady={backendReady}
           taskMutationReady={taskMutationReady}
@@ -217,6 +220,8 @@ export function AppPrimaryTaskSurface({
           onLoadToolImagePreview={callbacks.task.loadToolImagePreview}
           onManageWorktrees={workspaceRecovery?.manageWorktrees}
           onOpenProjectSettings={workspaceRecovery?.openProjectSettings}
+          onToolDetailUnavailable={callbacks.task.reportToolDetailUnavailable}
+          onSubscribeSubagentChat={callbacks.task.subscribeSubagentChat}
           onSubscribeToolDetail={callbacks.task.subscribeToolDetail}
           onPermissionRespond={callbacks.task.respondToPermission}
           onPermissionPolicyChange={callbacks.task.setPermissionPolicy}

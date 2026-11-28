@@ -410,7 +410,11 @@ export type SubagentCapabilitiesSnapshot = { cancel?: boolean, close?: boolean, 
 
 export type SubagentDetailSnapshot = { label: string, value: string, };
 
-export type SubagentCatalogEntrySnapshot = { subagentId: SubagentId, parentSubagentId?: SubagentId | null, name: string, delegatedTask: string, status: SubagentStatus, capabilities: SubagentCapabilitiesSnapshot, spawnedOrder: number, historyRevision: number, historyAvailable?: boolean, details?: Array<SubagentDetailSnapshot>, };
+export type SubagentCatalogEntrySnapshot = { subagentId: SubagentId, parentSubagentId?: SubagentId | null, name: string, delegatedTask: string, status: SubagentStatus, capabilities: SubagentCapabilitiesSnapshot, spawnedOrder: number, historyRevision: number, historyAvailable?: boolean,
+/**
+ * When the Subagent last started working; present only while it is running.
+ */
+runningSince?: string | null, details?: Array<SubagentDetailSnapshot>, };
 
 export type SubagentCatalogSnapshot = { taskId: TaskId, revision: number, entries: Array<SubagentCatalogEntrySnapshot>, hasMore?: boolean, };
 

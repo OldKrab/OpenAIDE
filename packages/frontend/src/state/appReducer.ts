@@ -34,7 +34,9 @@ import {
   reconcileTaskSnapshotDependents,
 } from "./taskSnapshotReconciliation";
 import { reduceTaskInteractionState } from "./taskInteractionReducer";
-import type { AppState, NativeSessionsState, NavigationGroupState, TaskChatScrollState, TaskOpenError } from "./store";
+import { applyLiveTextSignal } from "./liveTextState";
+import { reduceSubagentChatState, type SubagentChatAction } from "./subagentChatReducer";
+import { chatKey, type AppState, type NativeSessionsState, NavigationGroupState, TaskChatScrollState, TaskOpenError } from "./store";
 
 export type SnapshotIntent = "open" | "refresh";
 
@@ -88,7 +90,8 @@ type AppActionPayload =
       confirmedPermissionPolicy?: TaskPermissionPolicy;
     }
   | { type: "taskScroll:record"; taskId: string; scrollState: TaskChatScrollState }
-  | { type: "taskChat:liveText"; taskId: string; messageId: string; channel: "agent" | "thought"; eventToken: string }
+  | SubagentChatAction
+  | { type: "taskChat:liveText"; taskId: string; subagentId?: string; messageId: string; channel: "agent" | "thought"; eventToken: string }
   | { type: "prompt"; prompt: string }
   | { type: "newTask:error:clear" }
   | { type: "projects"; projects: ProjectOption[]; initialProjectId?: string }
@@ -171,9 +174,9 @@ type AppActionPayload =
   | { type: "taskOpen:start"; taskId: string }
   | { type: "taskOpen:accepted"; taskId: string }
   | { type: "taskOpen:error"; taskId: string; kind?: TaskOpenError["kind"]; message: string }
-  | { type: "chatPage:start"; taskId: string; requestGeneration: number }
-  | { type: "chatPage:result"; taskId: string; requestGeneration: number; page: MessagePage }
-  | { type: "chatPage:error"; taskId: string; requestGeneration: number; message: string }
+  | { type: "chatPage:start"; taskId: string; subagentId?: string; requestGeneration: number }
+  | { type: "chatPage:result"; taskId: string; subagentId?: string; requestGeneration: number; page: MessagePage }
+  | { type: "chatPage:error"; taskId: string; subagentId?: string; requestGeneration: number; message: string }
   | { type: "toolDetail:start"; taskId: string; artifactId: string }
   | { type: "toolDetail:result"; taskId: string; artifactId: string; details: ActivityToolDetails }
   | { type: "toolDetail:error"; taskId: string; artifactId: string; message: string }
@@ -272,6 +275,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
   const domainState =
     reduceNewTaskState(state, action)
     ?? reduceTaskInteractionState(state, action)
+    ?? reduceSubagentChatState(state, action)
     ?? reduceSettingsState(state, action);
   if (domainState) return domainState;
 
@@ -503,7 +507,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
       if (reconciliation.state === state) {
         const nextState = settleTaskLiveTextPresentation(state, taskId, action.snapshot.task.status);
         return action.liveText
-          ? applyTaskLiveTextPresentation(state, taskId, action.liveText)
+          ? applyLiveTextSignal(state, taskId, action.liveText)
           : nextState;
       }
       const { snapshot } = reconciliation;
@@ -522,7 +526,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
       };
       const presentationState = settleTaskLiveTextPresentation(nextState, taskId, snapshot.task.status);
       return action.liveText
-        ? applyTaskLiveTextPresentation(nextState, taskId, action.liveText)
+        ? applyLiveTextSignal(nextState, taskId, action.liveText)
         : presentationState;
     }
     case "taskScroll:record":
@@ -534,7 +538,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         },
       };
     case "taskChat:liveText":
-      return applyTaskLiveTextPresentation(state, action.taskId, action);
+      return applyLiveTextSignal(state, chatKey(action.taskId, action.subagentId), action);
     case "projects": {
       const currentProject = !state.newTask.workspaceRootsSeededProject && state.newTask.selection.projectId
         ? action.projects.find((project) => project.projectId === state.newTask.selection.projectId)
@@ -637,26 +641,6 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         newTask: abandonNativeSessionOpening(state.newTask),
       };
   }
-}
-
-function applyTaskLiveTextPresentation(
-  state: AppState,
-  taskId: string,
-  signal: { messageId: string; channel: "agent" | "thought"; eventToken: string },
-): AppState {
-  return {
-    ...state,
-    taskLiveTextPresentation: {
-      ...state.taskLiveTextPresentation,
-      [taskId]: {
-        ...state.taskLiveTextPresentation[taskId],
-        [signal.channel]: {
-          messageId: signal.messageId,
-          eventToken: signal.eventToken,
-        },
-      },
-    },
-  };
 }
 
 function settleTaskLiveTextPresentation(

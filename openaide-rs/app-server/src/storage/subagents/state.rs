@@ -384,7 +384,7 @@ fn apply_write(
     let mut persist = !record.history_available;
     record.history_available = true;
     if record.status == SubagentStatusRecord::WaitingForActivity && !opening_only {
-        record.status = SubagentStatusRecord::Running;
+        record.set_status(SubagentStatusRecord::Running);
         persist = true;
     }
     if opening_only && is_terminal(record.status) {
@@ -447,6 +447,7 @@ fn spawn(
         spawned_order: catalog.next_spawn_order,
         history_revision: 0,
         history_available: true,
+        running_since: None,
         details,
     });
     bump_catalog(&mut catalog.revision, batch, true);

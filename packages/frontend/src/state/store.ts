@@ -9,10 +9,12 @@ import type {
   SettingsProjectionAvailability,
   SettingsTabId,
   SkillSettingsRecord,
+  AgentPlan,
   TaskSnapshot,
   TaskSummary,
   ActivityToolDetails,
 } from "@openaide/app-shell-contracts";
+import type { ChatWindow } from "./chatPageMerge";
 import {
   defaultSelection,
   type ComposerAttachment,
@@ -159,6 +161,28 @@ export type ChatPageState = {
   error?: string;
 };
 
+/**
+ * Where a Chat's presentation state is keyed: the Task id for its Main Agent Chat, and the
+ * Task id with the Subagent id for a Subagent's Chat. One key shape lets paging and live-text
+ * state serve both Chats.
+ */
+export function chatKey(taskId: string, subagentId?: string) {
+  return subagentId ? `${taskId}\u0000${subagentId}` : taskId;
+}
+
+/**
+ * A Subagent's Chat as the App Server last sent it. Absent until the first baseline; the
+ * Frontend only keeps it while the Subagent is open (ADR-0043), so closing drops it.
+ */
+export type SubagentChatState = {
+  /** The live tail; older rows loaded by paging are in `chatPages` under the same key. */
+  window?: ChatWindow;
+  availability?: "available" | "waitingForActivity" | "unavailable";
+  plan?: AgentPlan;
+  /** Why the subscription's baseline failed; cleared by the next baseline. */
+  error?: string;
+};
+
 export type SettingsState = {
   activeTab: SettingsTabId;
   availableTabs?: SettingsTabId[];
@@ -238,7 +262,10 @@ export type AppState = {
   workspaceRoots: WorkspaceRoot[];
   workspaceRootsLoaded: boolean;
   taskInputs: Record<string, TaskComposerInput>;
+  /** Earlier-page state by `chatKey`: Task id for the Main Agent Chat, Task and Subagent for a Subagent's. */
   chatPages: Record<string, ChatPageState>;
+  /** Open Subagent Chats by `chatKey`. */
+  subagentChats: Record<string, SubagentChatState>;
   toolDetails: Record<string, ToolDetailState>;
   settings: SettingsState;
   newTask: NewTaskState;
@@ -279,6 +306,7 @@ export function createInitialState(): AppState {
     workspaceRootsLoaded: false,
     taskInputs: {},
     chatPages: {},
+    subagentChats: {},
     toolDetails: {},
     settings: {
       activeTab: "general",

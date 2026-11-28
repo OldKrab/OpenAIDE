@@ -3,6 +3,7 @@ import type {
   ProjectSummary,
   NavigationReplica,
   NavigationRow as ProtocolNavigationRow,
+  SubagentHistorySnapshot as ProtocolSubagentHistory,
   TaskSnapshot as ProtocolTaskSnapshot,
   TaskStatus as ProtocolTaskStatus,
   TaskSummary as ProtocolTaskSummary,
@@ -10,13 +11,15 @@ import type {
 import type {
   AgentListedSession,
   AgentCommandsCatalog,
+  AgentPlan,
   ChatMessage,
   ConfigOptionsCatalog,
   TaskSnapshot,
   TaskSummary,
 } from "@openaide/app-shell-contracts";
 import { navigationGroupRows } from "@openaide/app-server-client";
-import type { NavigationGroupState, NavigationRowState } from "./store";
+import type { ChatWindow } from "./chatPageMerge";
+import type { NavigationGroupState, NavigationRowState, SubagentChatState } from "./store";
 import {
   mapProtocolChatItem,
   pendingRequestItems,
@@ -82,6 +85,45 @@ export function createProtocolTaskSnapshotMapper() {
     snapshot: ProtocolTaskSnapshot,
     context: ProtocolMappingContext = {},
   ) => mapProtocolTaskSnapshotWithCache(snapshot, context, chatItems);
+}
+
+/**
+ * Maps a Subagent History replica with the same Chat row projection and per-row identity cache
+ * as a Task's Chat: a row the replica did not change keeps its mapped object.
+ * `createdAt` is the fallback timestamp for rows that carry none, as the Task's update time is
+ * for the Task's own Chat.
+ */
+export function createProtocolSubagentHistoryMapper(createdAt: string) {
+  const chatItems: ChatItemProjectionCache = new WeakMap();
+  return (history: ProtocolSubagentHistory): Required<Pick<SubagentChatState, "window" | "availability">>
+    & Pick<SubagentChatState, "plan"> => {
+    const items = mapChatItemsCached(history.chat.items, createdAt, chatItems);
+    const window: ChatWindow = {
+      items,
+      has_before: history.chat.hasMoreBefore === true,
+      start_cursor: history.chat.startCursor ?? history.startCursor ?? items[0]?.cursor,
+    };
+    return { window, availability: history.availability, plan: mapProtocolPlan(history.currentPlan) };
+  };
+}
+
+function mapProtocolPlan(plan: ProtocolSubagentHistory["currentPlan"]): AgentPlan | undefined {
+  if (!plan) return undefined;
+  return { entries: plan.entries.map(mapProtocolPlanEntry) };
+}
+
+function mapChatItemsCached(
+  protocolItems: ProtocolChatItem[],
+  createdAt: string,
+  cache?: ChatItemProjectionCache,
+): ChatMessage[] {
+  return protocolItems.map((item) => {
+    const cached = cache?.get(item);
+    if (cached) return cached;
+    const mapped = mapProtocolChatItem(item, createdAt);
+    cache?.set(item, mapped);
+    return mapped;
+  });
 }
 
 /**
@@ -219,13 +261,7 @@ function mapProtocolTaskSnapshotWithCache(
     snapshot.lifecycle === "prepared" ? "New task" : "Untitled task",
   );
   const task = mappedTask.task;
-  const items = snapshot.chat.items.map((item) => {
-    const cached = chatItemCache?.get(item);
-    if (cached) return cached;
-    const mapped = mapProtocolChatItem(item, task.updated_at);
-    chatItemCache?.set(item, mapped);
-    return mapped;
-  });
+  const items = mapChatItemsCached(snapshot.chat.items, task.updated_at, chatItemCache);
   const extraItems = [
     ...sendCapabilityItems(snapshot, task.updated_at),
     ...recoveryItems(snapshot.recovery, task.updated_at),

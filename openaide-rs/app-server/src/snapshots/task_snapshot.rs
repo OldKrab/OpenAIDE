@@ -593,6 +593,7 @@ pub(crate) fn project_subagent_catalog(
                 spawned_order: entry.spawned_order,
                 history_revision: entry.history_revision,
                 history_available: entry.history_available,
+                running_since: entry.running_since,
                 details: entry
                     .details
                     .into_iter()

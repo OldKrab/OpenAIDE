@@ -56,8 +56,26 @@ pub struct SubagentRecord {
     pub spawned_order: u64,
     pub history_revision: u64,
     pub history_available: bool,
+    /// When the Subagent last started working; set only while it is `Running`, so a Client can
+    /// show its working time the way the Task shows the active turn's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_since: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<SubagentDetailRecord>,
+}
+
+impl SubagentRecord {
+    /// The one place a status changes, so `running_since` always matches it.
+    pub(crate) fn set_status(&mut self, status: SubagentStatusRecord) {
+        if status == SubagentStatusRecord::Running {
+            if self.status != SubagentStatusRecord::Running || self.running_since.is_none() {
+                self.running_since = Some(crate::time::now_string());
+            }
+        } else {
+            self.running_since = None;
+        }
+        self.status = status;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

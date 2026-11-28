@@ -73,6 +73,8 @@ type TaskChatTimelineProps = {
   backgroundCommands: BackgroundCommand[];
   runningSubagentCount?: number;
   onStopBackgroundCommand?: (commandId: string) => void;
+  /** Subscribes the Chat again after its baseline failed; set only while that error shows. */
+  onRetryChat?: () => void;
 };
 
 /** Renders only the measured Chat rows selected by the virtualizer. */
@@ -106,6 +108,7 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
   backgroundCommands,
   runningSubagentCount,
   onStopBackgroundCommand,
+  onRetryChat,
 }: TaskChatTimelineProps) {
   const backgroundToolCalls = useMemo(
     () => new Set(backgroundCommands.flatMap((command) => command.tool_call_id ?? [])),
@@ -217,7 +220,10 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
                     </button>
                   </div>
                 ) : row.kind === "error" ? (
-                  <p className="chat-system">{chat.error}</p>
+                  <p className="chat-system">
+                    {chat.error}
+                    {onRetryChat ? <button onClick={onRetryChat} type="button">Retry</button> : null}
+                  </p>
                 ) : row.kind === "message" ? (
                   <ChatRow
                     commandCatalog={commandCatalog}

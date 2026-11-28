@@ -1712,6 +1712,8 @@ function controllerFor(surface: AppController["bootstrap"]["surface"]): TestCont
         addToQueue: vi.fn(),
         cancel: vi.fn(),
         loadChatPage: vi.fn(),
+        reportToolDetailUnavailable: vi.fn(),
+        subscribeSubagentChat: vi.fn(() => vi.fn()),
         loadToolImagePreview: vi.fn(async () => undefined),
         loadChatImage: vi.fn(async () => ({ data: "aW1hZ2U=" })),
         subscribeToolDetail: vi.fn(() => vi.fn()),
@@ -1799,7 +1801,10 @@ function viewFor(state: AppState): AppController["view"] {
     },
     primaryTask: {
       chatPageState: taskId ? state.chatPages[taskId] : undefined,
+      chatPages: state.chatPages,
       liveTextPresentation: taskId ? state.taskLiveTextPresentation[taskId] : undefined,
+      liveTextPresentations: state.taskLiveTextPresentation,
+      subagentChats: state.subagentChats,
       newTask: {
         newTask: state.newTask,
         preparedTaskInput: taskId ? state.taskInputs[taskId] : undefined,

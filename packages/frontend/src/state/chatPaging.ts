@@ -2,7 +2,7 @@ import type { ChatMessage, TaskSnapshot } from "@openaide/app-shell-contracts";
 import type { ChatPageState } from "./store";
 import { coalesceAdjacentActivities } from "./chatActivityCoalescing";
 import { visibleNormalizedChatItems } from "./chatItemNormalization";
-import { mergeMessageRowsPreferRight, mergePageState } from "./chatPageMerge";
+import { mergeMessageRowsPreferRight, mergePageState, type ChatWindow } from "./chatPageMerge";
 
 export { mergePageState };
 
@@ -23,13 +23,18 @@ export function presentedChatItems(items: ChatMessage[]): ChatMessage[] {
 }
 
 export function renderedChat(snapshot: TaskSnapshot, pageState: ChatPageState | undefined): RenderedChat {
+  return renderedChatWindow(snapshot.chat, pageState);
+}
+
+/** The one pass that turns a Chat's live tail and its loaded older pages into the rendered Chat. */
+export function renderedChatWindow(window: ChatWindow, pageState: ChatPageState | undefined): RenderedChat {
   const olderItems = pageState?.olderItems ?? [];
-  const items = presentedChatItems(mergeMessageRowsPreferRight(olderItems, snapshot.chat.items));
-  const hasBefore = pageState ? pageState.hasBefore : snapshot.chat.has_before;
+  const items = presentedChatItems(mergeMessageRowsPreferRight(olderItems, window.items));
+  const hasBefore = pageState ? pageState.hasBefore : window.has_before;
   return {
     items,
     hasBefore,
-    beforeCursor: pageState?.startCursor ?? snapshot.chat.start_cursor,
+    beforeCursor: pageState?.startCursor ?? window.start_cursor,
     pending: pageState?.pending ?? false,
     error: pageState?.error,
   };

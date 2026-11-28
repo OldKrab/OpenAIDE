@@ -1072,3 +1072,35 @@ fn a_migrated_subagent_version_is_durable_across_restarts() {
         written
     );
 }
+
+#[test]
+fn running_since_is_set_while_running_and_cleared_when_the_work_ends() {
+    let temp = tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let record = spawn_researcher(&store);
+    assert_eq!(record.running_since, None);
+
+    let running = store
+        .update_subagent_status("task_1", "child-session", SubagentStatusRecord::Running)
+        .unwrap();
+    let since = running.running_since.clone().expect("running since");
+    // A repeated Running report is not a new start.
+    let again = store
+        .update_subagent_status("task_1", "child-session", SubagentStatusRecord::Running)
+        .unwrap();
+    assert_eq!(again.running_since, Some(since.clone()));
+
+    drop(store);
+    let reopened = Store::open(temp.path().to_path_buf()).unwrap();
+    let persisted = reopened
+        .subagent_catalog("task_1")
+        .unwrap()
+        .entries
+        .remove(0);
+    assert_eq!(persisted.running_since, Some(since));
+
+    let done = reopened
+        .update_subagent_status("task_1", "child-session", SubagentStatusRecord::Completed)
+        .unwrap();
+    assert_eq!(done.running_since, None);
+}

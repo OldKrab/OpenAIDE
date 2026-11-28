@@ -13,6 +13,7 @@ import type {
   TaskSnapshot as ProtocolTaskSnapshot,
 } from "@openaide/app-server-client";
 import {
+  createProtocolSubagentHistoryMapper,
   createProtocolTaskSnapshotMapper,
   AppServerCompatibilityError,
   mapProtocolConfigOptions,
@@ -349,6 +350,34 @@ describe("App Server Protocol state mapping", () => {
     expect(second.chat.items[0]).toBe(first.chat.items[0]);
     expect(second.chat.items[1]).not.toBe(first.chat.items[1]);
     expect(second.chat.items[2]).toBe(first.chat.items[2]);
+  });
+
+  it("maps a Subagent History through the Task's row projection and identity cache", () => {
+    const mapSnapshot = createProtocolTaskSnapshotMapper();
+    const initial = protocolSnapshot();
+    const mapped = mapSnapshot(initial, mappingContext()).snapshot;
+    const mapHistory = createProtocolSubagentHistoryMapper(mapped.task.updated_at);
+    const taskChat = mapped.chat;
+    const history = (items: typeof initial.chat.items) => ({
+      taskId: "task-1" as TaskId,
+      subagentId: "subagent_1" as never,
+      availability: "available" as const,
+      chat: { items, hasMoreBefore: true, hasMessages: true },
+      currentPlan: { entries: [{ content: "Run", priority: "high" as const, status: "inProgress" as const }] },
+    });
+
+    const first = mapHistory(history(initial.chat.items));
+    // Same rows, same mapped messages as the Task's own Chat produces.
+    expect(first.window.items.map((item) => item.message)).toEqual(taskChat.items.map((item) => item.message));
+    expect(first.window.has_before).toBe(true);
+    expect(first.window.start_cursor).toBe(first.window.items[0]?.cursor);
+    expect(first.plan).toEqual({ entries: [{ content: "Run", priority: "high", status: "in_progress" }] });
+
+    const updatedAgent = { ...initial.chat.items[1]!, parts: [{ kind: "text" as const, text: "more" }] };
+    const second = mapHistory(history([initial.chat.items[0]!, updatedAgent, initial.chat.items[2]!]));
+    expect(second.window.items[0]).toBe(first.window.items[0]);
+    expect(second.window.items[1]).not.toBe(first.window.items[1]);
+    expect(second.window.items[2]).toBe(first.window.items[2]);
   });
 
   it("keeps the ACP tool title as the visible fallback when tool input is absent", () => {

@@ -115,7 +115,7 @@ impl SubagentWrite {
 /// Applies a catalog-only operation to its record.
 pub(super) fn apply_to_record(record: &mut SubagentRecord, operation: SubagentOperation) {
     match operation {
-        SubagentOperation::SetStatus(status) => record.status = status,
+        SubagentOperation::SetStatus(status) => record.set_status(status),
         SubagentOperation::UpdateIdentity {
             name,
             delegated_task,

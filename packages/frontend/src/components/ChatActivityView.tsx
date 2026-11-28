@@ -19,6 +19,7 @@ import {
   type ActivityStepSemanticTitle,
 } from "../state/activityLabels";
 import { hasToolDetails, toolKindClass } from "../state/toolDetailsViewModel";
+import { useToolDetailUnavailableReport } from "./toolDetailTelemetry";
 import { readDetailOutput, toolPresentationName } from "../state/toolDetailsShared";
 import { skillDocumentName } from "../state/skillToolViewModel";
 import { ChatToolDetails } from "./ChatToolDetailsView";
@@ -380,6 +381,7 @@ function LiveToolDetailDisclosure({
     if (!open || !artifactId) return undefined;
     return subscribeToolDetailRef.current?.(artifactId);
   }, [artifactId, open]);
+  useToolDetailUnavailableReport(open, step, details);
   const detailsAvailable = details !== undefined;
   useEffect(() => {
     const loadImagePreview = loadToolImagePreviewRef.current;

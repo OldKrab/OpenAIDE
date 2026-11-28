@@ -365,6 +365,81 @@ describe("startAppServerStateSubscription", () => {
     });
   });
 
+  describe("Subagent History", () => {
+    const history = (text: string) => ({
+      kind: "subagentHistory",
+      chatVersion: 2,
+      history: {
+        taskId: "task_1",
+        subagentId: "subagent_1",
+        availability: "available",
+        chat: { hasMessages: true, items: [{
+          messageId: "message_1",
+          role: "agent",
+          status: "streaming",
+          parts: [{ kind: "text", text }],
+        }] },
+      },
+    }) as never;
+    const changed = (chat: unknown[], chatVersion = 2) => ({
+      payload: { kind: "subagentHistoryChanged", taskId: "task_1", subagentId: "subagent_1", chatVersion, chat },
+    }) as never;
+
+    function start() {
+      const subscription = fakeSubscription();
+      const dispatch = vi.fn();
+      startAppServerStateSubscription({
+        context: {},
+        backendConnection: subscription.connection,
+        dispatch,
+        scope: { kind: "subagentHistory", taskId: "task_1" as never, subagentId: "subagent_1" as never },
+        subagentCreatedAt: "2026-07-12T00:00:00Z",
+      });
+      return { dispatch, observer: subscription.observer() };
+    }
+
+    it("maps a baseline into the Subagent Chat state without animating it", () => {
+      const { dispatch, observer } = start();
+      observer.onSnapshot(history("Hello"), undefined);
+
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+        type: "subagentChat:history",
+        taskId: "task_1",
+        subagentId: "subagent_1",
+      }));
+      expect(dispatch.mock.calls[0]![0]).not.toHaveProperty("liveText");
+    });
+
+    it("signals live text only for an event that appended text, keyed by the Chat version", () => {
+      const { dispatch, observer } = start();
+      observer.onSnapshot(history("Hello world"), changed([
+        { kind: "appendText", messageId: "message_1", text: " world" },
+      ]));
+      expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+        type: "subagentChat:history",
+        liveText: { messageId: "message_1", channel: "agent", eventToken: "2" },
+      }));
+
+      // A plan-only change, and a change that leaves the snapshot as it was, never re-token the text.
+      observer.onSnapshot(history("Hello world"), changed([], 3));
+      expect(dispatch.mock.calls.at(-1)![0]).not.toHaveProperty("liveText");
+      dispatch.mockClear();
+      observer.onSnapshot(history("Hello world"), changed([
+        { kind: "appendText", messageId: "message_1", text: "!" },
+      ], 4), false);
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(dispatch).toHaveBeenCalledWith({
+        type: "taskChat:liveText",
+        taskId: "task_1",
+        subagentId: "subagent_1",
+        messageId: "message_1",
+        channel: "agent",
+        eventToken: "4",
+      });
+    });
+  });
+
   it("forwards scope readiness from the session module", () => {
     const subscription = fakeSubscription();
     const onBaselineError = vi.fn();
