@@ -125,6 +125,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const [userMessageAnnouncement, setUserMessageAnnouncement] = useState<string | undefined>(undefined);
   const [userMessageScrollTargetIndex, setUserMessageScrollTargetIndex] = useState<number | undefined>(undefined);
   const [userMessageTargetKey, setUserMessageTargetKey] = useState<string | undefined>(undefined);
+  const virtualizerChangedRef = useRef<() => void>(() => undefined);
   onScrollStateRef.current = onScrollState;
 
   const getItemKey = useCallback(
@@ -205,6 +206,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     followOnAppend: scrollOwnership === "following",
     getItemKey,
     getScrollElement: () => messageListRef.current,
+    onChange: () => virtualizerChangedRef.current(),
     // Avoid a blank first render before the App Shell viewport is measured.
     initialRect: CHAT_INITIAL_RECT,
     overscan: userMessageScrollTargetIndex === undefined ? 4 : 12,
@@ -419,6 +421,9 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
         : distanceFromBottom > SHOW_JUMP_TO_LATEST_DISTANCE_PX
     ));
   }, [virtualizer]);
+  // The Chat's scroll event can run before TanStack records the new offset, and a
+  // measurement can move the end without any scroll event. Both end in a change here.
+  virtualizerChangedRef.current = updateJumpToLatestVisibility;
 
   const autoLoadEarlierIfUnderfilled = useCallback(() => {
     const messageList = messageListRef.current;
