@@ -361,6 +361,7 @@ fn snapshot_of(projection: &TaskProjection) -> ChatSnapshotFile {
         messages: projection.messages.clone(),
         message_meta: projection.message_meta.clone(),
         artifact_heads: projection.artifact_heads.clone(),
+        chat_state: None,
     }
 }
 

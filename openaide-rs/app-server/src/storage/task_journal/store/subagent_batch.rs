@@ -1,28 +1,77 @@
-//! Commits a batch of Subagent writes from the Task's queue (ADR-0076). Unlike a
-//! Task batch, a failure here never freezes the Task: each write gets its own
-//! outcome, and a failed history becomes unavailable on its own.
+//! Commits a batch of Subagent writes from the Task's queue (ADR-0076). A failed
+//! history frame never freezes the Task: each write gets its own outcome, and a
+//! failed history becomes unavailable on its own. The Tool artifacts of the
+//! batch are the Task's, so they commit through the Task's own batch path
+//! before any history names them, and a failure there is the Task's storage
+//! failure.
 
 use std::sync::{mpsc, Mutex};
 
-use crate::storage::task_journal::model::{CommitBoundary, CommittedTaskBatch};
+use crate::protocol::errors::RuntimeError;
+use crate::storage::task_journal::model::{
+    CommitBoundary, CommittedTaskBatch, TaskStorageFailure, ToolArtifactReplacement,
+    ToolTerminalAppend,
+};
 use crate::storage::task_journal::scheduler::QueuedWrite;
+use crate::storage::task_journal::TaskWrite;
 
-use super::{CommitContext, RecoveredTask};
+use super::{commit_batch, recovery, CommitContext, RecoveredTask};
 
 pub(super) fn commit(
     context: &CommitContext,
     task_id: &str,
     writes: Vec<QueuedWrite>,
     commit_subscribers: &Mutex<Vec<mpsc::Sender<CommittedTaskBatch>>>,
+    failure_subscribers: &Mutex<Vec<mpsc::Sender<TaskStorageFailure>>>,
 ) {
     let subagent_writes = writes
         .iter()
         .filter_map(|queued| queued.write.subagent.as_deref())
         .collect::<Vec<_>>();
-    let (committed, outcomes) =
-        context
-            .subagents
-            .commit_batch(&context.tasks_root, task_id, &subagent_writes);
+    // The Task loads before the Subagent state locks: loading may move the
+    // Subagent directory, which takes that lock. A Task that cannot load fails
+    // its artifact commit below, and writes without artifacts need none.
+    let _ = recovery::ensure_task_loaded(
+        context.tasks_root.as_path(),
+        context.catalog.as_ref(),
+        context.epoch_task_overlays.as_ref(),
+        context.projections.as_ref(),
+        context.projection_load_lock.as_ref(),
+        context.subagents.as_ref(),
+        task_id,
+    );
+    let mut commit_artifacts = |replacements: Vec<ToolArtifactReplacement>,
+                                terminals: Vec<ToolTerminalAppend>|
+     -> Result<(), RuntimeError> {
+        let write = QueuedWrite::local(TaskWrite::barrier_operations_with_artifacts(
+            task_id.to_string(),
+            Vec::new(),
+            replacements,
+            terminals,
+        ));
+        match commit_batch(context, task_id, std::slice::from_ref(&write)) {
+            Ok(Some(committed)) => {
+                super::worker::broadcast(commit_subscribers, committed);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(error) => {
+                super::worker::broadcast(
+                    failure_subscribers,
+                    TaskStorageFailure {
+                        task_id: task_id.to_string(),
+                    },
+                );
+                Err(error)
+            }
+        }
+    };
+    let (committed, outcomes) = context.subagents.commit_batch(
+        &context.tasks_root,
+        task_id,
+        &subagent_writes,
+        &mut commit_artifacts,
+    );
     let reply = unchanged_task_commit(context, task_id);
     if let Some(subagent) = committed {
         super::worker::broadcast(

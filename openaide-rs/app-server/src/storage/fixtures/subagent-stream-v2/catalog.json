@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "revision": 2,
+  "nextSpawnOrder": 1,
+  "entries": [
+    {
+      "subagentId": "subagent_00000000000000000000000000000001",
+      "nativeSessionId": "child-session",
+      "parentNativeSessionId": "root-session",
+      "parentSubagentId": null,
+      "name": "Researcher",
+      "delegatedTask": "Inspect",
+      "status": "running",
+      "capabilities": {
+        "cancel": false,
+        "close": false
+      },
+      "spawnedOrder": 1,
+      "historyRevision": 1,
+      "historyAvailable": true
+    }
+  ]
+}

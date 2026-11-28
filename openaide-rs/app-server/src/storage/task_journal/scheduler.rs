@@ -26,6 +26,19 @@ pub(super) struct QueuedWrite {
     admitted_at: Instant,
 }
 
+impl QueuedWrite {
+    /// A write the worker commits itself, outside the scheduler's queue. Nobody
+    /// waits on its reply.
+    pub(super) fn local(write: TaskWrite) -> Self {
+        let (reply, _receiver) = mpsc::channel();
+        Self {
+            write,
+            reply,
+            admitted_at: Instant::now(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PendingTask {
     writes: VecDeque<QueuedWrite>,

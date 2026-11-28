@@ -17,6 +17,7 @@ mod projection;
 mod scheduler;
 mod split;
 mod store;
+pub(crate) mod subagent_log;
 
 pub(crate) use chat_log::{ChatChangesSince, ChatFrameChanges};
 pub(crate) use model::TaskOperation;

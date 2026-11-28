@@ -237,6 +237,7 @@ pub(super) fn migrate(task_dir: &Path, faults: &FaultInjector) -> Result<u64, Ru
             messages: projection.messages.clone(),
             message_meta: projection.message_meta.clone(),
             artifact_heads: projection.artifact_heads.clone(),
+            chat_state: None,
         };
         // Written and read back before it can be referenced.
         let log_bytes = chat_log::publish_snapshot(

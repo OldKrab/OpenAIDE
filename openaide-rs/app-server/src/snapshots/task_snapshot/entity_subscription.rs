@@ -18,7 +18,7 @@ use openaide_app_server_protocol::state::{
 use serde_json::json;
 
 use super::TaskSnapshotStore;
-use super::{project_agent_plan, project_chat_item, project_tool_artifact, task_snapshot_error};
+use super::{project_agent_plan, project_chat_page, project_tool_artifact, task_snapshot_error};
 use crate::snapshots::{SubagentHistorySubscription, ToolDetailSubscription};
 
 impl TaskSnapshotStore {
@@ -138,29 +138,34 @@ impl TaskSnapshotStore {
                         SubagentChatSync::Current,
                     )
                 } else {
-                    let start = history.messages.len().saturating_sub(self.tail_limit);
-                    let retained = &history.messages[start..];
-                    let start_cursor = retained
-                        .first()
-                        .map(|stored| stored.chat.cursor.clone().into());
+                    let total = history.messages.len();
+                    // The same page rules as the Task's Chat: it starts on a turn
+                    // boundary and its Tool rows are lightweight.
+                    let start = crate::storage::message_store::chat_page_start(
+                        &history.messages,
+                        total.saturating_sub(self.tail_limit),
+                        total,
+                    );
+                    let page = self
+                        .store
+                        .page_from_chat(
+                            task_id.as_str(),
+                            &history.messages,
+                            &history.message_meta,
+                            version,
+                            start,
+                            total,
+                        )
+                        .map_err(task_snapshot_error)?;
+                    let chat = project_chat_page(page);
+                    let start_cursor = chat.start_cursor.clone();
                     (
                         SubagentHistorySnapshot {
                             task_id: task_id.clone(),
                             subagent_id: subagent_id.clone(),
                             revision: version,
                             availability,
-                            chat: ChatSnapshot {
-                                items: retained
-                                    .iter()
-                                    .map(|stored| project_chat_item(&stored.chat))
-                                    .collect(),
-                                has_more_before: start > 0,
-                                has_messages: !history.messages.is_empty(),
-                                start_cursor: start_cursor.clone(),
-                                end_cursor: retained
-                                    .last()
-                                    .map(|stored| stored.chat.cursor.clone().into()),
-                            },
+                            chat,
                             current_plan,
                             start_cursor,
                         },

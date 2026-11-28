@@ -168,10 +168,12 @@ pub(super) fn framed_file_len<T: Serialize>(frames: &[T]) -> Result<u64, Runtime
 
 /// Creates the first canonical journal frame and confirms both file contents
 /// and the new directory entry before the Task can be published.
+#[cfg(test)]
 pub(crate) fn create<T: FramedRecord>(path: &Path, frame: &T) -> Result<(), RuntimeError> {
     create_with_faults(path, frame, JournalKind::Task, &FaultInjector::disabled())
 }
 
+#[cfg(test)]
 pub(super) fn create_with_faults<T: FramedRecord>(
     path: &Path,
     frame: &T,
@@ -242,6 +244,7 @@ pub(super) fn create_directory_durably(
 
 /// Appends and confirms one complete batch before its receipt or publication
 /// can resolve.
+#[cfg(test)]
 pub(crate) fn append<T: FramedRecord>(path: &Path, frame: &T) -> Result<(), RuntimeError> {
     append_with_faults(path, frame, JournalKind::Task, &FaultInjector::disabled())
 }

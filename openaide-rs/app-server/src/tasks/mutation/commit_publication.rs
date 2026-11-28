@@ -4,11 +4,10 @@
 
 use openaide_app_server_protocol::events::TaskChatChange;
 
-use crate::snapshots::task_snapshot::{
-    project_agent_plan, project_chat_item, project_subagent_catalog,
-};
-use crate::storage::subagents::{CommittedSubagentBatch, CommittedSubagentChange};
+use crate::snapshots::task_snapshot::{project_agent_plan, project_subagent_catalog};
+use crate::storage::subagents::CommittedSubagentBatch;
 use crate::storage::task_journal::CommittedTaskBatch;
+use crate::task_events::CommittedChatChange;
 use crate::task_events::TaskUpdateNotifier;
 
 use super::PendingStreamText;
@@ -53,54 +52,34 @@ pub(super) fn publish(
     pending_text.complete(&committed.task_id, committed.streamed_text_write_count);
 }
 
-/// Publishes each history revision as its own delta, so a client applies them
-/// in order and re-reads a history when one is missing, then the catalog.
+/// Publishes each history's committed frame as one delta, so a client applies
+/// them in version order and re-reads a history when one is missing, then the
+/// catalog.
 fn publish_subagent_batch(
     notifier: &TaskUpdateNotifier,
     task_id: &str,
     batch: CommittedSubagentBatch,
 ) {
     for revision in batch.revisions {
-        let Some(change) = revision.change else {
-            // A watching client meets a revision gap and re-reads the history.
-            crate::logging::warn(
-                "subagent_history_change_unpublished",
-                serde_json::json!({
-                    "task_id": task_id,
-                    "subagent_id": revision.subagent_id,
-                    "revision": revision.revision,
-                }),
-            );
-            continue;
-        };
-        let (chat, current_plan) = match change {
-            CommittedSubagentChange::Append(message) => (
-                vec![TaskChatChange::Append {
-                    item: project_chat_item(&message),
-                }],
-                None,
-            ),
-            CommittedSubagentChange::Upsert(message) => (
-                vec![TaskChatChange::Upsert {
-                    item: project_chat_item(&message),
-                }],
-                None,
-            ),
-            CommittedSubagentChange::AppendText { message_id, text } => (
-                vec![TaskChatChange::AppendText {
-                    message_id: message_id.into(),
-                    text,
-                }],
-                None,
-            ),
-            CommittedSubagentChange::Plan(plan) => (Vec::new(), Some(plan.map(project_agent_plan))),
-        };
+        let chat = revision
+            .changes
+            .into_iter()
+            .filter_map(|change| match change {
+                CommittedChatChange::Append { item } => Some(TaskChatChange::Append { item }),
+                CommittedChatChange::Upsert { item } => Some(TaskChatChange::Upsert { item }),
+                CommittedChatChange::AppendText { message_id, text } => {
+                    Some(TaskChatChange::AppendText { message_id, text })
+                }
+                // A Subagent's Chat is never replaced after its migration.
+                CommittedChatChange::Replace => None,
+            })
+            .collect::<Vec<_>>();
         notifier.subagent_history_changed(
             task_id,
             &revision.subagent_id,
             revision.revision,
             chat,
-            current_plan,
+            revision.plan.map(|plan| plan.map(project_agent_plan)),
         );
     }
     match project_subagent_catalog(task_id.to_string().into(), Ok(batch.catalog)) {

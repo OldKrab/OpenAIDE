@@ -1,7 +1,9 @@
 pub(crate) mod agent_config_preferences;
 pub mod app_preferences;
 pub mod atomic;
+pub(crate) mod chat_edit;
 pub(crate) mod chat_images;
+pub(crate) mod chat_timing;
 pub mod composer_history;
 pub mod cursor;
 pub mod id;

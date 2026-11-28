@@ -9,9 +9,12 @@ mod released_subagent_tests;
 #[cfg(test)]
 mod replayed_subagent_tests;
 mod replayed_subagents;
+mod scope;
 mod session;
 #[cfg(test)]
-mod tests;
+mod subagent_chat_tests;
+#[cfg(test)]
+pub(crate) mod tests;
 mod text_chunks;
 
 use crate::agent::events::{
@@ -28,7 +31,9 @@ use crate::time::now_string;
 
 use self::commands::{update_task_commands, CommandsUpdateTarget};
 use self::config::{update_task_config_options, ConfigUpdateTarget};
+use self::scope::ChatScope;
 use self::text_chunks::{TextChannel, TextChunkRoutes};
+use crate::storage::chat_edit::{reduce_plan, PlanReduction, PlanState};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -166,53 +171,102 @@ impl AgentEventSink for TaskEventSink {
 }
 
 impl TaskSessionEventSink {
-    fn handle_session_update(&self, mut event: AgentEvent) -> Result<(), RuntimeError> {
+    /// Handles one event of the Task's own session.
+    fn handle_session_update(&self, event: AgentEvent) -> Result<(), RuntimeError> {
         let _guard = self.emission_lock.lock().expect("event sink lock poisoned");
+        self.handle_scoped_update(&ChatScope::Main, event)
+    }
+
+    /// Handles one session event for the Chat it belongs to: the Task's own or a
+    /// Subagent's. Both Chats follow one set of rules (ADR-0076); the scope
+    /// decides only where a write lands and which Task-wide facts an event may
+    /// change. A Subagent's Chat has no compaction, background-work or
+    /// account-limit rows, and the Task owns its config, commands and usage.
+    /// The caller holds the emission lock.
+    fn handle_scoped_update(
+        &self,
+        scope: &ChatScope,
+        mut event: AgentEvent,
+    ) -> Result<(), RuntimeError> {
         let now = now_string();
+        let main = matches!(scope, ChatScope::Main);
         // A status-only change: it must not close the text run it arrives inside.
         if let AgentEvent::BackgroundWork(work) = event {
-            return self.update_background_work(work, &now);
+            return if main {
+                self.update_background_work(work, &now)
+            } else {
+                // Background commands of a child session never hold the Task turn.
+                Ok(())
+            };
         }
         if let AgentEvent::BackgroundCommandFinished {
             tool_call_id,
             outcome,
         } = event
         {
-            return self.record_background_command_outcome(&tool_call_id, outcome, &now);
-        }
-        if let AgentEvent::ConfigOptionsChanged(catalog) = event {
-            self.finish_anonymous_text_routes();
-            return self.update_task_config_options(catalog, &now);
-        }
-        if let AgentEvent::CommandsChanged(catalog) = event {
-            self.finish_anonymous_text_routes();
-            return self.update_task_commands(catalog, &now);
-        }
-        if let AgentEvent::ContextUsage(usage) = event {
-            self.finish_anonymous_text_routes();
-            return self.update_context_usage(usage);
+            return if main {
+                self.record_background_command_outcome(&tool_call_id, outcome, &now)
+            } else {
+                Ok(())
+            };
         }
         if let AgentEvent::AccountLimits(update) = event {
             // Agent-level state: it changes no Task record and must not break a text route.
-            self.agent_statuses
-                .record_account_limits(&update.agent_id, update.change);
+            if main {
+                self.agent_statuses
+                    .record_account_limits(&update.agent_id, update.change);
+            }
             return Ok(());
         }
-        if let AgentEvent::TurnUsage(usage) = event {
-            self.finish_anonymous_text_routes();
-            return self.update_turn_usage(usage);
+        // These end a text run in either Chat but change Task-wide facts only
+        // when the Task's own session reports them.
+        if let AgentEvent::ConfigOptionsChanged(catalog) = event {
+            self.finish_scoped_text_routes(scope);
+            return if main {
+                self.update_task_config_options(catalog, &now)
+            } else {
+                Ok(())
+            };
         }
-        if let AgentEvent::Plan(plan) = event {
-            self.finish_anonymous_text_routes();
-            return self.update_plan(plan, &now);
+        if let AgentEvent::CommandsChanged(catalog) = event {
+            self.finish_scoped_text_routes(scope);
+            return if main {
+                self.update_task_commands(catalog, &now)
+            } else {
+                Ok(())
+            };
+        }
+        if let AgentEvent::ContextUsage(usage) = event {
+            self.finish_scoped_text_routes(scope);
+            return if main {
+                self.update_context_usage(usage)
+            } else {
+                Ok(())
+            };
+        }
+        if let AgentEvent::TurnUsage(usage) = event {
+            self.finish_scoped_text_routes(scope);
+            return if main {
+                self.update_turn_usage(usage)
+            } else {
+                Ok(())
+            };
         }
         if let AgentEvent::Compaction {
             compaction_id,
             change,
         } = event
         {
-            self.finish_anonymous_text_routes();
-            return self.update_compaction(&compaction_id, change, &now);
+            self.finish_scoped_text_routes(scope);
+            return if main {
+                self.update_compaction(&compaction_id, change, &now)
+            } else {
+                Ok(())
+            };
+        }
+        if let AgentEvent::Plan(plan) = event {
+            self.finish_scoped_text_routes(scope);
+            return self.write_plan(scope, plan, &now);
         }
         if let AgentEvent::MessageChunk {
             role,
@@ -226,31 +280,47 @@ impl TaskSessionEventSink {
             };
             match channel {
                 TextChannel::User => {
-                    self.finish_anonymous_text_run();
-                    self.finish_anonymous_thought_run();
+                    self.finish_anonymous_text_run(scope);
+                    self.finish_anonymous_thought_run(scope);
                 }
-                TextChannel::Agent => self.finish_anonymous_thought_run(),
-                TextChannel::Thought => self.finish_anonymous_text_run(),
+                TextChannel::Agent => self.finish_anonymous_thought_run(scope),
+                TextChannel::Thought => self.finish_anonymous_text_run(scope),
             }
             let anonymous_non_text = source_message_id.is_none()
                 && !matches!(&part, crate::protocol::model::AgentMessagePart::Text { .. });
-            let message_id = self
-                .text_chunk_routes
-                .message_id(channel, source_message_id);
-            let result = self.commit_agent_message_part(role, message_id, part, &now);
+            let message_id = self.with_text_routes(scope, |routes| {
+                routes.message_id(channel, source_message_id)
+            });
+            let result = self.write_agent_message_part(scope, role, message_id, part, &now);
             if anonymous_non_text {
-                self.text_chunk_routes.finish_anonymous(channel);
+                self.with_text_routes(scope, |routes| routes.finish_anonymous(channel));
             }
             return result;
         }
-        self.finish_anonymous_text_routes();
+        if let (
+            AgentEvent::UserMessageChunk {
+                text,
+                source_message_id,
+            },
+            ChatScope::Subagent { .. },
+        ) = (&event, scope)
+        {
+            self.finish_anonymous_text_run(scope);
+            self.finish_anonymous_thought_run(scope);
+            let message_id = self.with_text_routes(scope, |routes| {
+                routes.message_id(TextChannel::User, source_message_id.clone())
+            });
+            return self.write_subagent_user_chunk(scope, message_id, text.clone(), &now);
+        }
+        self.finish_scoped_text_routes(scope);
+        let scope_id = scope.scope_id(&self.session_id).to_string();
         if let AgentEvent::ToolUpdate(mut update) = event {
             let terminal_appends = update
                 .terminal_appends
                 .into_iter()
                 .map(|append| crate::storage::task_journal::ToolTerminalAppend {
                     artifact_id: crate::storage::tool_artifacts::tool_artifact_id(
-                        &format!("acp_tool:{}:{}", self.session_id, append.tool_call_id),
+                        &format!("acp_tool:{scope_id}:{}", append.tool_call_id),
                         0,
                     ),
                     terminal_id: append.terminal_id,
@@ -261,43 +331,66 @@ impl TaskSessionEventSink {
                 if terminal_appends.is_empty() {
                     return Ok(());
                 }
-                self.mutations.append_terminal_outputs(
-                    &self.task_id,
-                    &self.session_id,
-                    terminal_appends,
-                )?;
-                return Ok(());
+                return self.write_terminal_outputs(scope, terminal_appends);
             };
-            tool_call.scope_id = Some(self.session_id.clone());
+            tool_call.scope_id = Some(scope_id);
             let message = normalize_event(AgentEvent::ToolCall(tool_call), &now);
-            return self.upsert_session_tool_with_terminal(message, terminal_appends, &now);
+            return self.write_tool(scope, message, terminal_appends, &now);
         }
         if let AgentEvent::ToolCall(tool_call) = &mut event {
-            tool_call
-                .scope_id
-                .get_or_insert_with(|| self.session_id.clone());
-            return self.upsert_session_tool(normalize_event(event, &now), &now);
+            if main {
+                tool_call.scope_id.get_or_insert(scope_id);
+            } else {
+                tool_call.scope_id = Some(scope_id);
+            }
+            return self.write_tool(scope, normalize_event(event, &now), Vec::new(), &now);
         }
         if let AgentEvent::Subagent(subagent) = &event {
-            self.append_codex_subagent_interaction(subagent, "Main Agent", &now)?;
-            return self.upsert_session_tool(normalize_event(event, &now), &now);
+            self.append_codex_subagent_interaction(
+                subagent,
+                if main { "Main Agent" } else { "Parent Agent" },
+                &now,
+            )?;
+            return self.write_tool(scope, normalize_event(event, &now), Vec::new(), &now);
         }
-        self.append_session_message(normalize_event(event, &now), &now)
+        self.write_message(scope, normalize_event(event, &now), &now)
     }
 
-    fn finish_anonymous_text_run(&self) {
-        self.text_chunk_routes.finish_anonymous(TextChannel::Agent);
+    fn finish_anonymous_text_run(&self, scope: &ChatScope) {
+        self.with_text_routes(scope, |routes| routes.finish_anonymous(TextChannel::Agent));
     }
 
-    fn finish_anonymous_thought_run(&self) {
-        self.text_chunk_routes
-            .finish_anonymous(TextChannel::Thought);
+    fn finish_anonymous_thought_run(&self, scope: &ChatScope) {
+        self.with_text_routes(scope, |routes| {
+            routes.finish_anonymous(TextChannel::Thought)
+        });
+    }
+
+    fn finish_scoped_text_routes(&self, scope: &ChatScope) {
+        self.with_text_routes(scope, |routes| routes.finish_all_anonymous());
     }
 
     /// Sourced messages need no inferred lifetime. Anonymous ACP chunks must also
     /// stop at accepted User messages, which are persisted outside session/update.
     pub(super) fn finish_anonymous_text_routes(&self) {
-        self.text_chunk_routes.finish_all_anonymous();
+        self.finish_scoped_text_routes(&ChatScope::Main);
+    }
+
+    /// Runs `f` with the text routes of the Chat `scope` names; each Chat
+    /// correlates its own anonymous chunks.
+    fn with_text_routes<R>(&self, scope: &ChatScope, f: impl FnOnce(&TextChunkRoutes) -> R) -> R {
+        match scope {
+            ChatScope::Main => f(&self.text_chunk_routes),
+            ChatScope::Subagent { subagent_id, .. } => {
+                let mut routes = self
+                    .subagent_text_chunk_routes
+                    .lock()
+                    .expect("Subagent text route lock poisoned");
+                f(routes
+                    .entry(subagent_id.clone())
+                    .or_insert_with(|| TextChunkRoutes::new(subagent_id.clone())))
+            }
+        }
     }
 
     fn update_plan(
@@ -320,45 +413,23 @@ impl TaskSessionEventSink {
                 if ctx.task().agent_session_id.as_deref() != Some(self.session_id.as_str()) {
                     return Ok(TaskMutationResult::Unchanged);
                 }
-                if plan.entries.is_empty() {
-                    if ctx.task().current_plan.is_none()
-                        && ctx.task().completed_plan_message_id.is_none()
-                    {
-                        return Ok(TaskMutationResult::Unchanged);
-                    }
-                    let task = ctx.task_mut();
-                    task.current_plan = None;
-                    task.completed_plan_message_id = None;
-                    task.updated_at = now.to_string();
-                    return Ok(TaskMutationResult::Changed);
-                }
-                if all_completed {
-                    let message_id =
-                        ctx.task()
-                            .completed_plan_message_id
-                            .clone()
-                            .unwrap_or_else(|| {
-                                format!("acp_plan:{}:{}", self.session_id, uuid::Uuid::new_v4())
-                            });
-                    ctx.upsert_message_with_details(NormalizedMessage::CompletedPlan {
-                        id: message_id.clone(),
-                        entries: plan.entries,
-                        created_at: now.to_string(),
-                    })?;
-                    let task = ctx.task_mut();
-                    task.current_plan = None;
-                    task.completed_plan_message_id = Some(message_id);
-                    task.updated_at = now.to_string();
-                    return Ok(TaskMutationResult::Changed);
-                }
-                let next = Some(plan);
-                if ctx.task().current_plan == next && ctx.task().completed_plan_message_id.is_none()
-                {
+                let state = PlanState {
+                    current_plan: ctx.task().current_plan.clone(),
+                    completed_plan_message_id: ctx.task().completed_plan_message_id.clone(),
+                };
+                let PlanReduction::Changed {
+                    state,
+                    completed_row,
+                } = reduce_plan(&state, plan, now, &self.session_id)
+                else {
                     return Ok(TaskMutationResult::Unchanged);
+                };
+                if let Some(row) = completed_row {
+                    ctx.upsert_message_with_details(row)?;
                 }
                 let task = ctx.task_mut();
-                task.current_plan = next;
-                task.completed_plan_message_id = None;
+                task.current_plan = state.current_plan;
+                task.completed_plan_message_id = state.completed_plan_message_id;
                 task.updated_at = now.to_string();
                 Ok(TaskMutationResult::Changed)
             },

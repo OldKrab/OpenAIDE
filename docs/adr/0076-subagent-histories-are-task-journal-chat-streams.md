@@ -36,6 +36,38 @@ schema 2 before its first history migrates, so an older App Server rejects that
 catalog without modifying it instead of reporting migrated histories as lost. The ADR-0046 frame format, its compaction, and its
 startup sweep are removed once migration is in place.
 
+## Amendment: a Subagent Chat is stored and edited as the Main Chat is
+
+The first form of this ADR still kept a second engine: its own stream files and its
+own copies of the message edits. A Subagent Chat is now the Main Chat's code with a
+different address.
+
+- **Storage.** A Subagent's directory holds one `chat.log`, the Main Chat's format
+  (ADR-0029): a header, a snapshot record and checksummed frames. The Chat version is
+  the last frame number, so it is durable across restarts and continues across
+  compaction. The Plan state travels in the snapshot and in each frame's task patch.
+  Compaction uses the Main Chat's thresholds.
+- **Edits.** One scoped session-update handler serves the Main Chat and every
+  Subagent. A Subagent's Tool rows, terminal output, permission outcomes, Plan
+  completion rows, text runs and image references go through the same shared edit
+  functions as the Task's. The ACP thread still does not wait for streamed writes.
+- **Artifacts.** A Subagent Tool's details and terminal output are Tool artifacts in
+  the Task's artifact space, so `toolDetail`, previews, compaction and purge work as
+  for a Task Tool. Tool ids carry the Subagent id, so artifact ids cannot collide with
+  the Main Chat's. Artifacts commit before the frame that references them. A failed
+  artifact commit is a Task storage failure, as for the Main Chat; a failed frame
+  append still marks only that history unavailable.
+- **Migration.** The worker migrates on first open: the ADR-0046 `history.*` files
+  and the first form of this ADR (`stream.json` with `chat.snapshot.*` and
+  `chat.journal.*`) are replayed once, inline Tool details and images move to
+  artifacts and image files, and `chat.log` is published with the old revision as
+  its version before the old files are removed. The catalog moves to schema 3 before
+  the first migration, so an older App Server refuses it unchanged. Readers never
+  migrate; they ask the worker to. The old stream engine is deleted.
+- **Known gap.** A Subagent artifact commit is an artifact-only Task frame, which
+  advances the Task's Chat version without a Chat change. Live `toolDetailChanged`
+  for Subagent Tools belongs to the sync change (ADR-0086).
+
 ## Considered Options
 
 - A writer thread per session running today's save path: removes the wait from the

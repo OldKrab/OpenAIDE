@@ -14,7 +14,13 @@ pub(super) fn run(
     loop {
         match scheduler.next() {
             NextWork::Batch { task_id, writes } if writes[0].write.is_subagent() => {
-                super::subagent_batch::commit(&context, &task_id, writes, &commit_subscribers);
+                super::subagent_batch::commit(
+                    &context,
+                    &task_id,
+                    writes,
+                    &commit_subscribers,
+                    &failure_subscribers,
+                );
             }
             NextWork::Batch { task_id, writes } => {
                 context.faults.panic_if_armed();

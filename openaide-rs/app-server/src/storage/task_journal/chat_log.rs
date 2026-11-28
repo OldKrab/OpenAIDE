@@ -47,6 +47,10 @@ pub(super) struct ChatSnapshotFile {
     pub(super) messages: Vec<StoredMessage>,
     pub(super) message_meta: MessageMeta,
     pub(super) artifact_heads: HashMap<String, u64>,
+    /// Facts a Subagent's Chat keeps beside its rows (its plan state). The Task's
+    /// own Chat keeps them in `task.json`, so its snapshot leaves this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) chat_state: Option<Value>,
 }
 
 /// One delta frame: the normalized Chat operations of one transaction plus the
@@ -99,6 +103,18 @@ pub(super) struct TaskMetadataPatch {
 }
 
 impl TaskMetadataPatch {
+    /// A patch carrying whole replacement values, for a Chat without a Task record.
+    pub(super) fn from_fields(fields: Map<String, Value>) -> Self {
+        Self {
+            fields,
+            removed_fields: Vec::new(),
+        }
+    }
+
+    pub(super) fn into_fields(self) -> Map<String, Value> {
+        self.fields
+    }
+
     pub(super) fn between(before: &TaskRecord, after: &TaskRecord) -> Result<Self, RuntimeError> {
         let before = serde_json::to_value(before)?;
         let mut after = after.clone();
@@ -303,6 +319,12 @@ pub(super) fn replay_for_owner(task_dir: &Path) -> Result<ReplayedLog, RuntimeEr
             through: None,
         },
     )
+}
+
+/// Replays a log without repairing it, for a reader that does not own it: an
+/// incomplete final frame is ignored, not truncated.
+pub(super) fn replay_read_only(dir: &Path) -> Result<ReplayedLog, RuntimeError> {
+    replay_file(&path(dir), ReplayMode::read_only())
 }
 
 fn replay_file(log: &Path, mode: ReplayMode) -> Result<ReplayedLog, RuntimeError> {

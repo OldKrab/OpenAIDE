@@ -12,7 +12,7 @@ use crate::storage::subagents::SubagentStatusRecord;
 use super::tests::{running_task, test_runtime};
 use super::TaskSessionEventSink;
 
-fn released_spawn(
+pub(super) fn released_spawn(
     name: &str,
     delegated_task: Option<&str>,
     cancel: bool,
@@ -209,7 +209,7 @@ fn a_new_connection_reads_the_identity_the_task_stores_for_a_child() {
 }
 
 /// A sink whose committed Subagent changes are published through the store.
-fn publishing_sink() -> (
+pub(super) fn publishing_sink() -> (
     tempfile::TempDir,
     crate::storage::Store,
     crate::task_events::TaskUpdateReceiver,
@@ -237,7 +237,7 @@ fn publishing_sink() -> (
 }
 
 #[test]
-fn a_subagent_history_is_published_as_one_change_per_revision() {
+fn a_subagent_history_is_published_as_one_delta_per_committed_frame() {
     use crate::protocol::model::{
         AgentMessagePart, AgentMessageRole, AgentPlan, AgentPlanEntry, AgentPlanPriority,
         AgentPlanStatus,
@@ -279,12 +279,17 @@ fn a_subagent_history_is_published_as_one_change_per_revision() {
     }]));
     update(plan(Vec::new()));
 
-    // Streamed writes commit and publish after the sink returns.
+    // Streamed writes commit and publish after the sink returns, in however
+    // many frames the worker batched them.
     let mut changes = Vec::new();
+    let mut revisions = Vec::new();
+    let mut plan_cleared = false;
     let mut catalog_history_revision = 0;
     crate::test_sync::wait_until("every Subagent history revision", || {
         let Ok(update) = updates.try_recv() else {
-            return changes.len() >= 6 && catalog_history_revision == 6;
+            return changes.len() >= 4
+                && plan_cleared
+                && catalog_history_revision == revisions.last().copied().unwrap_or(u64::MAX);
         };
         if let TaskUpdateKind::SubagentCatalogChanged { catalog } = &update.kind {
             catalog_history_revision = catalog.entries[0].history_revision;
@@ -296,35 +301,38 @@ fn a_subagent_history_is_published_as_one_change_per_revision() {
         } = update.kind
         {
             assert_eq!(changed.as_str(), subagent_id);
-            let kind = match (&chat[..], &current_plan) {
-                ([TaskChatChange::Append { .. }], None) => "append",
-                ([TaskChatChange::Upsert { .. }], None) => "upsert",
-                ([TaskChatChange::AppendText { text, .. }], None) if text == " now" => "appendText",
-                ([], Some(Some(_))) => "setPlan",
-                ([], Some(None)) => "clearPlan",
-                other => panic!("unexpected Subagent history change {other:?}"),
+            revisions.push(update.revision);
+            for change in &chat {
+                changes.push(match change {
+                    TaskChatChange::Append { .. } => "append",
+                    TaskChatChange::Upsert { .. } => "upsert",
+                    TaskChatChange::AppendText { text, .. } if text == " now" => "appendText",
+                    other => panic!("unexpected Subagent history change {other:?}"),
+                });
+            }
+            plan_cleared = match current_plan {
+                Some(None) => true,
+                Some(Some(_)) => false,
+                None => plan_cleared,
             };
-            changes.push((update.revision, kind));
         }
         false
     });
+    assert!(
+        revisions.windows(2).all(|pair| pair[0] < pair[1]),
+        "each frame publishes one higher version: {revisions:?}"
+    );
     assert_eq!(
         changes,
-        [
-            (1, "append"),
-            (2, "upsert"),
-            (3, "append"),
-            (4, "appendText"),
-            (5, "setPlan"),
-            (6, "clearPlan"),
-        ]
+        ["append", "upsert", "append", "appendText"],
+        "the same changes as one per event, in order"
     );
     assert_eq!(
         store
             .subagent_history("task_1", &subagent_id)
             .unwrap()
             .revision,
-        6,
-        "every committed revision was published"
+        *revisions.last().unwrap(),
+        "every committed version was published"
     );
 }

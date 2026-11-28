@@ -3,7 +3,8 @@ use tempfile::tempdir;
 use crate::protocol::model::{AgentMessagePart, AgentMessageRole, NormalizedMessage};
 use crate::storage::Store;
 
-use super::{stream, SubagentCapabilitiesRecord, SubagentStatusRecord};
+use super::{SubagentCapabilitiesRecord, SubagentStatusRecord};
+use crate::storage::task_journal::subagent_log;
 
 #[test]
 fn streamed_child_text_writes_only_the_new_output_and_survives_reopen() {
@@ -83,7 +84,7 @@ fn a_schema_one_history_migrates_to_a_stream_that_accepts_mixed_updates() {
     }
     assert!(!dir.join("history.snapshot").exists());
     assert!(!dir.join("history.journal").exists());
-    assert_eq!(stream::journaled_operations(&dir).len(), 63);
+    assert_eq!(subagent_log::test_frame_operations(&dir).len(), 63);
     reopened
         .append_subagent_message_part("task_1", "child-session", child_text("?"))
         .unwrap()
@@ -153,13 +154,13 @@ fn a_released_schema_two_history_migrates_once_with_its_messages_and_plan() {
     );
     assert_eq!(
         catalog_schema(),
-        2,
+        u64::from(super::CATALOG_SCHEMA_VERSION),
         "an older App Server rejects the Task's catalog"
     );
-    assert!(dir.join("stream.json").is_file());
+    assert!(subagent_log::log_path(&dir).is_file());
     assert!(!dir.join("history.snapshot").exists());
     assert!(!dir.join("history.journal").exists());
-    let snapshot = std::fs::read(stream::snapshot_path(&dir)).unwrap();
+    let snapshot = std::fs::read(subagent_log::log_path(&dir)).unwrap();
     reopened
         .append_subagent_message_part("task_1", "child-session", child_text("!"))
         .unwrap()
@@ -177,15 +178,16 @@ fn a_released_schema_two_history_migrates_once_with_its_messages_and_plan() {
         NormalizedMessage::AgentMessage { parts, .. }
             if parts == &[AgentMessagePart::Text { text: "Hello world!".to_string() }]
     ));
-    assert_eq!(
-        std::fs::read(stream::snapshot_path(&dir)).unwrap(),
-        snapshot,
-        "the migrated history is not migrated again"
+    assert!(
+        std::fs::read(subagent_log::log_path(&dir))
+            .unwrap()
+            .starts_with(&snapshot),
+        "the migrated history is not migrated again; its log only grows"
     );
 }
 
 #[test]
-fn interrupted_compaction_files_are_ignored_and_removed_by_the_next_compaction() {
+fn an_interrupted_compaction_file_is_ignored_and_replaced_by_the_next_compaction() {
     let temp = tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let record = spawn_researcher(&store);
@@ -195,10 +197,10 @@ fn interrupted_compaction_files_are_ignored_and_removed_by_the_next_compaction()
         .wait()
         .unwrap();
     drop(store);
-    // A crash between writing a generation and publishing it, or between
-    // publishing it and removing the previous one, leaves unnamed files.
+    // A crash between writing the compacted log and publishing it leaves the
+    // temporary file, which nothing references.
     let dir = history_dir(temp.path(), &record.subagent_id);
-    let stale = ["chat.snapshot.stale", "chat.journal.stale"];
+    let stale = ["chat.log.compact"];
     for name in stale {
         std::fs::write(dir.join(name), b"not a generation").unwrap();
     }
@@ -211,7 +213,7 @@ fn interrupted_compaction_files_are_ignored_and_removed_by_the_next_compaction()
             .revision,
         1
     );
-    for _ in 1..stream::COMPACT_AFTER_FRAMES {
+    for _ in 1..subagent_log::COMPACT_AFTER_FRAMES {
         reopened
             .append_subagent_message_part("task_1", "child-session", child_text("x"))
             .unwrap()
@@ -219,8 +221,8 @@ fn interrupted_compaction_files_are_ignored_and_removed_by_the_next_compaction()
             .unwrap();
     }
     assert!(
-        stream::journaled_operations(&dir).is_empty(),
-        "the full journal became a new generation"
+        subagent_log::test_frame_operations(&dir).is_empty(),
+        "the full log became a snapshot"
     );
     for name in stale {
         assert!(!dir.join(name).exists(), "{name} is removed");
@@ -230,12 +232,12 @@ fn interrupted_compaction_files_are_ignored_and_removed_by_the_next_compaction()
         .unwrap()
         .subagent_history("task_1", &record.subagent_id)
         .unwrap();
-    assert_eq!(history.revision, stream::COMPACT_AFTER_FRAMES);
+    assert_eq!(history.revision, subagent_log::COMPACT_AFTER_FRAMES);
     assert!(matches!(
         &history.messages[0].chat.message,
         NormalizedMessage::AgentMessage { parts, .. }
             if parts == &[AgentMessagePart::Text {
-                text: "x".repeat(stream::COMPACT_AFTER_FRAMES as usize),
+                text: "x".repeat(subagent_log::COMPACT_AFTER_FRAMES as usize),
             }]
     ));
 }
@@ -255,7 +257,7 @@ fn a_message_update_journals_only_that_message() {
         .wait()
         .unwrap();
     let dir = history_dir(temp.path(), &record.subagent_id);
-    let snapshot = std::fs::read(stream::snapshot_path(&dir)).unwrap();
+    let snapshot = std::fs::read(subagent_log::log_path(&dir)).unwrap();
     // Each upsert stands for a tool status update to a Subagent with a large history.
     for status in 0..8 {
         let before = journal_len(&dir);
@@ -277,9 +279,10 @@ fn a_message_update_journals_only_that_message() {
         let written = journal_len(&dir) - before;
         assert!(written < 4096, "a small update wrote {written} bytes");
     }
-    assert_eq!(
-        std::fs::read(stream::snapshot_path(&dir)).unwrap(),
-        snapshot,
+    assert!(
+        std::fs::read(subagent_log::log_path(&dir))
+            .unwrap()
+            .starts_with(&snapshot),
         "the large history is not rewritten"
     );
     drop(store);
@@ -347,7 +350,7 @@ fn legacy_child_reply(parts: serde_json::Value) -> serde_json::Value {
 }
 
 fn journal_len(dir: &std::path::Path) -> u64 {
-    std::fs::metadata(stream::journal_path(dir)).map_or(0, |metadata| metadata.len())
+    std::fs::metadata(subagent_log::log_path(dir)).map_or(0, |metadata| metadata.len())
 }
 
 fn child_text(text: &str) -> NormalizedMessage {
@@ -375,7 +378,7 @@ fn incomplete_subagent_append_preserves_accepted_history_and_allows_new_output()
         .unwrap();
     drop(store);
     // A frame length announcing more payload than the crash left behind.
-    let path = stream::journal_path(&history_dir(temp.path(), &record.subagent_id));
+    let path = subagent_log::log_path(&history_dir(temp.path(), &record.subagent_id));
     let mut torn = 64_u64.to_le_bytes().to_vec();
     torn.extend_from_slice(b"{\"format_version\":1");
     std::fs::OpenOptions::new()
@@ -707,9 +710,9 @@ fn a_subagent_history_with_inline_images_moves_them_to_task_files_on_load() {
         reopened.read_chat_image("task_1", image_id).unwrap(),
         Some(b"image".to_vec())
     );
-    let published = std::fs::read_to_string(stream::snapshot_path(&dir)).unwrap();
+    let published = std::fs::read(subagent_log::log_path(&dir)).unwrap();
     assert!(
-        !published.contains("aW1hZ2U="),
+        !published.windows(8).any(|window| window == b"aW1hZ2U="),
         "the migrated history is durable"
     );
 }
@@ -751,10 +754,11 @@ fn a_subagent_image_reference_gains_its_size_on_load() {
             ..
         }
     ));
-    let published: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(stream::snapshot_path(&dir)).unwrap()).unwrap();
-    assert_eq!(
-        published["messages"][0]["chat"]["message"]["parts"][1]["width"], 6,
+    let published = std::fs::read(subagent_log::log_path(&dir)).unwrap();
+    assert!(
+        published
+            .windows(b"\"width\":6".len())
+            .any(|window| window == b"\"width\":6"),
         "the size is durable"
     );
 }
@@ -826,7 +830,7 @@ fn plan_and_permission_changes_are_journaled_and_survive_reopen() {
         }],
     };
     store
-        .set_subagent_plan("task_1", "child-session", plan.clone())
+        .update_subagent_plan("task_1", "child-session", plan.clone())
         .unwrap()
         .wait()
         .unwrap();
@@ -846,8 +850,12 @@ fn plan_and_permission_changes_are_journaled_and_survive_reopen() {
         .unwrap();
     let dir = history_dir(temp.path(), &record.subagent_id);
     assert_eq!(
-        stream::journaled_operations(&dir),
-        [["upsert_message"], ["set_plan"], ["upsert_message"]]
+        subagent_log::test_frame_operations(&dir),
+        [
+            vec!["append_message", "replace_message_meta"],
+            vec![],
+            vec!["upsert_message", "replace_message_meta"],
+        ]
     );
     drop(store);
 
@@ -865,7 +873,7 @@ fn plan_and_permission_changes_are_journaled_and_survive_reopen() {
     ));
 
     reopened
-        .set_subagent_plan(
+        .update_subagent_plan(
             "task_1",
             "child-session",
             AgentPlan {
@@ -888,45 +896,26 @@ fn plan_and_permission_changes_are_journaled_and_survive_reopen() {
 }
 
 #[test]
-fn a_newer_stream_or_catalog_schema_is_refused_unchanged() {
+fn a_newer_catalog_schema_is_refused_unchanged() {
     let temp = tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let record = spawn_researcher(&store);
     drop(store);
     let dir = history_dir(temp.path(), &record.subagent_id);
-    let bump_schema = |path: &std::path::Path| {
-        let mut value: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        value["schemaVersion"] = 3.into();
-        std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
-        std::fs::read(path).unwrap()
-    };
-
-    let head = bump_schema(&dir.join("stream.json"));
-    let store = Store::open(temp.path().to_path_buf()).unwrap();
-    let error = store
-        .subagent_history("task_1", &record.subagent_id)
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("Unsupported Subagent stream schema"));
-    assert!(store
-        .append_subagent_message_part("task_1", "child-session", child_text("lost"))
-        .unwrap()
-        .wait()
-        .is_err());
-    assert_eq!(std::fs::read(dir.join("stream.json")).unwrap(), head);
-    drop(store);
-
     let catalog_path = dir.parent().unwrap().join("catalog.json");
-    let catalog = bump_schema(&catalog_path);
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+    value["schemaVersion"] = (super::CATALOG_SCHEMA_VERSION + 1).into();
+    std::fs::write(&catalog_path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let catalog = std::fs::read(&catalog_path).unwrap();
+
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     assert!(store.subagent_catalog("task_1").is_err());
     assert_eq!(std::fs::read(&catalog_path).unwrap(), catalog);
 }
 
 #[test]
-fn a_journal_past_the_byte_threshold_starts_a_new_generation() {
+fn a_log_past_the_byte_threshold_is_compacted_to_a_snapshot() {
     let temp = tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let record = spawn_researcher(&store);
@@ -936,8 +925,7 @@ fn a_journal_past_the_byte_threshold_starts_a_new_generation() {
         .unwrap()
         .wait()
         .unwrap();
-    assert_eq!(stream::journaled_operations(&dir).len(), 1);
-    let snapshot = stream::snapshot_path(&dir);
+    assert_eq!(subagent_log::test_frame_operations(&dir).len(), 1);
 
     // Past 1 MiB and larger than the snapshot it follows.
     store
@@ -955,13 +943,132 @@ fn a_journal_past_the_byte_threshold_starts_a_new_generation() {
         .unwrap()
         .wait()
         .unwrap();
-    assert!(stream::journaled_operations(&dir).is_empty());
-    assert!(!snapshot.exists(), "the previous generation is removed");
+    assert!(subagent_log::test_frame_operations(&dir).is_empty());
     drop(store);
     let history = Store::open(temp.path().to_path_buf())
         .unwrap()
         .subagent_history("task_1", &record.subagent_id)
         .unwrap();
-    assert_eq!(history.revision, 2);
+    assert_eq!(
+        history.revision, 2,
+        "the Chat version survives compaction and restart"
+    );
     assert_eq!(history.messages.len(), 2);
+}
+
+const FIXTURE_SUBAGENT_ID: &str = "subagent_00000000000000000000000000000001";
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Installs the released `stream.json` fixture as the Task's `subagents/`.
+fn install_stream_fixture(root: &std::path::Path) -> std::path::PathBuf {
+    let store = Store::open(root.to_path_buf()).unwrap();
+    // A history's Tool details move to the Task's artifacts, so the Task exists.
+    store
+        .write_task(&crate::tasks::turn_events::tests::running_task("task_1"))
+        .unwrap();
+    spawn_researcher(&store);
+    drop(store);
+    let subagents = root.join("task-store-v1/tasks/task_1/subagents");
+    std::fs::remove_dir_all(&subagents).unwrap();
+    copy_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/storage/fixtures/subagent-stream-v2"),
+        &subagents,
+    );
+    subagents.join(FIXTURE_SUBAGENT_ID)
+}
+
+#[test]
+fn a_released_stream_migrates_to_a_chat_log_with_its_details_as_task_artifacts() {
+    let temp = tempdir().unwrap();
+    let dir = install_stream_fixture(temp.path());
+
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let history = store
+        .subagent_history("task_1", FIXTURE_SUBAGENT_ID)
+        .unwrap();
+
+    assert_eq!(
+        history.revision, 136,
+        "the version continues the old revision"
+    );
+    assert!(history.current_plan.is_some());
+    let rows: Vec<serde_json::Value> = history
+        .messages
+        .iter()
+        .map(|stored| serde_json::to_value(&stored.chat.message).unwrap())
+        .collect();
+    let tools: Vec<&serde_json::Value> = rows
+        .iter()
+        .flat_map(|row| row["steps"].as_array().into_iter().flatten())
+        .filter(|step| step["kind"] == "tool")
+        .collect();
+    assert_eq!(tools.len(), 2);
+    for tool in &tools {
+        assert!(
+            tool.get("details").is_none(),
+            "details left the row: {tool}"
+        );
+        let artifact_id = tool["detail_artifact_id"].as_str().expect("artifact id");
+        assert!(store.read_tool_artifact("task_1", artifact_id).is_ok());
+    }
+    assert_eq!(
+        tools[1]["permission_outcomes"].as_array().map(Vec::len),
+        Some(1),
+        "the recorded permission outcome moved with the row"
+    );
+    let log = std::fs::read(subagent_log::log_path(&dir)).unwrap();
+    assert!(
+        !log.windows(8).any(|window| window == b"aW1hZ2U="),
+        "the inline image is not in the log"
+    );
+    assert!(!dir.join("stream.json").exists(), "stream.json is removed");
+    assert!(std::fs::read_dir(&dir).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("chat.snapshot.")));
+}
+
+#[test]
+fn a_migrated_subagent_version_is_durable_across_restarts() {
+    let temp = tempdir().unwrap();
+    install_stream_fixture(temp.path());
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let migrated = store
+        .subagent_history("task_1", FIXTURE_SUBAGENT_ID)
+        .unwrap()
+        .revision;
+    store
+        .append_subagent_message_part("task_1", "child-session", child_text("!"))
+        .unwrap()
+        .wait()
+        .unwrap();
+    let written = store
+        .subagent_history("task_1", FIXTURE_SUBAGENT_ID)
+        .unwrap()
+        .revision;
+    assert_eq!(written, migrated + 1);
+    drop(store);
+
+    let reopened = Store::open(temp.path().to_path_buf()).unwrap();
+    assert_eq!(
+        reopened
+            .subagent_history("task_1", FIXTURE_SUBAGENT_ID)
+            .unwrap()
+            .revision,
+        written
+    );
 }

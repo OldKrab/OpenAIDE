@@ -2750,7 +2750,7 @@ pub(super) fn test_runtime() -> (
     (dir, store, mutations, ServerRequestRuntime::new())
 }
 
-pub(super) fn running_task(task_id: &str) -> TaskRecord {
+pub(crate) fn running_task(task_id: &str) -> TaskRecord {
     TaskRecord {
         task_id: task_id.to_string(),
         title: Default::default(),
