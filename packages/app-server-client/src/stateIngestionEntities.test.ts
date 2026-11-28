@@ -21,33 +21,32 @@ function item(messageId: string, text: string): ChatItem {
   };
 }
 
-function replica(revision: number, items: ChatItem[], hasMoreBefore = false) {
+function replica(chatVersion: number, items: ChatItem[], hasMoreBefore = false) {
   const history: SubagentHistorySnapshot = {
     taskId,
     subagentId,
-    revision,
     availability: items.length > 0 ? "available" : "waitingForActivity",
     chat: { items, hasMoreBefore, hasMessages: items.length > 0 },
   };
-  return { kind: "subagentHistory" as const, history };
+  return { kind: "subagentHistory" as const, history, chatVersion };
 }
 
 function changed(
-  revision: number,
+  chatVersion: number,
   changes: Partial<Extract<AppServerEventPayload, { kind: "subagentHistoryChanged" }>>,
 ): AppServerEventPayload {
-  return { kind: "subagentHistoryChanged", taskId, subagentId, revision, ...changes };
+  return { kind: "subagentHistoryChanged", taskId, subagentId, chatVersion, ...changes };
 }
 
-function historyAfter(update: ReturnType<typeof updateSubagentHistorySnapshot>) {
+function after(update: ReturnType<typeof updateSubagentHistorySnapshot>) {
   if (update.kind !== "updated" || update.snapshot.kind !== "subagentHistory") {
     throw new Error(`expected an updated history, got ${update.kind}`);
   }
-  return update.snapshot.history;
+  return update.snapshot;
 }
 
-describe("Subagent history revisions", () => {
-  it("applies consecutive revisions of messages, text and plan", () => {
+describe("Subagent history frames", () => {
+  it("applies consecutive frames of messages, text and plan", () => {
     let snapshot = replica(0, []);
     const plan = { entries: [{ content: "Run tests", priority: "high", status: "pending" }] } as never;
     for (const payload of [
@@ -57,35 +56,27 @@ describe("Subagent history revisions", () => {
       changed(4, { chat: [{ kind: "upsert", item: item("reply", "Rewritten") }] }),
       changed(5, { currentPlan: null }),
     ]) {
-      snapshot = { kind: "subagentHistory", history: historyAfter(updateSubagentHistorySnapshot(snapshot, payload)) };
-      if (snapshot.history.revision === 3) {
+      snapshot = after(updateSubagentHistorySnapshot(snapshot, payload));
+      if (snapshot.chatVersion === 3) {
         expect(snapshot.history.chat.items[0]?.parts).toEqual([{ kind: "text", text: "Done now" }]);
         expect(snapshot.history.currentPlan).toBe(plan);
       }
     }
+    expect(snapshot.chatVersion).toBe(5);
     expect(snapshot.history).toMatchObject({
-      revision: 5,
       availability: "available",
       currentPlan: null,
       chat: { items: [item("reply", "Rewritten")], hasMessages: true },
     });
   });
 
-  it("ignores a revision the copy already holds", () => {
+  it("ignores a frame the copy already holds", () => {
     const snapshot = replica(2, [item("reply", "Done")]);
     const update = updateSubagentHistorySnapshot(
       snapshot,
       changed(2, { chat: [{ kind: "appendText", messageId: "reply" as MessageId, text: "!" }] }),
     );
     expect(update).toEqual({ kind: "updated", snapshot, changed: false });
-  });
-
-  it("re-reads the history when a revision is skipped", () => {
-    const update = updateSubagentHistorySnapshot(
-      replica(2, [item("reply", "Done")]),
-      changed(4, { chat: [{ kind: "append", item: item("next", "Hi") }] }),
-    );
-    expect(update).toEqual({ kind: "resyncRequired", reason: "subagentHistoryRevisionGap", detail: { eventRevision: 4, heldRevision: 2 } });
   });
 
   it("re-reads the history when a held page lacks the changed message", () => {
@@ -97,11 +88,11 @@ describe("Subagent history revisions", () => {
   });
 
   it("skips a change to a message in an unloaded older page", () => {
-    const history = historyAfter(updateSubagentHistorySnapshot(
+    const snapshot = after(updateSubagentHistorySnapshot(
       replica(1, [item("reply", "Done")], true),
       changed(2, { chat: [{ kind: "upsert", item: item("older", "Updated") }] }),
     ));
-    expect(history.revision).toBe(2);
-    expect(history.chat.items).toEqual([item("reply", "Done")]);
+    expect(snapshot.chatVersion).toBe(2);
+    expect(snapshot.history.chat.items).toEqual([item("reply", "Done")]);
   });
 });

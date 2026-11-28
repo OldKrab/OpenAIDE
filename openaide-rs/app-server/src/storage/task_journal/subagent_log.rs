@@ -95,6 +95,18 @@ fn stats(dir: &Path) -> Result<LogStats, RuntimeError> {
     })
 }
 
+/// The committed frames after `known`, up to `through` (the version of a read the caller
+/// already made), or why the whole Chat must be sent instead. Reads the log without touching
+/// it, so it runs beside the worker; compaction replaces the file atomically, so a read sees
+/// either the log before it or the snapshot after it, which answers `TooOld`.
+pub(crate) fn changes_since(
+    dir: &Path,
+    known: u64,
+    through: u64,
+) -> Result<chat_log::ChatChangesSince, RuntimeError> {
+    chat_log::changes_since(dir, known, through)
+}
+
 /// Loads the Chat for its writer, which repairs an incomplete final frame a
 /// crash left, or for a reader, which leaves the file as it is.
 pub(crate) fn load(

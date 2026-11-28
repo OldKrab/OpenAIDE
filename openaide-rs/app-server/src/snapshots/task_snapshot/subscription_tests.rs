@@ -2,7 +2,7 @@
 
 use openaide_app_server_protocol::events::TaskChatChange;
 use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
-use openaide_app_server_protocol::state::TaskChatSync;
+use openaide_app_server_protocol::state::ChatSync;
 use tempfile::TempDir;
 
 use super::*;
@@ -137,7 +137,7 @@ fn the_current_version_replies_with_fields_and_no_chat() {
 
     let reply = subscribe(&store, Some(head));
 
-    assert!(matches!(reply.chat_sync, TaskChatSync::Current));
+    assert!(matches!(reply.chat_sync, ChatSync::Current));
     assert_eq!(reply.chat_version, head);
     assert!(reply.task.chat.items.is_empty());
     assert_eq!(reply.task.task.task_id.as_str(), TASK);
@@ -151,7 +151,7 @@ fn an_older_version_replies_with_the_missed_changes_in_order() {
     let reply = subscribe(&store, Some(base));
 
     assert_eq!(reply.chat_version, base + 2);
-    let TaskChatSync::Deltas { changes } = reply.chat_sync else {
+    let ChatSync::Deltas { changes } = reply.chat_sync else {
         panic!("expected deltas");
     };
     let ids = changes
@@ -171,7 +171,7 @@ fn no_known_version_or_one_ahead_of_the_task_replies_with_the_tail_page() {
 
     for known in [None, Some(base + 50)] {
         let reply = subscribe(&store, known);
-        assert!(matches!(reply.chat_sync, TaskChatSync::Full), "{known:?}");
+        assert!(matches!(reply.chat_sync, ChatSync::Full), "{known:?}");
         assert_eq!(reply.chat_version, base + 2);
         assert_eq!(reply.task.chat.items.len(), 2);
     }
@@ -185,7 +185,7 @@ fn a_version_folded_into_the_snapshot_replies_with_the_tail_page() {
 
     let reply = subscribe(&store, Some(base));
 
-    assert!(matches!(reply.chat_sync, TaskChatSync::Full));
+    assert!(matches!(reply.chat_sync, ChatSync::Full));
     assert_eq!(reply.task.chat.items.len(), 2);
 }
 
@@ -197,7 +197,7 @@ fn a_version_from_before_a_replace_replies_with_the_tail_page() {
 
     let reply = subscribe(&store, Some(base + 2));
 
-    assert!(matches!(reply.chat_sync, TaskChatSync::Full));
+    assert!(matches!(reply.chat_sync, ChatSync::Full));
     assert_eq!(reply.chat_version, base + 3);
     assert_eq!(reply.task.chat.items.len(), 1);
 }
@@ -213,7 +213,7 @@ fn a_version_cached_before_a_restart_still_resumes() {
     let reply = subscribe(&store, Some(cached));
 
     assert_eq!(reply.chat_version, base + 2);
-    let TaskChatSync::Deltas { changes } = reply.chat_sync else {
+    let ChatSync::Deltas { changes } = reply.chat_sync else {
         panic!("expected deltas after a restart");
     };
     assert_eq!(changes.len(), 1);
@@ -283,7 +283,7 @@ fn agent_text_appends_resolve_to_the_message_they_extend() {
 
     let reply = subscribe(&store, Some(known));
 
-    let TaskChatSync::Deltas { changes } = reply.chat_sync else {
+    let ChatSync::Deltas { changes } = reply.chat_sync else {
         panic!("expected deltas");
     };
     assert!(matches!(

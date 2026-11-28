@@ -85,7 +85,6 @@ pub enum SubagentHistoryAvailability {
 pub struct SubagentHistorySnapshot {
     pub task_id: TaskId,
     pub subagent_id: SubagentId,
-    pub revision: u64,
     pub availability: SubagentHistoryAvailability,
     pub chat: ChatSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]

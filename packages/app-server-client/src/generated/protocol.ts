@@ -361,9 +361,7 @@ knownVersion?: number, };
 
 export type StateSubscribeResult = { scope: SubscriptionScope, snapshot: SubscriptionSnapshot, };
 
-export type TaskChatSync = { "kind": "current" } | { "kind": "deltas", changes: Array<TaskChatChange>, } | { "kind": "full" };
-
-export type SubagentChatSync = { "kind": "current" } | { "kind": "full" };
+export type ChatSync = { "kind": "current" } | { "kind": "deltas", changes: Array<TaskChatChange>, } | { "kind": "full" };
 
 export type ToolTerminalSync = { "kind": "current" } | { "kind": "deltas", appends: Array<TerminalOutputAppend>, } | { "kind": "full" };
 
@@ -385,13 +383,18 @@ task: TaskSnapshot,
  * The Chat version after the Chat this reply describes. Later `taskChanged`
  * notifications carry the version their Chat changes lead to.
  */
-chatVersion: number, chatSync: TaskChatSync, } | { "kind": "subagentCatalog", catalog: SubagentCatalogSnapshot, } | { "kind": "subagentHistory",
+chatVersion: number, chatSync: ChatSync, } | { "kind": "subagentCatalog", catalog: SubagentCatalogSnapshot, } | { "kind": "subagentHistory",
 /**
  * Complete and current. `history.chat` is the tail page only when `chatSync` is
  * `full`; otherwise it is an empty placeholder and the client keeps its own Chat.
- * `history.revision` is the version later `subagentHistoryChanged` notifications follow.
  */
-history: SubagentHistorySnapshot, chatSync: SubagentChatSync, } | { "kind": "toolDetail", taskId: TaskId, artifactId: string,
+history: SubagentHistorySnapshot,
+/**
+ * The Subagent's Chat version after the Chat this reply describes: the number of the
+ * last frame of its `chat.log`, as for a Task. Later `subagentHistoryChanged`
+ * notifications carry the version their Chat changes lead to.
+ */
+chatVersion: number, chatSync: ChatSync, } | { "kind": "toolDetail", taskId: TaskId, artifactId: string,
 /**
  * Complete and current. `details.terminalOutputs` holds the whole output only when
  * `terminalSync` is `full`; otherwise it is empty and the client keeps its own.
@@ -413,7 +416,7 @@ export type SubagentCatalogSnapshot = { taskId: TaskId, revision: number, entrie
 
 export type SubagentHistoryAvailability = "available" | "waitingForActivity" | "unavailable";
 
-export type SubagentHistorySnapshot = { taskId: TaskId, subagentId: SubagentId, revision: number, availability: SubagentHistoryAvailability, chat: ChatSnapshot, currentPlan?: AgentPlanSnapshot | null, startCursor?: MessageId | null, };
+export type SubagentHistorySnapshot = { taskId: TaskId, subagentId: SubagentId, availability: SubagentHistoryAvailability, chat: ChatSnapshot, currentPlan?: AgentPlanSnapshot | null, startCursor?: MessageId | null, };
 
 export type RuntimeDiagnosticsParams = Record<symbol, never>;
 
@@ -1482,7 +1485,11 @@ export type SupportRecoverStuckSessionsResult = { recoveredTasks: Array<TaskSnap
 
 export type AppServerEvent = { subscription: SubscriptionScope, payload: AppServerEventPayload, };
 
-export type AppServerEventPayload = { "kind": "taskChanged", taskId: TaskId, revision: number, changes: TaskChanges, } | { "kind": "taskHistorySyncUpdated", taskId: TaskId, historySync: TaskHistorySyncSnapshot, } | { "kind": "navigationFrame", frame: NavigationFrame, } | { "kind": "taskRequestsUpdated", taskId: TaskId, requests: Array<PendingRequestSnapshot>, } | { "kind": "subagentCatalogUpdated", catalog: SubagentCatalogSnapshot, } | { "kind": "subagentHistoryChanged", taskId: TaskId, subagentId: SubagentId, revision: number, chat?: Array<TaskChatChange>,
+export type AppServerEventPayload = { "kind": "taskChanged", taskId: TaskId, revision: number, changes: TaskChanges, } | { "kind": "taskHistorySyncUpdated", taskId: TaskId, historySync: TaskHistorySyncSnapshot, } | { "kind": "navigationFrame", frame: NavigationFrame, } | { "kind": "taskRequestsUpdated", taskId: TaskId, requests: Array<PendingRequestSnapshot>, } | { "kind": "subagentCatalogUpdated", catalog: SubagentCatalogSnapshot, } | { "kind": "subagentHistoryChanged", taskId: TaskId, subagentId: SubagentId,
+/**
+ * The Chat version after `chat`: the number of the frame the batch committed.
+ */
+chatVersion: number, chat?: Array<TaskChatChange>,
 /**
  * Outer option controls delta presence; inner option clears the Agent Plan.
  */

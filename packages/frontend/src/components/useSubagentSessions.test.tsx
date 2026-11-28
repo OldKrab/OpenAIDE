@@ -136,19 +136,19 @@ function subagentHistoryEvent(snapshot: SubscriptionSnapshot): AppServerEvent {
       kind: "subagentHistoryChanged",
       taskId: snapshot.history.taskId,
       subagentId: snapshot.history.subagentId,
-      revision: snapshot.history.revision,
+      chatVersion: snapshot.chatVersion,
       chat: [{ kind: "appendText", messageId: "child-agent-message", text: " updated" }],
     },
   } as unknown as AppServerEvent;
 }
 
-function historySnapshot(revision = 0, text?: string): SubscriptionSnapshot {
+function historySnapshot(chatVersion = 0, text?: string): SubscriptionSnapshot {
   return {
     kind: "subagentHistory",
+    chatVersion,
     history: {
       taskId: "task_1",
       subagentId: "subagent_11111111111111111111111111111111",
-      revision,
       availability: "available",
       chat: {
         items: text ? [{

@@ -370,12 +370,13 @@ fn a_known_subagent_history_version_resumes_over_the_gateway() {
 
     let full = subscribe(&mut gateway, history_scope(&subagent), None);
     let current = subscribe(&mut gateway, history_scope(&subagent), Some(1));
-    let stale = subscribe(&mut gateway, history_scope(&subagent), Some(0));
+    let ahead = subscribe(&mut gateway, history_scope(&subagent), Some(9));
 
     assert_eq!(full["snapshot"]["chatSync"]["kind"], "full");
-    assert_eq!(full["snapshot"]["history"]["revision"], json!(1));
+    assert_eq!(full["snapshot"]["chatVersion"], json!(1));
     assert_eq!(current["snapshot"]["chatSync"]["kind"], "current");
-    assert_eq!(stale["snapshot"]["chatSync"]["kind"], "full");
+    assert_eq!(current["snapshot"]["chatVersion"], json!(1));
+    assert_eq!(ahead["snapshot"]["chatSync"]["kind"], "full");
 }
 
 #[test]
@@ -391,10 +392,13 @@ fn a_subagent_history_commit_is_one_notification_with_its_version() {
 
     let events = events_for(&published, &history_scope(&subagent));
     assert_eq!(events.len(), 1);
-    let AppServerEventPayload::SubagentHistoryChanged { revision, chat, .. } = events[0] else {
+    let AppServerEventPayload::SubagentHistoryChanged {
+        chat_version, chat, ..
+    } = events[0]
+    else {
         panic!("expected a history change, got {:?}", events[0]);
     };
-    assert_eq!(*revision, 1);
+    assert_eq!(*chat_version, 1);
     assert_eq!(chat.len(), 1);
 }
 

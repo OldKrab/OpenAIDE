@@ -85,7 +85,7 @@ pub enum SubscriptionSnapshot {
         /// The Chat version after the Chat this reply describes. Later `taskChanged`
         /// notifications carry the version their Chat changes lead to.
         chat_version: u64,
-        chat_sync: TaskChatSync,
+        chat_sync: ChatSync,
     },
     SubagentCatalog {
         catalog: SubagentCatalogSnapshot,
@@ -94,9 +94,12 @@ pub enum SubscriptionSnapshot {
     SubagentHistory {
         /// Complete and current. `history.chat` is the tail page only when `chatSync` is
         /// `full`; otherwise it is an empty placeholder and the client keeps its own Chat.
-        /// `history.revision` is the version later `subagentHistoryChanged` notifications follow.
         history: SubagentHistorySnapshot,
-        chat_sync: SubagentChatSync,
+        /// The Subagent's Chat version after the Chat this reply describes: the number of the
+        /// last frame of its `chat.log`, as for a Task. Later `subagentHistoryChanged`
+        /// notifications carry the version their Chat changes lead to.
+        chat_version: u64,
+        chat_sync: ChatSync,
     },
     /// Every current field, with the terminal output as `terminalSync` says.
     ToolDetail {
@@ -110,33 +113,20 @@ pub enum SubscriptionSnapshot {
     },
 }
 
-/// How a Task subscription reply brings the client's Chat to `chatVersion`.
+/// How a Task or Subagent History subscription reply brings the client's Chat to `chatVersion`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum TaskChatSync {
+pub enum ChatSync {
     /// The client's known version is the latest; its Chat is unchanged.
     Current,
     /// The operations of the Chat frames after the known version, projected and in order.
     Deltas { changes: Vec<TaskChatChange> },
-    /// `task.chat` is the tail page and replaces the client's Chat: no version was offered, it
-    /// predates the last compaction or replacement, or it is ahead of the Task.
-    Full,
-}
-
-/// How a Subagent History subscription reply brings the client's Chat to `history.revision`.
-/// Deltas are not offered: a history is a bounded tail and its change journal restarts at every
-/// compaction, so serving them would need a change log App Server does not keep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum SubagentChatSync {
-    /// The client's known version is the latest; its Chat is unchanged.
-    Current,
-    /// `history.chat` is the tail page and replaces the client's Chat: no version was offered,
-    /// or it differs from the history's.
+    /// The reply's `chat` is the tail page and replaces the client's Chat: no version was
+    /// offered, it predates the last compaction or replacement, or it is ahead of the Chat.
     Full,
 }
 

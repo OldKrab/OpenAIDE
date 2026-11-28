@@ -525,6 +525,10 @@ pub struct CommittedTaskBatch {
     /// synchronous Task publisher owns their complete same-revision delta.
     pub replaced_artifact_ids: Vec<String>,
     pub artifact_changes: Vec<CommittedArtifactChange>,
+    /// The structured details a Subagent's artifact commit replaced. No synchronous Task
+    /// publisher owns them (see `replaced_artifact_ids`), so publication sends each as a
+    /// `replaceDetails` delta with the artifact's terminal appends. Empty for every other batch.
+    pub published_tool_details: Vec<ToolArtifactReplacement>,
 }
 
 /// Path-free notification that a Task was frozen after a physical write failed.

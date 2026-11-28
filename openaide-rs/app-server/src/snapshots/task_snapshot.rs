@@ -19,6 +19,7 @@ use crate::tasks::snapshot::snapshot_from_record_and_chat;
 pub(crate) use chat_projection::{project_chat_item, project_tool_details};
 
 mod chat_image;
+mod chat_sync;
 mod entity_subscription;
 #[cfg(test)]
 mod entity_subscription_tests;
@@ -100,7 +101,7 @@ pub trait TaskSnapshotSource: Send + Sync {
         Ok(crate::snapshots::TaskSubscription {
             task: self.open_for_client(client_instance_id, task_id)?,
             chat_version: 0,
-            chat_sync: openaide_app_server_protocol::state::TaskChatSync::Full,
+            chat_sync: openaide_app_server_protocol::state::ChatSync::Full,
         })
     }
 

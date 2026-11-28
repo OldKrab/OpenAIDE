@@ -14,6 +14,8 @@ mod session;
 #[cfg(test)]
 mod subagent_chat_tests;
 #[cfg(test)]
+mod subagent_sync_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 mod text_chunks;
 

@@ -103,7 +103,7 @@ export function useSubagentSessions({
           if (event?.payload.kind !== "subagentHistoryChanged") return;
           const presentation = latestTextPresentation(
             snapshot.history.chat.items,
-            String(event.payload.revision),
+            String(event.payload.chatVersion),
           );
           if (presentation) setLiveTextPresentation(presentation);
         },

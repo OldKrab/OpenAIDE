@@ -182,8 +182,24 @@ fn a_permission_outcome_survives_a_later_subagent_tool_update() {
     assert_eq!(outcomes.len(), 1, "the decision is kept: {step}");
 }
 
+/// The Subagent's messages as stored, in Chat order.
+fn messages(
+    store: &crate::storage::Store,
+    subagent_id: &str,
+) -> Vec<crate::protocol::model::NormalizedMessage> {
+    store
+        .subagent_history("task_1", subagent_id)
+        .unwrap()
+        .messages
+        .into_iter()
+        .map(|stored| stored.chat.message)
+        .collect()
+}
+
 #[test]
 fn a_completed_subagent_plan_becomes_a_row() {
+    use crate::protocol::model::NormalizedMessage;
+
     let (_dir, store, sink, subagent_id) = spawned();
     let entry = |status| AgentPlanEntry {
         content: "Run the suite".to_string(),
@@ -196,28 +212,42 @@ fn a_completed_subagent_plan_becomes_a_row() {
             entries: vec![entry(AgentPlanStatus::InProgress)],
         }),
     );
+    // An in-progress plan is live state, not a row.
+    assert!(messages(&store, &subagent_id).is_empty());
     update(
         &sink,
         AgentEvent::Plan(AgentPlan {
             entries: vec![entry(AgentPlanStatus::Completed)],
         }),
     );
+
+    let mut rows = Vec::new();
+    crate::test_sync::wait_until("the completed plan row", || {
+        rows = messages(&store, &subagent_id);
+        !rows.is_empty()
+    });
+    assert_eq!(rows.len(), 1, "exactly one row: {rows:?}");
+    let NormalizedMessage::CompletedPlan { id, entries, .. } = &rows[0] else {
+        panic!("expected a completed plan row: {:?}", rows[0]);
+    };
+    assert!(id.starts_with("acp_plan:"), "{id}");
+    assert_eq!(entries, &vec![entry(AgentPlanStatus::Completed)]);
+
+    // Clearing the plan afterwards adds no second row.
     update(
         &sink,
         AgentEvent::Plan(AgentPlan {
             entries: Vec::new(),
         }),
     );
-
-    crate::test_sync::wait_until("the completed plan row", || {
-        rows(&store, &subagent_id)
-            .iter()
-            .any(|row| row["role"] == "completed_plan" || row["kind"] == "completed_plan")
-    });
+    update(&sink, AgentEvent::Plan(AgentPlan { entries: vec![] }));
+    assert_eq!(messages(&store, &subagent_id).len(), 1);
 }
 
 #[test]
 fn subagent_text_around_a_tool_is_two_runs() {
+    use crate::protocol::model::NormalizedMessage;
+
     let (_dir, store, sink, subagent_id) = spawned();
     let text = |text: &str| AgentEvent::MessageChunk {
         role: AgentMessageRole::Agent,
@@ -231,13 +261,50 @@ fn subagent_text_around_a_tool_is_two_runs() {
     update(&sink, AgentEvent::ToolCall(execute_tool("out")));
     update(&sink, text("after"));
 
+    let mut rows = Vec::new();
     crate::test_sync::wait_until("the second text run", || {
-        let json = serde_json::to_string(&rows(&store, &subagent_id)).unwrap();
-        json.contains("after") && json.contains("before tool")
+        rows = messages(&store, &subagent_id);
+        rows.iter().any(|row| {
+            matches!(row, NormalizedMessage::AgentMessage { parts, .. }
+                if parts == &vec![AgentMessagePart::Text { text: "after".to_string() }])
+        })
     });
-    let json = serde_json::to_string(&rows(&store, &subagent_id)).unwrap();
-    assert!(
-        !json.contains("before toolafter") && !json.contains("after before"),
-        "the runs stay apart: {json}"
+    let kinds: Vec<&str> = rows
+        .iter()
+        .map(|row| match row {
+            NormalizedMessage::AgentMessage { .. } => "text",
+            NormalizedMessage::Activity { .. } => "activity",
+            other => panic!("unexpected row {other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["text", "activity", "text"], "{rows:?}");
+    let NormalizedMessage::AgentMessage {
+        parts: first,
+        id: first_id,
+        ..
+    } = &rows[0]
+    else {
+        unreachable!()
+    };
+    let NormalizedMessage::AgentMessage {
+        parts: last,
+        id: last_id,
+        ..
+    } = &rows[2]
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        first,
+        &vec![AgentMessagePart::Text {
+            text: "before tool".to_string()
+        }]
     );
+    assert_eq!(
+        last,
+        &vec![AgentMessagePart::Text {
+            text: "after".to_string()
+        }]
+    );
+    assert_ne!(first_id, last_id, "the runs are distinct rows");
 }

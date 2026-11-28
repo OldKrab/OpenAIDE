@@ -661,6 +661,7 @@ fn commit_batch(
         streamed_text_write_count,
         replaced_artifact_ids,
         artifact_changes,
+        published_tool_details: Vec::new(),
     }))
 }
 
@@ -746,6 +747,7 @@ fn current_commit(
         streamed_text_write_count: 0,
         replaced_artifact_ids: Vec::new(),
         artifact_changes: Vec::new(),
+        published_tool_details: Vec::new(),
     })
 }
 

@@ -2367,8 +2367,11 @@ fn every_tool_update_commits_one_lightweight_upsert_and_latest_detail() {
         let update = notifications.recv().unwrap();
         match update.kind {
             TaskUpdateKind::Changed(change) => {
-                let [TaskChatChange::Upsert { item }] = change.changes.chat.as_slice() else {
-                    panic!("expected focused Tool upsert: {:?}", change.changes.chat);
+                // The first update adds the row; later ones replace it.
+                let item = match (output, change.changes.chat.as_slice()) {
+                    ("first", [TaskChatChange::Append { item }])
+                    | ("latest", [TaskChatChange::Upsert { item }]) => item,
+                    (_, chat) => panic!("expected one focused Tool change: {chat:?}"),
                 };
                 assert_eq!(item.message_id.as_str(), "acp_tool:session_1:tool_1");
                 assert!(item.parts.iter().all(|part| !matches!(

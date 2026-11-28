@@ -175,6 +175,7 @@ impl TaskMutationContext<'_> {
         let mut message = message;
         let tool_details = extract_tool_artifacts(&mut message);
         self.artifact_replacements.extend(tool_details.clone());
+        let before = self.projection.messages.len();
         let stored = chat_edit::upsert_message(
             &mut self.projection.messages,
             message,
@@ -185,9 +186,15 @@ impl TaskMutationContext<'_> {
             stored,
             tool_details,
         };
-        self.chat_changes.push(CommittedChatChange::Upsert {
-            item: crate::snapshots::task_snapshot::project_chat_item(&upserted.stored.chat),
-        });
+        // A row the Chat did not hold is an append for subscribers and for the journal, as in
+        // a Subagent's Chat: a client applies an upsert only to a row it holds.
+        let item = crate::snapshots::task_snapshot::project_chat_item(&upserted.stored.chat);
+        self.chat_changes
+            .push(if self.projection.messages.len() > before {
+                CommittedChatChange::Append { item }
+            } else {
+                CommittedChatChange::Upsert { item }
+            });
         self.tool_details
             .extend(upserted.tool_details.iter().map(|detail| ToolDetailUpdate {
                 artifact_id: detail.artifact_id.clone(),

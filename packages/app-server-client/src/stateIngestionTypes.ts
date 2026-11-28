@@ -4,7 +4,6 @@ export type ResyncReason =
   | "missingChatItem"
   | "taskRevisionGap"
   | "toolDetailRevisionGap"
-  | "subagentHistoryRevisionGap"
   | "missingNavigationRow"
   | "missingNavigationGroup";
 

@@ -9,9 +9,8 @@ import type {
   InitializeResult,
   MessageId,
   StateSubscribeResult,
-  SubagentChatSync,
   SubagentId,
-  TaskChatSync,
+  ChatSync,
   TaskId,
   ToolTerminalSync,
   WorktreeRepositoryId,
@@ -445,7 +444,7 @@ function fakeConnection(
 function taskSubscription(
   revision: number,
   chatVersion = revision,
-  chatSync: TaskChatSync = { kind: "full" },
+  chatSync: ChatSync = { kind: "full" },
   chatItems: ChatItem[] = [],
 ): StateSubscribeResult {
   return {
@@ -557,7 +556,7 @@ describe("AppServerSession Task resume", () => {
   function resume(
     revision: number,
     chatVersion: number,
-    chatSync: TaskChatSync,
+    chatSync: ChatSync,
   ): StateSubscribeResult {
     const reply = taskSubscription(revision, chatVersion, chatSync);
     if (reply.snapshot.kind !== "task") throw new Error("expected a Task reply");
@@ -724,20 +723,20 @@ describe("AppServerSession Tool detail and Subagent History resume", () => {
   }
 
   function historyReply(
-    revision: number,
-    chatSync: SubagentChatSync,
+    chatVersion: number,
+    chatSync: ChatSync,
     items: ChatItem[] = [],
-    availability: "available" | "waitingForActivity" = "available",
+    availability: "available" | "waitingForActivity" | "unavailable" = "available",
   ): StateSubscribeResult {
     return {
       scope: historyScope,
       snapshot: {
         kind: "subagentHistory",
         chatSync,
+        chatVersion,
         history: {
           taskId: historyScope.taskId,
           subagentId: historyScope.subagentId,
-          revision,
           availability,
           chat: { items, hasMoreBefore: false, hasMessages: items.length > 0 },
         },
@@ -854,6 +853,41 @@ describe("AppServerSession Tool detail and Subagent History resume", () => {
     session.close();
   });
 
+  it("brings a retained Subagent History current with the deltas of the reply", async () => {
+    const { session, params } = await released(historyScope, [
+      historyReply(3, { kind: "full" }, [userItem("one")]),
+      historyReply(5, {
+        kind: "deltas",
+        changes: [
+          { kind: "append", item: userItem("two") },
+          { kind: "appendText", messageId: "one" as MessageId, text: "!" },
+        ],
+      }),
+    ]);
+
+    const snapshots = snapshotsOf(session, historyScope, "subagentHistory");
+
+    await vi.waitFor(() => expect(snapshots).toHaveLength(1));
+    expect(params).toEqual([{ scope: historyScope }, { scope: historyScope, knownVersion: 3 }]);
+    expect(snapshots[0].chatVersion).toBe(5);
+    expect(snapshots[0].history.chat.items.map((item) => item.messageId)).toEqual(["one", "two"]);
+    expect(snapshots[0].history.chat.items[0]?.parts).toEqual([{ kind: "text", text: "one!" }]);
+    session.close();
+  });
+
+  it("offers no version for a Subagent History whose Chat was unavailable", async () => {
+    const { session, params } = await released(historyScope, [
+      historyReply(0, { kind: "full" }, [], "unavailable"),
+      historyReply(2, { kind: "full" }, [userItem("one")]),
+    ]);
+
+    const snapshots = snapshotsOf(session, historyScope, "subagentHistory");
+
+    await vi.waitFor(() => expect(snapshots).toHaveLength(1));
+    expect(params).toEqual([{ scope: historyScope }, { scope: historyScope }]);
+    session.close();
+  });
+
   it("takes the tail page when the Subagent History reply is full", async () => {
     const { session } = await released(historyScope, [
       historyReply(3, { kind: "full" }, [userItem("one")]),
@@ -863,7 +897,7 @@ describe("AppServerSession Tool detail and Subagent History resume", () => {
     const snapshots = snapshotsOf(session, historyScope, "subagentHistory");
 
     await vi.waitFor(() => expect(snapshots).toHaveLength(1));
-    expect(snapshots[0].history.revision).toBe(5);
+    expect(snapshots[0].chatVersion).toBe(5);
     expect(snapshots[0].history.chat.items).toHaveLength(2);
     session.close();
   });

@@ -415,10 +415,10 @@ describe("scope-local state ingestion", () => {
             history: {
               taskId: taskId("task-1"),
               subagentId: "subagent-1" as never,
-              revision: 1,
               availability: "available",
               chat: { items: [], hasMoreBefore: false, hasMessages: false },
             },
+            chatVersion: 1,
           }
           : { kind: "subagentCatalog", catalog: { taskId: taskId("task-1"), revision: 1, entries: [] } },
     });

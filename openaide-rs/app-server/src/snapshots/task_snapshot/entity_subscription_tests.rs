@@ -1,8 +1,9 @@
 //! Subagent History and Tool detail subscription replies by known version (ADR-0086).
 
+use openaide_app_server_protocol::events::TaskChatChange;
 use openaide_app_server_protocol::ids::{ClientInstanceId, SubagentId, TaskId};
 use openaide_app_server_protocol::snapshot::SubagentHistoryAvailability;
-use openaide_app_server_protocol::state::{SubagentChatSync, ToolTerminalSync};
+use openaide_app_server_protocol::state::{ChatSync, ToolTerminalSync};
 use tempfile::TempDir;
 
 use super::*;
@@ -238,8 +239,8 @@ fn a_subagent_history_without_a_known_version_replies_with_its_tail_page() {
 
     let reply = history(&store, &subagent, None);
 
-    assert!(matches!(reply.chat_sync, SubagentChatSync::Full));
-    assert_eq!(reply.history.revision, 1);
+    assert!(matches!(reply.chat_sync, ChatSync::Full));
+    assert_eq!(reply.chat_version, 1);
     assert_eq!(reply.history.chat.items.len(), 1);
     assert_eq!(
         reply.history.availability,
@@ -256,8 +257,8 @@ fn the_current_subagent_history_version_replies_with_fields_and_no_chat() {
 
     let reply = history(&store, &subagent, Some(1));
 
-    assert!(matches!(reply.chat_sync, SubagentChatSync::Current));
-    assert_eq!(reply.history.revision, 1);
+    assert!(matches!(reply.chat_sync, ChatSync::Current));
+    assert_eq!(reply.chat_version, 1);
     assert_eq!(
         reply.history.availability,
         SubagentHistoryAvailability::Available
@@ -265,23 +266,127 @@ fn the_current_subagent_history_version_replies_with_fields_and_no_chat() {
     assert!(reply.history.chat.items.is_empty());
 }
 
+/// The ids of the messages a delta list appends, in order.
+fn appended_ids(changes: &[TaskChatChange]) -> Vec<String> {
+    changes
+        .iter()
+        .map(|change| match change {
+            TaskChatChange::Append { item } => item.message_id.as_str().to_string(),
+            other => panic!("expected an append, got {other:?}"),
+        })
+        .collect()
+}
+
 #[test]
-fn a_stale_or_ahead_subagent_history_version_replies_full_without_a_change_log() {
+fn an_older_subagent_history_version_replies_with_the_frames_after_it() {
+    let root = TempDir::new().unwrap();
+    let store = open_store(&root);
+    let subagent = spawn_subagent(&store);
+    subagent_says(&store, "m1", "hello");
+    subagent_says(&store, "m2", "again");
+    subagent_says(&store, "m3", "more");
+
+    let reply = history(&store, &subagent, Some(1));
+
+    let ChatSync::Deltas { changes } = &reply.chat_sync else {
+        panic!("expected deltas, got {:?}", reply.chat_sync);
+    };
+    assert_eq!(reply.chat_version, 3);
+    assert_eq!(appended_ids(changes), ["m2", "m3"]);
+    // Deltas carry no page: the client keeps its own Chat.
+    assert!(reply.history.chat.items.is_empty());
+}
+
+#[test]
+fn a_subagent_history_version_ahead_of_the_history_replies_full() {
     let root = TempDir::new().unwrap();
     let store = open_store(&root);
     let subagent = spawn_subagent(&store);
     subagent_says(&store, "m1", "hello");
     subagent_says(&store, "m2", "again");
 
-    for known in [1, 7] {
-        let reply = history(&store, &subagent, Some(known));
-        assert!(
-            matches!(reply.chat_sync, SubagentChatSync::Full),
-            "known {known}"
-        );
-        assert_eq!(reply.history.revision, 2);
-        assert_eq!(reply.history.chat.items.len(), 2);
+    let reply = history(&store, &subagent, Some(7));
+
+    assert!(matches!(reply.chat_sync, ChatSync::Full));
+    assert_eq!(reply.chat_version, 2);
+    assert_eq!(reply.history.chat.items.len(), 2);
+}
+
+#[test]
+fn streamed_text_after_a_known_version_replays_as_an_append_text() {
+    let root = TempDir::new().unwrap();
+    let store = open_store(&root);
+    let subagent = spawn_subagent(&store);
+    subagent_says(&store, "m1", "hello");
+    store
+        .append_subagent_message_part(
+            TASK,
+            "child",
+            NormalizedMessage::AgentMessage {
+                id: "m1".to_string(),
+                role: AgentMessageRole::Agent,
+                parts: vec![AgentMessagePart::Text {
+                    text: " world".to_string(),
+                }],
+                created_at: "1".to_string(),
+            },
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let reply = history(&store, &subagent, Some(1));
+
+    let ChatSync::Deltas { changes } = &reply.chat_sync else {
+        panic!("expected deltas, got {:?}", reply.chat_sync);
+    };
+    assert!(
+        matches!(
+            changes.as_slice(),
+            [TaskChatChange::AppendText { message_id, text }]
+                if message_id.as_str() == "m1" && text == " world"
+        ),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn a_subagent_history_version_older_than_its_compaction_replies_full() {
+    let root = TempDir::new().unwrap();
+    let store = open_store(&root);
+    let subagent = spawn_subagent(&store);
+    let frames = crate::storage::task_journal::subagent_log::COMPACT_AFTER_FRAMES + 2;
+    for index in 0..frames {
+        subagent_says(&store, &format!("m{index}"), "text");
     }
+
+    let stale = history(&store, &subagent, Some(1));
+    let latest = history(&store, &subagent, Some(frames));
+
+    assert!(matches!(stale.chat_sync, ChatSync::Full));
+    assert_eq!(stale.chat_version, frames);
+    // The version is the frame number, which compaction does not restart.
+    assert!(matches!(latest.chat_sync, ChatSync::Current));
+}
+
+#[test]
+fn a_subagent_history_resumes_with_deltas_after_a_compaction_it_postdates() {
+    let root = TempDir::new().unwrap();
+    let store = open_store(&root);
+    let subagent = spawn_subagent(&store);
+    let compacted_at = crate::storage::task_journal::subagent_log::COMPACT_AFTER_FRAMES;
+    for index in 0..compacted_at {
+        subagent_says(&store, &format!("m{index}"), "text");
+    }
+    subagent_says(&store, "after-1", "text");
+    subagent_says(&store, "after-2", "text");
+
+    let reply = history(&store, &subagent, Some(compacted_at));
+
+    let ChatSync::Deltas { changes } = &reply.chat_sync else {
+        panic!("expected deltas, got {:?}", reply.chat_sync);
+    };
+    assert_eq!(appended_ids(changes), ["after-1", "after-2"]);
 }
 
 #[test]
@@ -296,9 +401,14 @@ fn a_subagent_history_version_survives_an_app_server_restart() {
     };
 
     let reopened = Store::open(root.path().to_path_buf()).unwrap();
-    let reply = history(&reopened, &subagent, Some(2));
+    let current = history(&reopened, &subagent, Some(2));
+    let resumed = history(&reopened, &subagent, Some(1));
 
-    assert!(matches!(reply.chat_sync, SubagentChatSync::Current));
+    assert!(matches!(current.chat_sync, ChatSync::Current));
+    let ChatSync::Deltas { changes } = &resumed.chat_sync else {
+        panic!("expected deltas, got {:?}", resumed.chat_sync);
+    };
+    assert_eq!(appended_ids(changes), ["m2"]);
 }
 
 #[test]

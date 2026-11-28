@@ -43,6 +43,7 @@ pub(super) fn commit(
     let mut commit_artifacts = |replacements: Vec<ToolArtifactReplacement>,
                                 terminals: Vec<ToolTerminalAppend>|
      -> Result<(), RuntimeError> {
+        let published_tool_details = replacements.clone();
         let write = QueuedWrite::local(TaskWrite::barrier_operations_with_artifacts(
             task_id.to_string(),
             Vec::new(),
@@ -50,7 +51,8 @@ pub(super) fn commit(
             terminals,
         ));
         match commit_batch(context, task_id, std::slice::from_ref(&write)) {
-            Ok(Some(committed)) => {
+            Ok(Some(mut committed)) => {
+                committed.published_tool_details = published_tool_details;
                 super::worker::broadcast(commit_subscribers, committed);
                 Ok(())
             }
@@ -128,5 +130,6 @@ fn unchanged_task_commit(context: &CommitContext, task_id: &str) -> CommittedTas
         streamed_text_write_count: 0,
         replaced_artifact_ids: Vec::new(),
         artifact_changes: Vec::new(),
+        published_tool_details: Vec::new(),
     }
 }

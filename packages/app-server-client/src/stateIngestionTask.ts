@@ -1,12 +1,10 @@
 import type {
   AppServerEventPayload,
-  ChatItem,
-  MessagePart,
-  TaskChatChange,
   SubscriptionSnapshot,
   TaskSnapshot,
 } from "./generated/protocol.js";
 import type { TaskReplicaSnapshot } from "./backendConnection.js";
+import { applyChatChanges, resolveReplyChat } from "./chatChanges.js";
 import type { SnapshotUpdate } from "./stateIngestionTypes.js";
 import { changed, unchanged } from "./stateIngestionTypes.js";
 
@@ -51,17 +49,9 @@ export function installTaskReply(
   retained?: TaskReplicaSnapshot,
 ): TaskReplicaSnapshot | undefined {
   const { task, chatVersion, chatSync } = reply;
-  if (chatSync.kind === "full") return { kind: "task", task, chatVersion };
-  if (!retained || retained.task.task.taskId !== task.task.taskId) return undefined;
-  let current: TaskSnapshot = { ...task, chat: retained.task.chat };
-  if (chatSync.kind === "deltas") {
-    for (const change of chatSync.changes) {
-      const result = applyChatChange(current, change);
-      if (result.kind === "resyncRequired") return undefined;
-      current = result.task;
-    }
-  }
-  return { kind: "task", task: current, chatVersion };
+  if (chatSync.kind !== "full" && retained?.task.task.taskId !== task.task.taskId) return undefined;
+  const chat = resolveReplyChat(chatSync, task.chat, retained?.task.chat);
+  return chat ? { kind: "task", task: { ...task, chat }, chatVersion } : undefined;
 }
 
 function applyTaskChanges(
@@ -93,81 +83,16 @@ function applyTaskChanges(
       : changes.currentPlan,
   };
 
-  for (const chatChange of changes.chat ?? []) {
-    const result = applyChatChange(task, chatChange);
-    if (result.kind === "resyncRequired") {
-      return { ...result, detail: { eventRevision: revision, heldRevision: snapshot.task.revision } };
-    }
-    task = result.task;
+  const chat = applyChatChanges(task.chat, changes.chat ?? []);
+  if (!chat) {
+    return {
+      kind: "resyncRequired",
+      reason: "missingChatItem",
+      detail: { eventRevision: revision, heldRevision: snapshot.task.revision },
+    };
   }
-  return changed({ ...snapshot, task, chatVersion: changes.chatVersion ?? snapshot.chatVersion });
-}
-
-type ChatApplyResult = { kind: "applied"; task: TaskSnapshot }
-  | { kind: "resyncRequired"; reason: "missingChatItem" };
-
-function applyChatChange(task: TaskSnapshot, change: TaskChatChange): ChatApplyResult {
-  switch (change.kind) {
-    case "append":
-      return { kind: "applied", task: appendChatItem(task, change.item) };
-    case "upsert":
-      return { kind: "applied", task: upsertChatItem(task, change.item) };
-    case "appendText":
-      return updateChatItemText(task, change.messageId, change.text);
-    case "replace":
-      return { kind: "applied", task: { ...task, chat: change.chat } };
-  }
-}
-
-function appendChatItem(task: TaskSnapshot, item: ChatItem): TaskSnapshot {
-  return {
-    ...task,
-    chat: {
-      ...task.chat,
-      items: [...task.chat.items, item],
-      hasMessages: true,
-    },
-  };
-}
-
-function upsertChatItem(task: TaskSnapshot, item: ChatItem): TaskSnapshot {
-  const existing = task.chat.items.findIndex((candidate) => candidate.messageId === item.messageId);
-  const items = existing === -1
-    ? [...task.chat.items, item]
-    : task.chat.items.map((candidate, index) => index === existing ? item : candidate);
-  return {
-    ...task,
-    chat: {
-      ...task.chat,
-      items,
-      hasMessages: true,
-    },
-  };
-}
-
-function updateChatItemText(task: TaskSnapshot, messageId: string, text: string): ChatApplyResult {
-  const itemIndex = task.chat.items.findIndex((item) => item.messageId === messageId);
-  if (itemIndex === -1) return { kind: "resyncRequired", reason: "missingChatItem" };
-
-  const items = task.chat.items.map((item, index) => {
-    if (index !== itemIndex) return item;
-    return { ...item, parts: appendTextToMessageParts(item.parts, text) };
-  });
-  return {
-    kind: "applied",
-    task: {
-      ...task,
-      chat: {
-        ...task.chat,
-        items,
-        hasMessages: task.chat.hasMessages || items.length > 0,
-      },
-    },
-  };
-}
-
-export function appendTextToMessageParts(parts: MessagePart[], text: string): MessagePart[] {
-  const last = parts.at(-1);
-  if (last?.kind !== "text") return [...parts, { kind: "text", text }];
-  return [...parts.slice(0, -1), { ...last, text: last.text + text }];
+  task = { ...task, chat };
+  // A commit's notification can follow a later one from the other publisher (synchronous commit
+  // versus streamed text), so the Chat version never goes back.
+  return changed({ ...snapshot, task, chatVersion: Math.max(snapshot.chatVersion, changes.chatVersion ?? 0) });
 }

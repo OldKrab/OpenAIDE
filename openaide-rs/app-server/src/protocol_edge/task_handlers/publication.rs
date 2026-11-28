@@ -50,7 +50,7 @@ impl RpcGateway {
                 AppServerEventPayload::SubagentHistoryChanged {
                     task_id: task_id.clone(),
                     subagent_id: subagent_id.clone(),
-                    revision: update.revision,
+                    chat_version: update.revision,
                     chat: chat.clone(),
                     current_plan: current_plan.clone(),
                 },

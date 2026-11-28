@@ -147,8 +147,8 @@ use crate::snapshot::{
     ToolPresentationActionSnapshot, ToolPresentationSnapshot, ToolSearchTargetSnapshot,
 };
 use crate::state::{
-    StateSubscribeParams, StateSubscribeResult, StateUnsubscribeParams, StateUnsubscribeResult,
-    SubagentChatSync, SubscriptionScope, SubscriptionSnapshot, TaskChatSync, TerminalOutputAppend,
+    ChatSync, StateSubscribeParams, StateSubscribeResult, StateUnsubscribeParams,
+    StateUnsubscribeResult, SubscriptionScope, SubscriptionSnapshot, TerminalOutputAppend,
     ToolTerminalSync,
 };
 use crate::support::{SupportRecoverStuckSessionsParams, SupportRecoverStuckSessionsResult};
@@ -275,8 +275,7 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
 
     push_decl::<StateSubscribeParams>(output, config);
     push_decl::<StateSubscribeResult>(output, config);
-    push_decl::<TaskChatSync>(output, config);
-    push_decl::<SubagentChatSync>(output, config);
+    push_decl::<ChatSync>(output, config);
     push_decl::<ToolTerminalSync>(output, config);
     push_decl::<TerminalOutputAppend>(output, config);
     push_decl::<StateUnsubscribeParams>(output, config);

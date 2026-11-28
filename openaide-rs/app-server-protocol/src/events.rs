@@ -52,12 +52,13 @@ pub enum AppServerEventPayload {
     SubagentCatalogUpdated {
         catalog: SubagentCatalogSnapshot,
     },
-    /// Advances one Subagent History by exactly one revision (ADR-0046). A client
-    /// whose copy is not at `revision - 1` re-reads the history instead.
+    /// One committed change to a Subagent History: the Chat changes of a Chat frame, the same
+    /// operations a Task's `taskChanged` carries, with the Subagent's own Chat version.
     SubagentHistoryChanged {
         task_id: TaskId,
         subagent_id: SubagentId,
-        revision: u64,
+        /// The Chat version after `chat`: the number of the frame the batch committed.
+        chat_version: u64,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chat: Vec<TaskChatChange>,
         /// Outer option controls delta presence; inner option clears the Agent Plan.

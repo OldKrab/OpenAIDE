@@ -8,42 +8,19 @@
 use std::time::Instant;
 
 use openaide_app_server_protocol::errors::ProtocolError;
-use openaide_app_server_protocol::events::TaskChatChange;
 use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
-use openaide_app_server_protocol::state::TaskChatSync;
+use openaide_app_server_protocol::state::ChatSync;
 use serde_json::json;
 
+use super::chat_sync::{deltas, resolve, FullReason, Resolved};
 use super::{
-    project_chat_item, project_stored_task_snapshot_with_history_sync, subagent_overview,
-    task_snapshot_error, TaskSnapshotStore,
+    project_stored_task_snapshot_with_history_sync, subagent_overview, task_snapshot_error,
+    TaskSnapshotStore,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::MessagePage;
 use crate::snapshots::TaskSubscription;
-use crate::storage::records::StoredMessage;
-use crate::storage::task_journal::{ChatChangesSince, ChatFrameChanges, TaskOperation};
 use crate::tasks::snapshot::snapshot_from_record_and_chat;
-
-/// Why a subscription answered with the whole Chat.
-#[derive(Debug, Clone, Copy)]
-enum FullReason {
-    NoKnownVersion,
-    TooOld,
-    Ahead,
-    /// The frames could not be projected or read; the whole Chat is always a correct answer.
-    Unresolvable,
-}
-
-impl FullReason {
-    fn name(self) -> &'static str {
-        match self {
-            Self::NoKnownVersion => "noKnownVersion",
-            Self::TooOld => "tooOld",
-            Self::Ahead => "ahead",
-            Self::Unresolvable => "unresolvable",
-        }
-    }
-}
 
 /// What one committed projection says, read without cloning its Chat.
 struct ProjectionFacts {
@@ -88,7 +65,7 @@ impl TaskSnapshotStore {
         let sync = if known > facts.chat_version {
             Err(FullReason::Ahead)
         } else if known == facts.chat_version {
-            Ok(TaskChatSync::Current)
+            Ok(ChatSync::Current)
         } else {
             self.deltas_since(task_id, known, facts.chat_version)
         };
@@ -140,14 +117,14 @@ impl TaskSnapshotStore {
             task_id,
             known,
             chat_version,
-            &TaskChatSync::Full,
+            &ChatSync::Full,
             Some(reason),
             started,
         );
         Ok(TaskSubscription {
             task,
             chat_version,
-            chat_sync: TaskChatSync::Full,
+            chat_sync: ChatSync::Full,
         })
     }
 
@@ -158,27 +135,19 @@ impl TaskSnapshotStore {
         task_id: &TaskId,
         known: u64,
         through: u64,
-    ) -> Result<TaskChatSync, FullReason> {
+    ) -> Result<ChatSync, FullReason> {
         let journal = self.store.task_journal();
-        let frames = match journal.chat_changes_since(task_id.as_str(), known, through) {
-            Ok(ChatChangesSince::Deltas { frames, .. }) => frames,
-            Ok(ChatChangesSince::Current { .. }) => return Ok(TaskChatSync::Current),
-            Ok(ChatChangesSince::TooOld { .. }) => return Err(FullReason::TooOld),
-            Ok(ChatChangesSince::Ahead { .. }) => return Err(FullReason::Ahead),
-            // The store logged the failure.
-            Err(_) => return Err(FullReason::Unresolvable),
+        let frames = match resolve(journal.chat_changes_since(task_id.as_str(), known, through))? {
+            Resolved::Current => return Ok(ChatSync::Current),
+            Resolved::Frames(frames) => frames,
         };
         // Messages only grow between replacements, so a later projection still holds every
         // message these frames touched; one that does not makes the frames unusable.
-        let changes = journal
+        journal
             .inspect_projection(task_id.as_str(), |projection| {
-                project_frames(&frames, &projection.messages)
+                deltas(&frames, &projection.messages)
             })
-            .ok()
-            .flatten();
-        changes
-            .map(|changes| TaskChatSync::Deltas { changes })
-            .ok_or(FullReason::Unresolvable)
+            .map_err(|_| FullReason::Unresolvable)?
     }
 
     /// Adds the process-local state that does not live in the Task record.
@@ -223,61 +192,19 @@ impl TaskSnapshotStore {
     }
 }
 
-/// Projects frame operations into the changes a live subscriber receives for the same
-/// transactions. `None` when an operation is not a delta or a touched message is missing.
-fn project_frames(
-    frames: &[ChatFrameChanges],
-    messages: &[StoredMessage],
-) -> Option<Vec<TaskChatChange>> {
-    let mut changes = Vec::new();
-    for frame in frames {
-        for operation in &frame.operations {
-            match operation {
-                TaskOperation::AppendMessage { message } => changes.push(TaskChatChange::Append {
-                    item: project_chat_item(&message.chat),
-                }),
-                TaskOperation::UpsertMessage { message } => changes.push(TaskChatChange::Upsert {
-                    item: project_chat_item(&message.chat),
-                }),
-                TaskOperation::AppendText { identity, text, .. } => {
-                    let message_id = messages
-                        .iter()
-                        .find(|stored| stored.chat.identity == *identity)?
-                        .chat
-                        .message_id
-                        .clone();
-                    changes.push(TaskChatChange::AppendText {
-                        message_id: message_id.into(),
-                        text: text.clone(),
-                    });
-                }
-                // Neither changes a Chat item.
-                TaskOperation::ReplaceMessageMeta { .. } | TaskOperation::CommitArtifact { .. } => {
-                }
-                // A replacement is read as `TooOld`; the rest never reach a Chat frame.
-                TaskOperation::ReplaceMessages { .. }
-                | TaskOperation::ReplaceProjection { .. }
-                | TaskOperation::ReplaceTask { .. }
-                | TaskOperation::Create { .. } => return None,
-            }
-        }
-    }
-    Some(changes)
-}
-
 /// One event per Task subscription explains whether a switch paid for the whole Chat.
 fn log_resolved(
     task_id: &TaskId,
     known: Option<u64>,
     chat_version: u64,
-    sync: &TaskChatSync,
+    sync: &ChatSync,
     full_reason: Option<FullReason>,
     started: Instant,
 ) {
     let (outcome, change_count) = match sync {
-        TaskChatSync::Current => ("current", 0),
-        TaskChatSync::Deltas { changes } => ("deltas", changes.len()),
-        TaskChatSync::Full => ("full", 0),
+        ChatSync::Current => ("current", 0),
+        ChatSync::Deltas { changes } => ("deltas", changes.len()),
+        ChatSync::Full => ("full", 0),
     };
     crate::logging::info(
         "task_subscription_resolved",

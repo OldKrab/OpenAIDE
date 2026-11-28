@@ -15,6 +15,34 @@ pub enum CommittedChatChange {
     Replace,
 }
 
+/// The Chat a published change belongs to.
+pub(crate) enum ChatTarget {
+    /// The Task's own Chat; its notification carries the Task revision.
+    Main { task_revision: u64 },
+    /// A Subagent's Chat, with its plan when the frame changed it.
+    Subagent {
+        subagent_id: String,
+        current_plan: Option<Option<openaide_app_server_protocol::snapshot::AgentPlanSnapshot>>,
+    },
+}
+
+impl CommittedChatChange {
+    /// The protocol change a subscriber receives for this committed change. A replacement has
+    /// none: the Task's is published whole by its synchronous commit, and a Subagent's Chat is
+    /// never replaced.
+    pub fn into_protocol(self) -> Option<openaide_app_server_protocol::events::TaskChatChange> {
+        use openaide_app_server_protocol::events::TaskChatChange;
+        match self {
+            Self::Append { item } => Some(TaskChatChange::Append { item }),
+            Self::Upsert { item } => Some(TaskChatChange::Upsert { item }),
+            Self::AppendText { message_id, text } => {
+                Some(TaskChatChange::AppendText { message_id, text })
+            }
+            Self::Replace => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDetailUpdate {
     pub artifact_id: String,
@@ -44,7 +72,7 @@ pub enum TaskUpdateKind {
     SubagentCatalogChanged {
         catalog: openaide_app_server_protocol::snapshot::SubagentCatalogSnapshot,
     },
-    /// One committed Subagent History revision; `TaskUpdate::revision` is its revision.
+    /// One committed Subagent History frame; `TaskUpdate::revision` is its Chat version.
     SubagentHistoryChanged {
         subagent_id: openaide_app_server_protocol::ids::SubagentId,
         chat: Vec<openaide_app_server_protocol::events::TaskChatChange>,
@@ -121,24 +149,43 @@ impl TaskUpdateNotifier {
         });
     }
 
+    /// Publishes the Chat changes one committed frame made, to the subscribers of the Chat they
+    /// belong to: the Task's, or a Subagent's. Both Chats share this one path, so a change is
+    /// addressed, versioned and ordered the same way for either.
     pub(crate) fn streamed_chat_changed(
         &self,
         task_id: &str,
-        revision: u64,
+        target: ChatTarget,
+        chat_version: Option<u64>,
         chat: Vec<openaide_app_server_protocol::events::TaskChatChange>,
     ) {
-        self.task_changed(
-            task_id,
-            revision,
-            CommittedTaskChange {
-                changes: TaskChanges {
-                    chat,
-                    ..Default::default()
+        match target {
+            ChatTarget::Main { task_revision } => self.task_changed(
+                task_id,
+                task_revision,
+                CommittedTaskChange {
+                    changes: TaskChanges {
+                        chat,
+                        chat_version,
+                        ..Default::default()
+                    },
+                    tool_details: Vec::new(),
+                    navigation: None,
                 },
-                tool_details: Vec::new(),
-                navigation: None,
-            },
-        );
+            ),
+            ChatTarget::Subagent {
+                subagent_id,
+                current_plan,
+            } => self.publish(TaskUpdate {
+                task_id: task_id.to_string(),
+                revision: chat_version.unwrap_or_default(),
+                kind: TaskUpdateKind::SubagentHistoryChanged {
+                    subagent_id: subagent_id.into(),
+                    chat,
+                    current_plan,
+                },
+            }),
+        }
     }
 
     pub(crate) fn history_sync_updated(
@@ -154,14 +201,33 @@ impl TaskUpdateNotifier {
         });
     }
 
+    /// Publishes what one artifact commit changed in a Tool detail: its replaced structured
+    /// details (a Subagent's Tool, whose commit no synchronous publisher owns) and the terminal
+    /// output appended after them, as one notification at the artifact sequence.
     pub(crate) fn tool_detail_changed(
         &self,
         task_id: &str,
         artifact_id: String,
         artifact_sequence: u64,
+        replaced: Option<ToolDetailSnapshot>,
         appends: Vec<crate::storage::task_journal::TerminalOutputAppend>,
     ) {
-        if appends.is_empty() {
+        use openaide_app_server_protocol::events::ToolDetailDelta;
+        let deltas = replaced
+            .map(|details| ToolDetailDelta::ReplaceDetails {
+                details: Box::new(details),
+            })
+            .into_iter()
+            .chain(
+                appends
+                    .into_iter()
+                    .map(|append| ToolDetailDelta::AppendTerminal {
+                        terminal_id: append.terminal_id,
+                        data: append.data,
+                    }),
+            )
+            .collect::<Vec<_>>();
+        if deltas.is_empty() {
             return;
         }
         self.publish(TaskUpdate {
@@ -169,15 +235,7 @@ impl TaskUpdateNotifier {
             revision: artifact_sequence,
             kind: TaskUpdateKind::ToolDetailChanged {
                 artifact_id,
-                deltas: appends
-                    .into_iter()
-                    .map(|append| {
-                        openaide_app_server_protocol::events::ToolDetailDelta::AppendTerminal {
-                            terminal_id: append.terminal_id,
-                            data: append.data,
-                        }
-                    })
-                    .collect(),
+                deltas,
             },
         });
     }
@@ -190,25 +248,6 @@ impl TaskUpdateNotifier {
             task_id: catalog.task_id.as_str().to_string(),
             revision: catalog.revision,
             kind: TaskUpdateKind::SubagentCatalogChanged { catalog },
-        });
-    }
-
-    pub(crate) fn subagent_history_changed(
-        &self,
-        task_id: &str,
-        subagent_id: &str,
-        revision: u64,
-        chat: Vec<openaide_app_server_protocol::events::TaskChatChange>,
-        current_plan: Option<Option<openaide_app_server_protocol::snapshot::AgentPlanSnapshot>>,
-    ) {
-        self.publish(TaskUpdate {
-            task_id: task_id.to_string(),
-            revision,
-            kind: TaskUpdateKind::SubagentHistoryChanged {
-                subagent_id: subagent_id.into(),
-                chat,
-                current_plan,
-            },
         });
     }
 

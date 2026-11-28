@@ -124,6 +124,37 @@ impl Store {
         })
     }
 
+    /// What changed in a Subagent's Chat after `known` up to `through`, the version of a
+    /// `subagent_history` read: the committed frames' operations, or why the client must take
+    /// the whole Chat (see `ChatChangesSince`). Works after a restart, since the frames are on
+    /// disk.
+    pub(crate) fn subagent_chat_changes_since(
+        &self,
+        task_id: &str,
+        subagent_id: &str,
+        known: u64,
+        through: u64,
+    ) -> Result<crate::storage::task_journal::ChatChangesSince, RuntimeError> {
+        crate::storage::id::validate_task_id(task_id)?;
+        validate_subagent_id(subagent_id)?;
+        let dir = self.subagent_root(task_id).join(subagent_id);
+        crate::storage::task_journal::subagent_log::changes_since(&dir, known, through).inspect_err(
+            |error| {
+                crate::logging::warn(
+                    "chat_log_read_failed",
+                    serde_json::json!({
+                        "operation": "subagent_chat_changes_since",
+                        "task_id": task_id,
+                        "subagent_id": subagent_id,
+                        "known_version": known,
+                        "chat_version": through,
+                        "error_kind": error.reason(),
+                    }),
+                );
+            },
+        )
+    }
+
     pub fn subagent_page_before(
         &self,
         task_id: &str,

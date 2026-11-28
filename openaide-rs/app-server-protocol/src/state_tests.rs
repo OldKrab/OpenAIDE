@@ -73,7 +73,7 @@ fn tool_detail_scope_identifies_one_task_artifact() {
 
 #[test]
 fn entity_reply_syncs_have_a_distinct_wire_form() {
-    use crate::state::{SubagentChatSync, TerminalOutputAppend, ToolTerminalSync};
+    use crate::state::{ChatSync, TerminalOutputAppend, ToolTerminalSync};
 
     assert_eq!(
         serde_json::to_value(ToolTerminalSync::Deltas {
@@ -93,7 +93,7 @@ fn entity_reply_syncs_have_a_distinct_wire_form() {
         json!({ "kind": "current" })
     );
     assert_eq!(
-        serde_json::to_value(SubagentChatSync::Full).unwrap(),
+        serde_json::to_value(ChatSync::Full).unwrap(),
         json!({ "kind": "full" })
     );
 }

@@ -1,8 +1,6 @@
 import type {
   AppServerEventPayload,
-  ChatSnapshot,
   SubscriptionSnapshot,
-  TaskChatChange,
   TerminalOutputSnapshot,
   ToolDetailSnapshot,
 } from "./generated/protocol.js";
@@ -11,23 +9,24 @@ import type {
   SubagentHistoryReplicaSnapshot,
   ToolDetailReplicaSnapshot,
 } from "./backendConnection.js";
-import { appendTextToMessageParts } from "./stateIngestionTask.js";
+import { applyChatChanges, resolveReplyChat } from "./chatChanges.js";
 import type { SnapshotUpdate } from "./stateIngestionTypes.js";
 import { changed, unchanged } from "./stateIngestionTypes.js";
 
 /**
  * The content version of an entity copy, offered as `knownVersion` when the client subscribes
- * again (ADR-0086): a Task's Chat version, a Subagent History's revision, a Tool detail's
- * artifact sequence.
+ * again (ADR-0086): a Task's or Subagent History's Chat version, a Tool detail's artifact
+ * sequence. A Subagent History whose Chat could not be read holds no Chat to build on, so it
+ * offers none.
  */
-export function entityVersion(snapshot: EntityReplicaSnapshot): number {
+export function entityVersion(snapshot: EntityReplicaSnapshot): number | undefined {
   switch (snapshot.kind) {
     case "task":
       return snapshot.chatVersion;
     case "toolDetail":
       return snapshot.details.revision;
     case "subagentHistory":
-      return snapshot.history.revision;
+      return snapshot.history.availability === "unavailable" ? undefined : snapshot.chatVersion;
   }
 }
 
@@ -52,24 +51,26 @@ export function installToolDetailReply(
 
 /**
  * Installs a Subagent History subscribe reply: its fields are always current and complete, its
- * Chat is the tail page (`full`) or that of `retained` (`current`). `undefined` means the reply
- * cannot be built on `retained`, and the caller must subscribe again without a known version.
+ * Chat is resolved as a Task's is (`resolveReplyChat`). `undefined` means the reply cannot be
+ * built on `retained`, and the caller must subscribe again without a known version.
  */
 export function installSubagentHistoryReply(
   reply: Extract<SubscriptionSnapshot, { kind: "subagentHistory" }>,
   retained?: SubagentHistoryReplicaSnapshot,
 ): SubagentHistoryReplicaSnapshot | undefined {
-  const { history, chatSync } = reply;
-  if (chatSync.kind === "full") return { kind: "subagentHistory", history };
+  const { history, chatVersion, chatSync } = reply;
   if (
-    !retained
-    || retained.history.taskId !== history.taskId
-    || retained.history.subagentId !== history.subagentId
+    chatSync.kind !== "full"
+    && (
+      !retained
+      || retained.history.taskId !== history.taskId
+      || retained.history.subagentId !== history.subagentId
+    )
   ) return undefined;
-  return {
-    kind: "subagentHistory",
-    history: { ...history, chat: retained.history.chat, startCursor: retained.history.startCursor },
-  };
+  const chat = resolveReplyChat(chatSync, history.chat, retained?.history.chat);
+  if (!chat) return undefined;
+  const startCursor = chatSync.kind === "full" ? history.startCursor : retained?.history.startCursor;
+  return { kind: "subagentHistory", history: { ...history, chat, startCursor }, chatVersion };
 }
 
 /** Applies one Tool detail notification: its fields and terminal appends, to its version. */
@@ -107,9 +108,9 @@ export function updateToolDetailSnapshot(
 }
 
 /**
- * Applies one Subagent History revision (ADR-0046). A revision that does not continue the held
- * copy, or a change to a message the copy should hold but does not, makes the replica re-read
- * the history.
+ * Applies one Subagent History notification: the Chat changes of one frame, through the Task's
+ * `applyChatChanges`, and the plan. A change to a message the copy should hold but does not
+ * makes the replica re-read the history.
  */
 export function updateSubagentHistorySnapshot(
   snapshot: SubagentHistoryReplicaSnapshot,
@@ -121,36 +122,25 @@ export function updateSubagentHistorySnapshot(
     || payload.subagentId !== history.subagentId) {
     return unchanged(snapshot);
   }
-  // A baseline can race with dispatch of a revision it already contains.
-  if (payload.revision <= history.revision) return unchanged(snapshot);
-  if (payload.revision !== history.revision + 1) {
+  // A baseline can race with dispatch of a frame it already contains.
+  if (payload.chatVersion <= snapshot.chatVersion) return unchanged(snapshot);
+  const chat = applyChatChanges(history.chat, payload.chat ?? []);
+  if (!chat) {
     return {
       kind: "resyncRequired",
-      reason: "subagentHistoryRevisionGap",
-      detail: { eventRevision: payload.revision, heldRevision: history.revision },
+      reason: "missingChatItem",
+      detail: { eventRevision: payload.chatVersion, heldRevision: snapshot.chatVersion },
     };
-  }
-  let chat = history.chat;
-  for (const change of payload.chat ?? []) {
-    const next = applyChatChange(chat, change);
-    if (!next) {
-      return {
-        kind: "resyncRequired",
-        reason: "missingChatItem",
-        detail: { eventRevision: payload.revision, heldRevision: history.revision },
-      };
-    }
-    chat = next;
   }
   return changed({
     kind: "subagentHistory",
     history: {
       ...history,
-      revision: payload.revision,
       availability: chat.hasMessages ? "available" : history.availability,
       chat,
       currentPlan: payload.currentPlan === undefined ? history.currentPlan : payload.currentPlan,
     },
+    chatVersion: payload.chatVersion,
   });
 }
 
@@ -165,31 +155,4 @@ function appendTerminalOutput(
     else next.push({ terminalId: append.terminalId, output: append.data });
   }
   return next;
-}
-
-/**
- * Returns the changed copy, or `undefined` when the change names a message the
- * copy should hold. A message missing from a copy with older pages unloaded
- * belongs to those pages, so its change is skipped.
- */
-function applyChatChange(chat: ChatSnapshot, change: TaskChatChange): ChatSnapshot | undefined {
-  switch (change.kind) {
-    case "append":
-      return { ...chat, items: [...chat.items, change.item], hasMessages: true };
-    case "replace":
-      return change.chat;
-    case "upsert":
-    case "appendText": {
-      const messageId = change.kind === "upsert" ? change.item.messageId : change.messageId;
-      const index = chat.items.findIndex((item) => item.messageId === messageId);
-      if (index === -1) return chat.hasMoreBefore ? chat : undefined;
-      const items = chat.items.map((item, itemIndex) => {
-        if (itemIndex !== index) return item;
-        return change.kind === "upsert"
-          ? change.item
-          : { ...item, parts: appendTextToMessageParts(item.parts, change.text) };
-      });
-      return { ...chat, items };
-    }
-  }
 }

@@ -64,9 +64,11 @@ different address.
   its version before the old files are removed. The catalog moves to schema 3 before
   the first migration, so an older App Server refuses it unchanged. Readers never
   migrate; they ask the worker to. The old stream engine is deleted.
-- **Known gap.** A Subagent artifact commit is an artifact-only Task frame, which
-  advances the Task's Chat version without a Chat change. Live `toolDetailChanged`
-  for Subagent Tools belongs to the sync change (ADR-0086).
+- **Sync.** A Subagent history is subscribed, resumed and published as a Task's Chat
+  is (ADR-0086): `current`, `deltas` or `full` from its frames, one coalesced Chat
+  notification per committed frame, and `toolDetailChanged` for its Tools. An
+  artifact commit is an artifact-only frame of the Task's `chat.log`, which advances
+  the Task's Chat version without a Chat change; ADR-0086 explains why that is no gap.
 
 ## Considered Options
 

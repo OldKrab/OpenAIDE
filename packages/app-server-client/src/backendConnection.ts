@@ -65,10 +65,14 @@ export type ToolDetailReplicaSnapshot = {
   details: ToolDetailSnapshot;
 };
 /**
- * A Subagent History replica's installed state: complete fields and the Chat page it holds.
- * `history.revision` is the history revision it was built at.
+ * A Subagent History replica's installed state, shaped like a Task's: complete fields, the Chat
+ * it holds, and the Chat version they were built at.
  */
-export type SubagentHistoryReplicaSnapshot = { kind: "subagentHistory"; history: SubagentHistorySnapshot };
+export type SubagentHistoryReplicaSnapshot = {
+  kind: "subagentHistory";
+  history: SubagentHistorySnapshot;
+  chatVersion: number;
+};
 /** An entity replica's installed state: what a subscribe reply resumes from (ADR-0086). */
 export type EntityReplicaSnapshot =
   | TaskReplicaSnapshot

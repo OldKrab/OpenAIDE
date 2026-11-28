@@ -49,14 +49,15 @@ pub trait SnapshotProvider {
 pub struct TaskSubscription {
     pub task: openaide_app_server_protocol::snapshot::TaskSnapshot,
     pub chat_version: u64,
-    pub chat_sync: openaide_app_server_protocol::state::TaskChatSync,
+    pub chat_sync: openaide_app_server_protocol::state::ChatSync,
 }
 
 /// A Subagent History subscription's reply: see `SubscriptionSnapshot::SubagentHistory`.
 #[derive(Debug, Clone)]
 pub struct SubagentHistorySubscription {
     pub history: openaide_app_server_protocol::snapshot::SubagentHistorySnapshot,
-    pub chat_sync: openaide_app_server_protocol::state::SubagentChatSync,
+    pub chat_version: u64,
+    pub chat_sync: openaide_app_server_protocol::state::ChatSync,
 }
 
 /// A Tool detail subscription's reply: see `SubscriptionSnapshot::ToolDetail`.
@@ -354,6 +355,7 @@ impl SnapshotProvider for SnapshotBuilder {
                 )?;
                 SubscriptionSnapshot::SubagentHistory {
                     history: subscription.history,
+                    chat_version: subscription.chat_version,
                     chat_sync: subscription.chat_sync,
                 }
             }
