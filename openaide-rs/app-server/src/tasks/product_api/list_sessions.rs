@@ -22,6 +22,7 @@ use super::{
 pub(super) struct NativeCatalogRefreshCoordinator {
     state: Arc<Mutex<NativeCatalogRefreshState>>,
     listing_slots: Arc<(Mutex<ListingSlots>, Condvar)>,
+    pub(super) complete_listings: Arc<super::unwatched_history::CompleteListings>,
 }
 
 pub(super) const MAX_CONCURRENT_CATALOG_LISTINGS: usize = 20;

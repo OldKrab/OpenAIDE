@@ -65,6 +65,11 @@ mod native_catalog_refresh_tests;
 #[path = "prepared_session_recovery_tests.rs"]
 mod prepared_session_recovery_tests;
 
+#[path = "released_session_recovery_tests.rs"]
+mod released_session_recovery_tests;
+#[path = "stopped_agent_open_tests.rs"]
+mod stopped_agent_open_tests;
+
 #[path = "session_deletion_tests.rs"]
 mod session_deletion_tests;
 

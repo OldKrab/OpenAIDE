@@ -259,7 +259,10 @@ impl TurnRunner {
         let thread_scheduled_at = Instant::now();
         let thread_task_id = task_id.clone();
         let thread_turn_id = turn_id.clone();
+        // An idle release must not slip in before the prompt reaches the Agent.
+        let session_hold = self.agent.hold_session(&session.key());
         thread::spawn(move || {
+            let _session_hold = session_hold;
             let runner_started = Instant::now();
             crate::logging::info(
                 "task_primary_prompt_runner_started",

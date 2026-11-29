@@ -323,6 +323,19 @@ impl TurnCancellation {
     }
 }
 
+/// Whether an Agent's process runs, and which run of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentProcessRun {
+    /// The runtime has no process that stops on its own.
+    Unmanaged,
+    Stopped,
+    /// Identifies one process from launch to exit.
+    Running(String),
+}
+
+/// An opaque guard; see [`AgentRuntime::hold_session`].
+pub type AgentSessionHold = Box<dyn Send>;
+
 pub trait AgentRuntime: Send + Sync {
     fn probe(&self, request: AgentProbeRequest) -> Result<AgentProbeResult, RuntimeError> {
         Err(RuntimeError::CapabilityMissing(format!(
@@ -371,6 +384,11 @@ pub trait AgentRuntime: Send + Sync {
         Ok(())
     }
 
+    /// The Agent's current process. It contacts no Agent and starts no process.
+    fn process_run(&self, _agent_id: &str) -> AgentProcessRun {
+        AgentProcessRun::Unmanaged
+    }
+
     fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -406,6 +424,13 @@ pub trait AgentRuntime: Send + Sync {
             "agent_resume_session:{}:{}",
             request.task_id, request.session_id
         )))
+    }
+
+    /// Keeps a live attachment from being released while the caller is about to use it.
+    /// `None` when there is no live attachment. It contacts no Agent. Runtimes whose
+    /// sessions never end on their own keep the default.
+    fn hold_session(&self, _session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        Some(Box::new(()))
     }
 
     fn attach_session_event_sink(

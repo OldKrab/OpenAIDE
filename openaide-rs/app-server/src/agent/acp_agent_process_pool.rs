@@ -23,8 +23,8 @@ use crate::agent::managed_acp_provisioner::{
 };
 use crate::agent::registry_handle::AgentRegistryHandle;
 use crate::agent::{
-    AgentAuthenticateRequest, AgentForkedSession, AgentListSessionsRequest, AgentSecretResolver,
-    AgentSessionDelete, AgentSessionFork,
+    AgentAuthenticateRequest, AgentForkedSession, AgentListSessionsRequest, AgentProcessRun,
+    AgentSecretResolver, AgentSessionDelete, AgentSessionFork,
 };
 use crate::logging;
 use crate::protocol::errors::RuntimeError;
@@ -197,6 +197,13 @@ impl AcpAgentProcessPool {
     #[cfg(test)]
     pub(super) fn with_list_timeout(&mut self, timeout: Duration) {
         self.list_timeout = timeout;
+    }
+
+    pub(super) fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.existing_process(agent_id)
+            .map_or(AgentProcessRun::Stopped, |process| {
+                AgentProcessRun::Running(process.lifetime.operation_id().to_string())
+            })
     }
 
     pub(super) fn open_session(

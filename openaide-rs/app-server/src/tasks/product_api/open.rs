@@ -1,5 +1,6 @@
 use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::ClientInstanceId;
+use openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot;
 use openaide_app_server_protocol::task::{
     TaskMarkReadParams, TaskOpenParams, TaskReloadNativeSessionParams,
 };
@@ -15,6 +16,7 @@ use crate::tasks::mutation::TaskMutationResult;
 use crate::tasks::native_session_service::HistoryRefreshRequest;
 use crate::tasks::native_session_service::OpenSessionResumeOutcome;
 
+use super::unwatched_history::UnwatchedHistory;
 use super::{protocol_error_from_runtime, TaskProductApi};
 
 pub(crate) trait TaskOpenWorkflow: Send + Sync {
@@ -44,6 +46,15 @@ pub(crate) trait TaskOpenWorkflow: Send + Sync {
             target: None,
         })
     }
+}
+
+/// How opening restores a session that no reload requirement covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenRestore {
+    /// The stored Chat is current.
+    Resume,
+    /// Nothing says whether the stored Chat is current.
+    Replay,
 }
 
 impl TaskProductApi {
@@ -114,7 +125,7 @@ impl TaskProductApi {
     }
 
     /// Task opening acknowledges first, then restores the known binding directly.
-    /// Catalog observation is discovery work and must never gate `session/resume`.
+    /// Only history that nobody watched while the Agent was stopped is listed first.
     fn spawn_adopted_task_refresh(&self, task: TaskRecord) {
         if !task_allows_history_recovery(&task) {
             return;
@@ -142,9 +153,51 @@ impl TaskProductApi {
                 requirement.observed_activity_at,
                 generation,
             );
+        } else if self.task_history_was_unwatched(&task)
+            && !self.native_sessions.is_live(&task.task_id)
+        {
+            self.spawn_unwatched_task_recovery(task, stored_session_id, generation);
         } else {
-            self.spawn_adopted_task_resume(task, stored_session_id, None, generation);
+            self.spawn_adopted_task_resume(
+                task,
+                stored_session_id,
+                generation,
+                OpenRestore::Resume,
+            );
         }
+    }
+
+    /// Chooses how to restore the session once a listing said what changed unwatched.
+    fn spawn_unwatched_task_recovery(
+        &self,
+        task: TaskRecord,
+        stored_session_id: String,
+        generation: crate::tasks::history_sync::PassiveSyncGeneration,
+    ) {
+        let api = self.clone();
+        std::thread::spawn(move || match api.observe_unwatched_history(&task) {
+            UnwatchedHistory::Unchanged => api.spawn_adopted_task_resume(
+                task,
+                stored_session_id,
+                generation,
+                OpenRestore::Resume,
+            ),
+            UnwatchedHistory::Unknown => api.spawn_adopted_task_resume(
+                task,
+                stored_session_id,
+                generation,
+                OpenRestore::Replay,
+            ),
+            UnwatchedHistory::Changed(requirement) => api.spawn_adopted_task_load(
+                task,
+                stored_session_id,
+                requirement.observed_activity_at,
+                generation,
+            ),
+            UnwatchedHistory::Removed => {
+                api.history_sync.finish_passive(&task.task_id, &generation)
+            }
+        });
     }
 
     /// A deferred requirement belongs to the next attachment recovery, so open loads first
@@ -165,11 +218,11 @@ impl TaskProductApi {
                 api.history_sync
                     .run_passive(&task.task_id, &generation, || {
                         api.publish_history_sync(
-                        &task.task_id,
-                        openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Syncing {
-                            generation: generation.value(),
-                        },
-                    );
+                            &task.task_id,
+                            TaskHistorySyncSnapshot::Syncing {
+                                generation: generation.value(),
+                            },
+                        );
                         log_open_load_started(&task, generation.value(), "reload_requirement");
                         api.native_sessions
                             .refresh_history(HistoryRefreshRequest {
@@ -203,7 +256,7 @@ impl TaskProductApi {
             match result.flatten() {
                 Some(Ok(Some(_))) => api.publish_history_sync(
                     &task.task_id,
-                    openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Updated {
+                    TaskHistorySyncSnapshot::Updated {
                         generation: generation.value(),
                     },
                 ),
@@ -221,14 +274,7 @@ impl TaskProductApi {
                         &task.task_id,
                         api.history_sync.reload_available_snapshot(&task.task_id),
                     );
-                    logging::warn(
-                        "native_session_open_load_failed",
-                        serde_json::json!({
-                            "task_id": task.task_id,
-                            "agent_id": task.agent_id,
-                            "error_code": format!("{:?}", error.code),
-                        }),
-                    );
+                    log_open_load_failed(&task, &error);
                 }
             }
             api.history_sync.finish_passive(&task.task_id, &generation);
@@ -241,68 +287,61 @@ impl TaskProductApi {
         &self,
         task: TaskRecord,
         stored_session_id: String,
-        native_session: Option<AgentListedSession>,
         generation: crate::tasks::history_sync::PassiveSyncGeneration,
+        restore: OpenRestore,
     ) {
         let api = self.clone();
         let observation_generation = self.native_catalog.observation_generation();
         std::thread::spawn(move || {
             let load_started = std::cell::Cell::new(false);
-            let result = api.history_sync.run_passive(&task.task_id, &generation, || {
-                match api
-                    .native_sessions
-                    .resume_for_open(&task, &stored_session_id)
-                    .map_err(|error| api.reconcile_session_recovery_error(&task, observation_generation, error))?
-                {
-                    OpenSessionResumeOutcome::Resumed => Ok(None),
-                    OpenSessionResumeOutcome::Unsupported => {
-                        load_started.set(true);
-                        api.publish_history_sync(
-                            &task.task_id,
-                            openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Syncing {
-                                generation: generation.value(),
-                            },
-                        );
-                        log_open_load_started(&task, generation.value(), "resume_unsupported");
-                        let refreshed_at = crate::time::now_string();
-                        let native_updated_at = refreshed_at.parse::<u128>().map_err(|_| {
-                            protocol_error_from_runtime(RuntimeError::Internal(
-                                "current history recovery timestamp is invalid".to_string(),
-                            ))
-                        })?;
-                        let native_session = native_session.unwrap_or_else(|| AgentListedSession {
-                            session_id: stored_session_id.clone(),
-                            cwd: task.workspace_root.clone(),
-                            title: None,
-                            last_activity: None,
-                            updated_at: None,
-                        });
-                        api.native_sessions
-                            .refresh_history(HistoryRefreshRequest {
-                                task: task.clone(),
-                                stored_session_id: stored_session_id.clone(),
-                                native_session,
-                                native_updated_at,
-                                refreshed_at,
-                                clear_reload_requirement_through: None,
-                            })
-                            .map_err(|error| api.reconcile_session_recovery_error(&task, observation_generation, error))
+            let replay = |trigger| {
+                load_started.set(true);
+                api.replay_history_for_open(&task, &stored_session_id, &generation, trigger)
+            };
+            let result = api
+                .history_sync
+                .run_passive(&task.task_id, &generation, || {
+                    if restore == OpenRestore::Replay {
+                        match replay("history_unwatched") {
+                            // An Agent that can only resume has no history to show.
+                            Err(RuntimeError::CapabilityMissing(_)) => {
+                                load_started.set(false);
+                                api.publish_history_sync(
+                                    &task.task_id,
+                                    TaskHistorySyncSnapshot::Idle {
+                                        generation: generation.value(),
+                                    },
+                                );
+                            }
+                            replayed => return replayed,
+                        }
                     }
-                }
-            });
+                    match api
+                        .native_sessions
+                        .resume_for_open(&task, &stored_session_id)?
+                    {
+                        OpenSessionResumeOutcome::Resumed => Ok(None),
+                        OpenSessionResumeOutcome::Unsupported => replay("resume_unsupported"),
+                    }
+                })
+                .map(|result| {
+                    result.map_err(|error| {
+                        api.reconcile_session_recovery_error(&task, observation_generation, error)
+                    })
+                });
             if !api.history_sync.is_current(&task.task_id, &generation) {
                 return;
             }
             match (load_started.get(), result) {
                 (true, Some(Ok(Some(_)))) => api.publish_history_sync(
                     &task.task_id,
-                    openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Updated {
+                    TaskHistorySyncSnapshot::Updated {
                         generation: generation.value(),
                     },
                 ),
                 (true, Some(Ok(None))) | (true, None) => api.publish_history_sync(
                     &task.task_id,
-                    openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Idle {
+                    TaskHistorySyncSnapshot::Idle {
                         generation: generation.value(),
                     },
                 ),
@@ -311,7 +350,9 @@ impl TaskProductApi {
                         api.history_sync.finish_passive(&task.task_id, &generation);
                         return;
                     }
-                    if let Err(persist_error) =
+                    if restore == OpenRestore::Replay {
+                        log_open_load_failed(&task, &error);
+                    } else if let Err(persist_error) =
                         api.record_history_update_failure(&task.task_id, &error.message)
                     {
                         logging::warn(
@@ -325,7 +366,7 @@ impl TaskProductApi {
                     api.mark_native_session_recovery_stale(&task.task_id, &stored_session_id);
                     api.publish_history_sync(
                         &task.task_id,
-                        openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot::Idle {
+                        TaskHistorySyncSnapshot::Idle {
                             generation: generation.value(),
                         },
                     );
@@ -349,6 +390,40 @@ impl TaskProductApi {
             }
             api.history_sync.finish_passive(&task.task_id, &generation);
         });
+    }
+
+    fn replay_history_for_open(
+        &self,
+        task: &TaskRecord,
+        stored_session_id: &str,
+        generation: &crate::tasks::history_sync::PassiveSyncGeneration,
+        trigger: &'static str,
+    ) -> Result<Option<crate::protocol::model::TaskSnapshot>, RuntimeError> {
+        self.publish_history_sync(
+            &task.task_id,
+            TaskHistorySyncSnapshot::Syncing {
+                generation: generation.value(),
+            },
+        );
+        log_open_load_started(task, generation.value(), trigger);
+        let refreshed_at = crate::time::now_string();
+        let native_updated_at = refreshed_at.parse::<u128>().map_err(|_| {
+            RuntimeError::Internal("current history recovery timestamp is invalid".to_string())
+        })?;
+        self.native_sessions.refresh_history(HistoryRefreshRequest {
+            task: task.clone(),
+            stored_session_id: stored_session_id.to_string(),
+            native_session: AgentListedSession {
+                session_id: stored_session_id.to_string(),
+                cwd: task.workspace_root.clone(),
+                title: None,
+                last_activity: None,
+                updated_at: None,
+            },
+            native_updated_at,
+            refreshed_at,
+            clear_reload_requirement_through: None,
+        })
     }
 
     fn record_history_update_failure(
@@ -416,6 +491,17 @@ fn log_open_load_started(task: &TaskRecord, generation: u64, trigger: &'static s
             "agent_id": task.agent_id,
             "generation": generation,
             "trigger": trigger,
+        }),
+    );
+}
+
+fn log_open_load_failed(task: &TaskRecord, error: &ProtocolError) {
+    logging::warn(
+        "native_session_open_load_failed",
+        serde_json::json!({
+            "task_id": task.task_id,
+            "agent_id": task.agent_id,
+            "error_code": format!("{:?}", error.code),
         }),
     );
 }

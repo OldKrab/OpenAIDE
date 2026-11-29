@@ -47,6 +47,7 @@ pub(super) async fn run(
         session_idle: mut session_idle_policy,
         process_lifetime,
         snapshot,
+        release,
     } = runtime;
     let OpenedAcpSession {
         mut active_session,
@@ -388,6 +389,12 @@ pub(super) async fn run(
             () = &mut idle_deadline, if supports_session_close && idle_close_eligible => {
                 // Autonomous cleanup has no external caller guard. Retain the
                 // process until this request completes or its own deadline expires.
+                if background_work.keeps_session() || !release.try_begin() {
+                    idle_deadline
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + session_idle.idle);
+                    continue;
+                }
                 let Some(_operation) = process_lifetime.acquire() else { break };
                 config_requests.abandon();
                 let idle_session_id = active_session.session_id().clone();

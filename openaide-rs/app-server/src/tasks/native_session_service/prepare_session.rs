@@ -6,6 +6,10 @@ impl NativeSessionService {
         task: &TaskRecord,
         cancellation: TurnCancellation,
     ) -> Result<(), RuntimeError> {
+        let _session_hold = task.agent_session_id.as_ref().and_then(|session_id| {
+            self.agent_gateway
+                .hold_session(&AgentSessionKey::new(&task.agent_id, session_id))
+        });
         let (session, missing_session_id) = match &task.agent_session_id {
             Some(session_id) => match self.agent_gateway.resume_session(AgentSessionResume {
                 agent_id: task.agent_id.clone(),
@@ -46,8 +50,12 @@ impl NativeSessionService {
             None => (self.start_new_session(task, cancellation.clone())?, None),
         };
         let session_start = TaskSessionStartGuard::new(&self.agent_gateway, session);
-        let new_session = task.agent_session_id.is_none() || missing_session_id.is_some();
-        let preferences = if new_session {
+        let preferences = if missing_session_id.is_some() {
+            Some(crate::tasks::config_preferences::for_replacement(
+                &self.store,
+                task,
+            )?)
+        } else if task.agent_session_id.is_none() {
             Some(self.store.read_agent_config_preferences(&task.agent_id)?)
         } else {
             None

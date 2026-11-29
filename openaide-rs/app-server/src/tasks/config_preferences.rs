@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use crate::agent::gateway::AgentGateway;
 use crate::agent::{AgentSession, AgentSessionSetConfigOptionRequest};
+use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{
     ConfigOption, ConfigOptionCategory, ConfigOptionCurrentValue, ConfigOptionKind,
     ConfigOptionsCatalog,
@@ -13,14 +14,35 @@ use crate::storage::Store;
 
 const MAX_RECONCILIATION_PASSES: usize = 2;
 
-/// Applies remembered user choices only after ACP has supplied the new session's
-/// authoritative catalog. Every response replaces the catalog before continuing.
-pub(crate) fn apply_to_prepared_session(
+/// The options a session that replaces this Task's missing one starts with: what the Task
+/// shows the user, and the Agent's remembered values for the rest. Another Task may have
+/// changed the remembered ones since.
+pub(crate) fn for_replacement(
+    store: &Store,
+    task: &TaskRecord,
+) -> Result<AgentConfigPreferences, RuntimeError> {
+    let mut options = task
+        .config_options_catalog
+        .as_ref()
+        .map(AgentConfigPreference::all_from)
+        .unwrap_or_default();
+    for remembered in store.read_agent_config_preferences(&task.agent_id)?.options {
+        if !options.iter().any(|shown| shown.id == remembered.id) {
+            options.push(remembered);
+        }
+    }
+    Ok(AgentConfigPreferences { options })
+}
+
+/// Applies a replacement session's options only after ACP has supplied its authoritative
+/// catalog. Every response replaces the catalog before continuing.
+pub(crate) fn apply_to_replacement_session(
     store: &Store,
     agent_gateway: &AgentGateway,
+    task: &TaskRecord,
     mut session: AgentSession,
-) -> Result<AgentSession, crate::protocol::errors::RuntimeError> {
-    let preferences = store.read_agent_config_preferences(&session.agent_id)?;
+) -> Result<AgentSession, RuntimeError> {
+    let preferences = for_replacement(store, task)?;
     if preferences.options.is_empty() || session.config_catalog.is_none() {
         return Ok(session);
     }
@@ -34,7 +56,7 @@ pub(crate) fn apply_to_prepared_session(
                 "session_id": session.session_id,
             }),
         );
-        return Err(crate::protocol::errors::RuntimeError::NotReady(
+        return Err(RuntimeError::NotReady(
             "Couldn’t apply your preferences.".into(),
         ));
     }

@@ -3,9 +3,10 @@ use std::sync::Arc;
 use crate::agent::status_cache::AgentStatusCache;
 use crate::agent::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentProbeRequest, AgentPrompt, AgentRuntime, AgentSession,
-    AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionKey, AgentSessionLoad,
-    AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart,
+    AgentLoadedSession, AgentProbeRequest, AgentProcessRun, AgentPrompt, AgentRuntime,
+    AgentSession, AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionHold,
+    AgentSessionKey, AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest,
+    AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{
@@ -70,6 +71,10 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
 
     fn shutdown_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
         self.inner.shutdown_agent(agent_id)
+    }
+
+    fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.inner.process_run(agent_id)
     }
 
     fn list_sessions(
@@ -142,6 +147,10 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
         let result = self.inner.resume_session(request);
         self.record_session_outcome(&agent_id, &result);
         result
+    }
+
+    fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.inner.hold_session(session)
     }
 
     fn attach_session_event_sink(

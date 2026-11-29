@@ -73,6 +73,18 @@ impl AcpNativeSubagentRouter {
         self.background_works.clone()
     }
 
+    /// Keeps a root session attached while its question waits for the user.
+    pub(super) fn question_opened(
+        &self,
+        root_session_id: &str,
+    ) -> Option<crate::agent::acp_background_work::OpenQuestion> {
+        self.background_works
+            .lock()
+            .expect("ACP background work map lock poisoned")
+            .get(root_session_id)
+            .map(crate::agent::acp_background_work::BackgroundWork::question_opened)
+    }
+
     pub(super) fn set_negotiated(&self, negotiated: bool, implementation_name: Option<&str>) {
         let mut state = self.inner.lock().expect("ACP Subagent router poisoned");
         state.negotiated = negotiated;

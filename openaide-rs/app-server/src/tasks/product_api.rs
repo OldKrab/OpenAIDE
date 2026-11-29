@@ -74,6 +74,7 @@ mod set_pinned;
 mod set_title;
 mod stop_subagent;
 mod support_recovery;
+mod unwatched_history;
 mod workflows;
 
 pub(crate) use queue::queued_attachment_paths_are_available;

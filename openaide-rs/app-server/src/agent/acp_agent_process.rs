@@ -115,6 +115,7 @@ pub(super) struct AcpAgentProcessOpen {
         tokio::sync::watch::Receiver<crate::agent::attached_native_session::SessionIdleTimeouts>,
     /// Receives the started session before startup is reported, then moves to the event loop.
     pub(super) snapshot: crate::agent::attached_native_session::SessionSnapshotPublisher,
+    pub(super) release: crate::agent::attached_native_session::SessionRelease,
 }
 
 pub(super) struct AcpAgentProcessInput {
@@ -661,6 +662,7 @@ async fn open_on_shared_process(
         terminal_owner_id,
         session_idle,
         snapshot,
+        release,
     } = open;
     terminal_registry.begin_open(terminal_owner_id);
     let terminal_owner = terminal_registry.owner(terminal_owner_id);
@@ -741,7 +743,10 @@ async fn open_on_shared_process(
     let session_traces_for_task = Arc::clone(session_traces);
     let session_id_for_task = session_id.clone();
     let process_lifetime = process_lifetime.clone();
+    let session_ended = release.ended_on_drop();
     tokio::spawn(async move {
+        // Last to drop: until then this process rejects the session as already attached.
+        let _session_ended = session_ended;
         let result = AttachedNativeSession::run(AttachedNativeSessionRunInput {
             opened,
             request_agent_id,
@@ -759,6 +764,7 @@ async fn open_on_shared_process(
             session_idle,
             process_lifetime,
             snapshot,
+            release,
         })
         .await;
         let _ = tokio::task::spawn_blocking(move || terminal_owner.close()).await;

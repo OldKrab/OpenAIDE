@@ -221,7 +221,7 @@ impl TaskProductApi {
         Ok(())
     }
 
-    fn refresh_native_session_context(
+    pub(super) fn refresh_native_session_context(
         &self,
         agent_id: &str,
         project_id: &str,
@@ -349,11 +349,17 @@ impl TaskProductApi {
                     &seen_session_ids,
                     project_id,
                 )?;
+                self.native_catalog_refresh.complete_listings.record(
+                    agent_id,
+                    workspace_root,
+                    self.agent_gateway.process_run(agent_id),
+                );
             }
             Ok(NativeSessionContextRefresh {
                 project_id: project_id.to_string(),
                 discovered_count: seen_session_ids.len(),
                 has_more,
+                complete,
             })
         })();
         let fields = serde_json::json!({
@@ -384,8 +390,10 @@ impl TaskProductApi {
     }
 }
 
-struct NativeSessionContextRefresh {
+pub(super) struct NativeSessionContextRefresh {
     project_id: String,
     discovered_count: usize,
     has_more: bool,
+    /// The Agent reported every session of this workspace.
+    pub(super) complete: bool,
 }

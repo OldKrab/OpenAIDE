@@ -74,6 +74,8 @@ mod codex_collaboration;
 mod compaction;
 #[cfg(unix)]
 mod process_idle_runtime;
+#[cfg(unix)]
+mod session_release_runtime;
 mod steering_runtime;
 mod subagent_delegation_replay;
 mod task_chat_runtime;

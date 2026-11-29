@@ -75,12 +75,16 @@ impl NativeSessionService {
         }
     }
 
-    /// Reports whether this process still owns the Prepared Task's live update subscription.
+    /// Reports whether this process still owns the Prepared Task's live update subscription
+    /// and the Native Session behind it has not ended. A subscription outlives its session.
     pub(crate) fn is_live(&self, task_id: &str) -> bool {
-        self.subscriptions
+        let session = self
+            .subscriptions
             .lock()
             .expect("native session subscriptions poisoned")
-            .contains_key(task_id)
+            .get(task_id)
+            .map(|subscription| subscription.session.clone());
+        session.is_some_and(|session| self.agent_gateway.hold_session(&session).is_some())
     }
 
     /// Ends legacy anonymous Agent and Thought messages at the durable User-message
@@ -129,6 +133,12 @@ impl NativeSessionService {
                 "Session deletion is unresolved; retry Delete before starting more work".into(),
             ));
         }
+        // Held from before the lookup, so an attached session cannot end between being
+        // found and receiving the prompt. A session opened here was just used.
+        let _session_hold = task.agent_session_id.as_ref().and_then(|session_id| {
+            self.agent_gateway
+                .hold_session(&AgentSessionKey::new(&task.agent_id, session_id))
+        });
         let opened = match self.acquire_for_prompt(&task) {
             Ok(opened) => {
                 crate::logging::info(
@@ -445,9 +455,10 @@ impl NativeSessionService {
     ) -> Result<OpenedNativeSession<'_>, RuntimeError> {
         let started = self.start_new_session(task, cancellation)?;
         let started = TaskSessionStartGuard::new(&self.agent_gateway, started);
-        let restored = crate::tasks::config_preferences::apply_to_prepared_session(
+        let restored = crate::tasks::config_preferences::apply_to_replacement_session(
             &self.store,
             &self.agent_gateway,
+            task,
             started.session().clone(),
         )?;
         started.commit();

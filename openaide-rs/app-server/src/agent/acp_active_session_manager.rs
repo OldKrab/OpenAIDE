@@ -12,16 +12,16 @@ use crate::agent::acp_host_terminal_ownership::AcpTerminalOwnerId;
 use crate::agent::acp_trace::{AcpTraceSession, AcpTraceState};
 use crate::agent::attached_native_session::{
     session_snapshot_channel, AttachedNativeSession, AttachedNativeSessionChannels,
-    SessionIdleTimeouts,
+    SessionIdleTimeouts, SessionRelease,
 };
 use crate::agent::attached_native_session_registry::AttachedNativeSessionRegistry;
 use crate::agent::managed_acp_provisioner::ManagedAcpProvisioner;
 use crate::agent::registry_handle::AgentRegistryHandle;
 use crate::agent::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentPrompt, AgentPromptOutcome, AgentSession, AgentSessionDelete,
-    AgentSessionEventSink, AgentSessionFork, AgentSessionKey, AgentSessionLoad, AgentSessionResume,
-    AgentSessionSetConfigOptionRequest, AgentSessionStart,
+    AgentLoadedSession, AgentProcessRun, AgentPrompt, AgentPromptOutcome, AgentSession,
+    AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionHold, AgentSessionKey,
+    AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::host::HostBridge;
@@ -128,6 +128,10 @@ impl AcpActiveSessionManager {
         Ok(started.session)
     }
 
+    pub(super) fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.processes.process_run(agent_id)
+    }
+
     pub(super) fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -226,6 +230,10 @@ impl AcpActiveSessionManager {
         Ok(started.session)
     }
 
+    pub(super) fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.sessions.hold_session(session)
+    }
+
     pub(super) fn attach_session_event_sink(
         &self,
         session: &AgentSessionKey,
@@ -314,6 +322,7 @@ impl AcpActiveSessionManager {
             let (close_tx, close_rx) = tokio_mpsc::unbounded_channel();
             let (started_tx, started_rx) = mpsc::channel();
             let (snapshot_publisher, snapshot_reader) = session_snapshot_channel();
+            let release = SessionRelease::default();
             let trace = Some(AcpTraceSession::new(
                 self.trace_state.clone(),
                 request.task_id(),
@@ -333,6 +342,7 @@ impl AcpActiveSessionManager {
                 terminal_owner_id: AcpTerminalOwnerId::next(),
                 session_idle: self.session_idle.subscribe(),
                 snapshot: snapshot_publisher,
+                release: release.clone(),
             };
             let process_session = self.processes.open_session(&agent_id, process_open)?;
 
@@ -398,6 +408,7 @@ impl AcpActiveSessionManager {
                     cancel_tx,
                     close_tx,
                     snapshot: snapshot_reader,
+                    release,
                 },
                 process_session.terminal_error,
                 process_session.terminal_owner,

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use crate::agent::attached_native_session::AttachedNativeSession;
 use crate::agent::{
     AgentEventSink, AgentLoadedSession, AgentPrompt, AgentPromptOutcome, AgentSession,
-    AgentSessionDelete, AgentSessionEventSink, AgentSessionKey, AgentSessionLoad,
+    AgentSessionDelete, AgentSessionEventSink, AgentSessionHold, AgentSessionKey, AgentSessionLoad,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{ConfigOptionCurrentValue, ConfigOptionsCatalog};
@@ -23,6 +23,10 @@ impl AttachedNativeSessionRegistry {
         }
     }
 
+    pub(super) fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.get(session)?.hold()
+    }
+
     pub(super) fn contains(&self, session: &AgentSessionKey) -> bool {
         self.get(session).is_some()
     }
@@ -35,7 +39,8 @@ impl AttachedNativeSessionRegistry {
         let mut sessions = self.sessions.lock().expect("ACP session registry poisoned");
         // Idle attachments close their receivers independently. Pruning before every
         // insertion keeps dead handles from accumulating as Tasks are opened.
-        sessions.retain(|_, attachment| attachment.is_running());
+        // A handle still being released stays, so a caller reopening it can wait for it.
+        sessions.retain(|_, attachment| attachment.is_running() || attachment.is_being_released());
         if sessions.contains_key(&session) {
             drop(sessions);
             let _ = session_attachment.close();
@@ -157,6 +162,7 @@ impl AttachedNativeSessionRegistry {
                 if attachment.is_running() {
                     return Err(error);
                 }
+                attachment.wait_until_released();
                 crate::logging::warn(
                     "acp_dead_session_handle_evicted",
                     serde_json::json!({
@@ -214,9 +220,11 @@ impl AttachedNativeSessionRegistry {
 
         // Dead handles must not make resume succeed. The next explicit Send can then
         // load the Native Session through the normal session service path.
-        let removed = sessions.remove(session).is_some();
+        let removed = sessions.remove(session);
         drop(sessions);
-        if removed {
+        if let Some(attachment) = removed {
+            // Reopening a session that is still being released would race its close.
+            attachment.wait_until_released();
             crate::logging::warn(
                 "acp_dead_session_handle_evicted",
                 serde_json::json!({
