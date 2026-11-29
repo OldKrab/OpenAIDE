@@ -17,7 +17,7 @@ fn the_device_credential_is_replaced_by_the_local_one() {
 
     assert_eq!(
         text(&head),
-        "POST /app HTTP/1.1\r\nAuthorization: Bearer local-token\r\nHost: x\r\nX-OpenAIDE-Connection-Id: conn-1\r\n\r\n"
+        "POST /app HTTP/1.1\r\nAuthorization: Bearer local-token\r\nX-OpenAIDE-Remote-Device: 1\r\nHost: x\r\nX-OpenAIDE-Connection-Id: conn-1\r\n\r\n"
     );
     assert_eq!(head.connection_id.as_deref(), Some("conn-1"));
 }

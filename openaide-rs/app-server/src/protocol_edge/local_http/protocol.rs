@@ -3,7 +3,7 @@ use openaide_app_server_protocol::methods::{
 };
 use serde_json::{json, Value};
 
-use crate::client_lifecycle::{AppServerTime, ConnectionId};
+use crate::client_lifecycle::{AppServerTime, ConnectionId, LOCAL_HTTP_CONNECTION_PREFIX};
 use crate::logging;
 use crate::protocol_edge::stdio::wire::{
     client_response, event_wire_messages, id_to_gateway_id,
@@ -611,7 +611,9 @@ pub(super) fn valid_connection_id(value: Option<&str>) -> Option<ConnectionId> {
     {
         return None;
     }
-    Some(ConnectionId::new(format!("local-http:{value}")))
+    Some(ConnectionId::new(format!(
+        "{LOCAL_HTTP_CONNECTION_PREFIX}{value}"
+    )))
 }
 
 fn wire_value(message: WireMessage) -> Value {

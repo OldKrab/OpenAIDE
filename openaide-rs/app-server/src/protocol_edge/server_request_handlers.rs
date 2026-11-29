@@ -159,9 +159,16 @@ impl RpcGateway {
         }
         self.remove_expired_client_workspace_roots(client_instance_id, now);
         self.file_viewer.release_client(client_instance_id);
+        let remaining = self.client_hub.client_counts();
         crate::logging::info(
             "client_detach_completed",
-            serde_json::json!({ "client_instance_id": client_instance_id }),
+            serde_json::json!({
+                "client_instance_id": client_instance_id,
+                // Which clients still hold the App Server explains why it outlives this one.
+                "same_computer_clients": remaining.same_computer,
+                "remote_device_clients": remaining.remote_device,
+                "keeps_server_running": !last_client,
+            }),
         );
         if last_client {
             self.begin_draining_after_last_client("explicit_detach");
@@ -225,6 +232,8 @@ impl RpcGateway {
                 serde_json::json!({
                     "client_count": batch.expired.len(),
                     "client_instance_ids": batch.expired,
+                    "same_computer_clients": self.client_hub.client_counts().same_computer,
+                    "remote_device_clients": self.client_hub.client_counts().remote_device,
                     "last_client_expired": batch.last_client_expired,
                 }),
             );
@@ -278,6 +287,7 @@ impl RpcGateway {
                     "from_status": format!("{previous:?}"),
                     "to_status": "Draining",
                     "reason_code": reason,
+                    "remote_device_clients": self.client_hub.client_counts().remote_device,
                 }),
             );
         }

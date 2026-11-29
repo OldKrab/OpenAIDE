@@ -29,6 +29,9 @@ const MAX_HEAD_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 const HEAD_END: &[u8] = b"\r\n\r\n";
 const CONNECTION_ID_HEADER: &str = "x-openaide-connection-id";
+/// Tells the local listener that the request came from a Remote Device. A device gains nothing
+/// by sending it: the listener only looks for its presence.
+pub(crate) const REMOTE_DEVICE_HEADER: &str = "X-OpenAIDE-Remote-Device";
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 /// A write to the device that waits this long means the device is not taking
 /// data: its connection stalled, or it stopped reading this stream. Healthy
@@ -203,7 +206,10 @@ pub(crate) fn trust_head(head: &[u8], auth_token: &str) -> Result<TrustedHead, B
         .ok_or(BridgeError::InvalidHead)?;
     let mut bytes = Vec::with_capacity(head.len() + auth_token.len() + 32);
     bytes.extend_from_slice(request_line.as_bytes());
-    bytes.extend_from_slice(format!("\r\nAuthorization: Bearer {auth_token}\r\n").as_bytes());
+    bytes.extend_from_slice(
+        format!("\r\nAuthorization: Bearer {auth_token}\r\n{REMOTE_DEVICE_HEADER}: 1\r\n")
+            .as_bytes(),
+    );
     let mut connection_id = None;
     for line in lines.filter(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':').ok_or(BridgeError::InvalidHead)?;

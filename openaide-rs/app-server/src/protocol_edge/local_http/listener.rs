@@ -105,6 +105,8 @@ pub(crate) struct LocalHttpRequest {
     pub target: String,
     pub authorization: Option<String>,
     pub connection_id: Option<String>,
+    /// The Remote Device bridge forwarded this request.
+    pub remote_device: bool,
     pub client_instance_id: Option<String>,
     pub task_id: Option<String>,
     pub file_name: Option<String>,
@@ -235,6 +237,7 @@ fn handle_stream_with_socket_route(
             target: request.target,
             authorization: request.authorization,
             connection_id: request.connection_id,
+            remote_device: request.remote_device,
             client_instance_id: request.client_instance_id,
             task_id: request.task_id,
             file_name: request.file_name,

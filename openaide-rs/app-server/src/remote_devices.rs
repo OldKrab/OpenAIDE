@@ -16,7 +16,7 @@ use openaide_app_server_protocol::devices::{
 };
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
 
-mod bridge;
+pub(crate) mod bridge;
 #[cfg(test)]
 pub(crate) use bridge::BridgeTarget;
 pub mod edge;
