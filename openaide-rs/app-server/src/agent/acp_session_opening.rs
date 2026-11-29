@@ -15,6 +15,7 @@ use crate::agent::acp_session_runner::{
 };
 use crate::agent::acp_trace::AcpTraceSession;
 use crate::agent::acp_update_projection::ReplayProjectionResult;
+use crate::agent::attached_native_session::SessionHistory;
 use crate::agent::prompt_content::{
     validate_prompt_attachments, PromptContentCapabilities, PromptContentPolicy,
 };
@@ -40,8 +41,7 @@ pub(super) struct OpenedAcpSession {
     pub(super) active_session: AcpActiveSession,
     pub(super) supports_session_close: bool,
     pub(super) supports_session_delete: bool,
-    /// A new session may not exist durably until its first prompt creates history.
-    pub(super) idle_close_eligible: bool,
+    pub(super) history: SessionHistory,
     pub(super) content_policy: PromptContentPolicy,
     pub(super) started_session: AgentSession,
     pub(super) replayed_messages: Vec<NormalizedMessage>,
@@ -156,7 +156,10 @@ async fn open_acp_session_inner<'a>(
         }
     }
 
-    let idle_close_eligible = !matches!(&context.request, AcpSessionOpenRequest::Start(_));
+    let history = match &context.request {
+        AcpSessionOpenRequest::Start(_) => SessionHistory::Empty,
+        _ => SessionHistory::Kept,
+    };
     let (active_session, applied_options, replayed_commands, replay) = match context.request {
         AcpSessionOpenRequest::Start(request) => {
             let session_cwd = normalized_session_cwd(&request.cwd);
@@ -263,7 +266,7 @@ async fn open_acp_session_inner<'a>(
         active_session,
         supports_session_close,
         supports_session_delete: runner.supports_session_delete(),
-        idle_close_eligible,
+        history,
         content_policy,
         started_session,
         replayed_messages: replay.messages,

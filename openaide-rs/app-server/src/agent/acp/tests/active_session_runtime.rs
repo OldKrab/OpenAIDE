@@ -953,57 +953,6 @@ fn listing_sessions_does_not_create_a_native_session() {
 }
 
 #[test]
-fn new_native_session_waits_for_history_before_idle_close() {
-    let temp = tempfile::TempDir::new().expect("temp dir");
-    let Some((runtime, log_path)) = fixture_runtime(&temp, "idle-session") else {
-        return;
-    };
-    let runtime = runtime.with_session_idle_timeout(crate::test_sync::EXPIRES);
-
-    let session = runtime
-        .start_session(start_request("task-idle-session", cwd_string()))
-        .expect("start session");
-    let session_sink = Arc::new(CapturingSessionSink::default());
-    runtime
-        .attach_session_event_sink(&session.key(), session_sink.clone())
-        .expect("attach session sink");
-
-    // A session without durable history is held open until its first prompt.
-    crate::test_sync::outlast(crate::test_sync::EXPIRES);
-    assert_eq!(
-        read_fixture_methods(&log_path),
-        ["initialize", "session/new"]
-    );
-
-    assert_eq!(
-        runtime
-            .prompt(
-                AgentPrompt {
-                    agent_id: "codex".to_string(),
-                    task_id: "task-idle-session".to_string(),
-                    session_id: session.session_id,
-                    text: "create durable history".to_string(),
-                    attachments: Vec::new(),
-                    cancellation: TurnCancellation::new(),
-                },
-                Arc::new(CapturingEventSink::default()),
-            )
-            .expect("first prompt remains usable after the empty-session idle timeout"),
-        AgentPromptOutcome::EndTurn
-    );
-    wait_for_method(&log_path, "session/close");
-    assert_eq!(
-        read_fixture_methods(&log_path),
-        [
-            "initialize",
-            "session/new",
-            "session/prompt",
-            "session/close"
-        ]
-    );
-}
-
-#[test]
 fn resumed_native_session_is_closed_after_the_idle_timeout() {
     let temp = tempfile::TempDir::new().expect("temp dir");
     let Some((runtime, log_path)) = fixture_runtime(&temp, "idle-session") else {

@@ -7,6 +7,8 @@ use crate::agent::{
 };
 use crate::test_sync::{outlast, wait_until, EXPIRES, NEVER};
 
+use std::time::Instant;
+
 const SESSION: &str = "session-1";
 
 struct Fixture {
@@ -46,6 +48,23 @@ impl Fixture {
             cancellation: TurnCancellation::new(),
             secret_resolver: None,
         })
+    }
+
+    fn start(&self) -> AgentSession {
+        let session = self
+            .runtime
+            .start_session(AgentSessionStart {
+                agent_id: "codex".into(),
+                task_id: "task-release".into(),
+                cwd: "/tmp".into(),
+                model_id: None,
+                context: Vec::new(),
+                cancellation: TurnCancellation::new(),
+                secret_resolver: None,
+            })
+            .unwrap();
+        assert_eq!(session.session_id, SESSION);
+        session
     }
 
     fn prompt(&self) -> Result<AgentPromptOutcome, RuntimeError> {
@@ -88,6 +107,14 @@ impl Fixture {
             .iter()
             .filter(|seen| *seen == method)
             .count()
+    }
+
+    /// Earlier work would have ended the period already, so the release would be immediate.
+    fn released_a_full_period_after(&self, worked_at: Instant) {
+        self.expire();
+        self.wait_for_release();
+        // timing: contract — a lower bound on a real timer, so load can only lengthen it.
+        assert!(worked_at.elapsed() >= EXPIRES);
     }
 
     fn wait_for_release(&self) {
@@ -220,6 +247,127 @@ fn a_running_background_command_keeps_the_process() {
     });
 }
 
+#[test]
+fn a_prompt_restarts_the_time_to_release() {
+    let fixture = Fixture::new("plain");
+    fixture.resume().unwrap();
+    outlast(EXPIRES);
+
+    let worked_at = Instant::now();
+    fixture.prompt().unwrap();
+
+    fixture.released_a_full_period_after(worked_at);
+}
+
+#[test]
+fn an_answered_option_change_restarts_the_time_to_release() {
+    let fixture = Fixture::new("hold_config");
+    let session = fixture.resume().unwrap();
+    let mut worked_at = Instant::now();
+    thread::scope(|scope| {
+        let changed = scope.spawn(|| {
+            fixture
+                .runtime
+                .set_session_config_option(AgentSessionSetConfigOptionRequest {
+                    agent_id: "codex".into(),
+                    session_id: session.session_id.clone(),
+                    config_id: "model".into(),
+                    value: ConfigOptionCurrentValue::id("deep"),
+                    diagnostic_operation_id: None,
+                })
+        });
+        wait_until("the option change to reach the Agent", || {
+            fixture.count("session/set_config_option") == 1
+        });
+        outlast(EXPIRES);
+        worked_at = Instant::now();
+        fixture.open_gate();
+        changed.join().unwrap().unwrap();
+    });
+
+    fixture.released_a_full_period_after(worked_at);
+}
+
+/// An Agent may work without a prompt, so what it reports counts as work too.
+#[test]
+fn an_agent_update_restarts_the_time_to_release() {
+    let fixture = Fixture::new("background");
+    let session = fixture.resume().unwrap();
+    let sink = Arc::new(CapturingSessionSink::default());
+    fixture
+        .runtime
+        .attach_session_event_sink(&session.key(), sink.clone())
+        .unwrap();
+    outlast(EXPIRES);
+
+    let worked_at = Instant::now();
+    fixture.open_gate();
+    wait_until("the command's end to arrive", || {
+        sink.metadata_updates().len() == 2
+    });
+
+    fixture.released_a_full_period_after(worked_at);
+}
+
+/// Looking at a Chat reattaches its view and reuses the open session. Neither is work, so
+/// a visible Chat is released on time however often someone returns to it.
+#[test]
+fn viewing_a_chat_does_not_postpone_its_release() {
+    let fixture = Fixture::new("plain");
+    let session = fixture.resume().unwrap();
+    let sink: Arc<dyn AgentSessionEventSink> = Arc::new(CapturingSessionSink::default());
+    fixture.expire();
+    wait_until(
+        "the session to be released while it is being viewed",
+        || {
+            let _ = fixture
+                .runtime
+                .attach_session_event_sink(&session.key(), sink.clone());
+            let _ = fixture.resume();
+            fixture.count("session/close") > 0
+        },
+    );
+}
+
+/// It holds nothing yet, so a session prepared for a new Task is released like any other.
+#[test]
+fn a_session_that_was_never_prompted_is_released() {
+    let fixture = Fixture::new("plain");
+    let session = fixture.start();
+    fixture
+        .runtime
+        .attach_session_event_sink(&session.key(), Arc::new(CapturingSessionSink::default()))
+        .unwrap();
+    fixture.expire();
+    fixture.wait_for_release();
+}
+
+/// Nothing proves that the Agent kept what the user typed, so the only copy of the
+/// conversation it has is the open session.
+#[test]
+fn a_session_whose_first_prompt_failed_is_kept() {
+    let fixture = Fixture::new("failing_prompt");
+    fixture.start();
+    fixture.prompt().unwrap_err();
+    fixture.expire();
+    outlast(EXPIRES);
+    assert_eq!(fixture.count("session/close"), 0);
+
+    fixture.open_gate();
+    fixture.prompt().unwrap();
+    fixture.wait_for_release();
+}
+
+/// A failed later prompt leaves the earlier conversation as durable as it was.
+#[test]
+fn a_failed_later_prompt_does_not_keep_the_session() {
+    let fixture = Fixture::new("failing_prompt");
+    fixture.resume().unwrap();
+    fixture.prompt().unwrap_err();
+    fixture.expire();
+    fixture.wait_for_release();
+}
+
 /// Answers the Agent's question once the test lets it.
 #[derive(Default)]
 struct AskedSink {
@@ -302,7 +450,12 @@ for line in sys.stdin:
     elif method == "session/set_config_option":
         if mode == "hold_config": wait_for_gate()
         result = {"configOptions": []}
+    elif method == "session/new":
+        result = {"sessionId": "session-1"}
     elif method == "session/prompt":
+        if mode == "failing_prompt" and not os.path.exists(os.path.join(here, "gate")):
+            emit({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32603, "message": "failed"}})
+            continue
         result = {"stopReason": "end_turn"}
     emit({"jsonrpc": "2.0", "id": request["id"], "result": result})
     if method == "session/resume" and mode == "background":
@@ -311,6 +464,7 @@ for line in sys.stdin:
         def finish():
             wait_for_gate()
             update(session, {"sessionUpdate": "async_task_state_update", "asyncTaskId": "command-1", "state": "completed"})
+            update(session, {"sessionUpdate": "session_info_update", "title": "finished"})
         update(session, {"sessionUpdate": "session_info_update", "title": "started"})
         threading.Thread(target=finish, daemon=True).start()
     if method == "session/prompt" and mode == "question":

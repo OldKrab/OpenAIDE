@@ -53,7 +53,7 @@ pub(super) async fn run(
         mut active_session,
         supports_session_close,
         supports_session_delete,
-        mut idle_close_eligible,
+        mut history,
         content_policy,
         started_session,
         ..
@@ -82,7 +82,8 @@ pub(super) async fn run(
         sinks: session_event_sinks,
     };
     let mut session_idle = *session_idle_policy.borrow_and_update();
-    let idle_deadline = tokio::time::sleep(session_idle.idle);
+    let mut last_work = tokio::time::Instant::now();
+    let idle_deadline = tokio::time::sleep_until(last_work + session_idle.idle);
     tokio::pin!(idle_deadline);
 
     loop {
@@ -113,6 +114,7 @@ pub(super) async fn run(
                 break;
             }
             Some(()) = cancel_rx.recv() => {
+                last_work = tokio::time::Instant::now();
                 if let Err(error) = cancel_active_prompt(&active_session, trace.as_ref()).await {
                     crate::logging::error(
                         "acp_idle_prompt_cancel_failed",
@@ -124,6 +126,7 @@ pub(super) async fn run(
                 let Some(command) = command else {
                     break;
                 };
+                let is_work = !matches!(command, AcpSessionCommand::SetEventSink { .. });
                 match command {
                     AcpSessionCommand::SetEventSink { sink } => {
                         // The first sink follows the session/new, load, or resume that
@@ -212,7 +215,7 @@ pub(super) async fn run(
                             snapshot.publish(&session_snapshot);
                         }
                         if result.is_ok() {
-                            idle_close_eligible = true;
+                            history.confirm();
                         }
                         report_own_session_operation(
                             session_event_sink.as_ref(), &request_agent_id, "session_loaded",
@@ -268,8 +271,9 @@ pub(super) async fn run(
                             &config_catalog,
                             &commands_catalog,
                         );
-                        if result.is_ok() {
-                            idle_close_eligible = true;
+                        match &result {
+                            Ok(_) => history.confirm(),
+                            Err(_) => history.prompt_failed(),
                         }
                         let _ = done_tx.send(result);
                     }
@@ -320,8 +324,12 @@ pub(super) async fn run(
                         );
                     }
                 }
+                if is_work {
+                    last_work = tokio::time::Instant::now();
+                }
             }
             (reply_tx, result) = deletion.next_response() => {
+                last_work = tokio::time::Instant::now();
                 let deleted = result.is_ok();
                 let _ = reply_tx.send(result);
                 if deleted {
@@ -332,9 +340,11 @@ pub(super) async fn run(
             config = config_rx.recv(), if config_requests.can_dispatch() && !deletion.is_pending() => {
                 let Some(config) = config else { break; };
                 config_requests.dispatch(&active_session, config);
+                last_work = tokio::time::Instant::now();
             }
             response = config_requests.next_response() => {
                 let Some(response) = response else { continue; };
+                last_work = tokio::time::Instant::now();
                 for update in take_preceding_session_updates(&mut active_session)
                     .await
                     .map_err(|error| crate::agent::acp_errors::internal_error(error.to_string()))?
@@ -363,6 +373,7 @@ pub(super) async fn run(
             }
             update = active_session.read_update() => {
                 let update = update?;
+                last_work = tokio::time::Instant::now();
                 apply_opened_session_message(
                     &request_agent_id,
                     update,
@@ -386,13 +397,12 @@ pub(super) async fn run(
             Ok(()) = session_idle_policy.changed() => {
                 session_idle = *session_idle_policy.borrow_and_update();
             }
-            () = &mut idle_deadline, if supports_session_close && idle_close_eligible => {
+            () = &mut idle_deadline, if supports_session_close && history.may_be_released() => {
                 // Autonomous cleanup has no external caller guard. Retain the
                 // process until this request completes or its own deadline expires.
                 if background_work.keeps_session() || !release.try_begin() {
-                    idle_deadline
-                        .as_mut()
-                        .reset(tokio::time::Instant::now() + session_idle.idle);
+                    last_work = tokio::time::Instant::now();
+                    idle_deadline.as_mut().reset(last_work + session_idle.idle);
                     continue;
                 }
                 let Some(_operation) = process_lifetime.acquire() else { break };
@@ -404,6 +414,8 @@ pub(super) async fn run(
                         "agent_id": request_agent_id,
                         "session_id": idle_session_id.to_string(),
                         "idle_timeout_ms": session_idle.idle.as_millis(),
+                        "last_work_age_ms": last_work.elapsed().as_millis(),
+                        "history": history.as_str(),
                     }),
                 );
                 let connection = active_session.connection();
@@ -437,9 +449,9 @@ pub(super) async fn run(
                 break;
             }
         }
-        idle_deadline
-            .as_mut()
-            .reset(tokio::time::Instant::now() + session_idle.idle);
+        // Reopening a Chat and changing the policy are not work, so they leave the
+        // deadline where the last work put it.
+        idle_deadline.as_mut().reset(last_work + session_idle.idle);
         snapshot.publish_catalogs(&config_catalog, &commands_catalog);
     }
 

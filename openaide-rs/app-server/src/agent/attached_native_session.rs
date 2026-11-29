@@ -18,6 +18,7 @@ use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{ConfigOptionCurrentValue, ConfigOptionsCatalog};
 
 mod commands;
+mod history;
 mod idle_policy;
 mod prompt_lifecycle;
 mod release;
@@ -25,6 +26,7 @@ mod runtime;
 mod snapshot;
 
 pub(super) use commands::{AcpSessionCommand, AcpSessionConfigCommand};
+pub(super) use history::SessionHistory;
 pub(super) use idle_policy::SessionIdleTimeouts;
 use prompt_lifecycle::PromptLifecycle;
 pub(super) use prompt_lifecycle::PromptRequestGuard;
