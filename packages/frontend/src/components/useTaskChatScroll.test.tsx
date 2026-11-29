@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskChatScrollState } from "../state/store";
 
 const virtualizerOptions = vi.hoisted(() => ({
-  latest: undefined as { anchorTo?: "end" | "start"; onChange?: () => void } | undefined,
+  latest: undefined as { anchorTo?: "end" | "start" } | undefined,
+  // Like TanStack, reports a change with the virtualizer instance.
+  notifyChange: undefined as (() => void) | undefined,
   scrollToIndex: vi.fn(),
   reportedDistanceFromEnd: undefined as number | undefined,
 }));
@@ -14,7 +16,7 @@ vi.mock("@tanstack/react-virtual", async () => {
   const React = await import("react");
   type Options = {
     anchorTo?: "end" | "start";
-    onChange?: () => void;
+    onChange?: (instance: ReturnType<typeof createVirtualizer>) => void;
     count: number;
     getItemKey: (index: number) => string;
     getScrollElement: () => HTMLDivElement | null;
@@ -26,7 +28,9 @@ vi.mock("@tanstack/react-virtual", async () => {
       optionsRef.current = options;
       const virtualizerRef = React.useRef<ReturnType<typeof createVirtualizer> | undefined>(undefined);
       virtualizerRef.current ??= createVirtualizer(optionsRef);
-      return virtualizerRef.current;
+      const instance = virtualizerRef.current;
+      virtualizerOptions.notifyChange = () => options.onChange?.(instance);
+      return instance;
     },
   };
 
@@ -118,7 +122,7 @@ describe("useTaskChatScroll", () => {
     expect(jumpShown(tree)).toBe(true);
 
     virtualizerOptions.reportedDistanceFromEnd = 0;
-    act(() => virtualizerOptions.latest?.onChange?.());
+    act(() => virtualizerOptions.notifyChange?.());
 
     expect(jumpShown(tree)).toBe(false);
   });

@@ -3,6 +3,7 @@ import type { KeyboardEvent, PointerEvent, UIEvent, WheelEvent } from "react";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import type { VirtualizerOptions } from "@tanstack/react-virtual";
 import type { TaskChatScrollState } from "../state/store";
+import { useChatJumpToLatest } from "./chatJumpToLatest";
 import { isChatViewportAtEnd, isVerticalScrollbarPointer, keyboardScrollDirection, nestedControlOwnsScrollKey } from "./taskChatScrollInput";
 import type { ScrollIntent } from "./taskChatScrollInput";
 
@@ -42,8 +43,6 @@ export type UserMessageNavigation = {
   targetKey?: string;
 };
 
-const SHOW_JUMP_TO_LATEST_DISTANCE_PX = 96;
-const HIDE_JUMP_TO_LATEST_DISTANCE_PX = 48;
 const AUTO_FILL_HISTORY_BUFFER_PX = 120;
 const MAX_AUTO_FILL_PAGES = 4;
 const CHAT_ROW_ESTIMATE_PX = 72;
@@ -119,13 +118,11 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const [scrollOwnership, setScrollOwnershipState] = useState<TaskChatScrollState["ownership"]>(
     savedScrollState?.ownership ?? "following",
   );
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
-  const [moreBelow, setMoreBelow] = useState(false);
+  const { hideJumpToLatest, moreBelow, showJumpToLatest, updateJumpToLatest } = useChatJumpToLatest();
   const [currentUserMessageKey, setCurrentUserMessageKey] = useState<string | undefined>(undefined);
   const [userMessageAnnouncement, setUserMessageAnnouncement] = useState<string | undefined>(undefined);
   const [userMessageScrollTargetIndex, setUserMessageScrollTargetIndex] = useState<number | undefined>(undefined);
   const [userMessageTargetKey, setUserMessageTargetKey] = useState<string | undefined>(undefined);
-  const virtualizerChangedRef = useRef<() => void>(() => undefined);
   onScrollStateRef.current = onScrollState;
 
   const getItemKey = useCallback(
@@ -206,7 +203,9 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     followOnAppend: scrollOwnership === "following",
     getItemKey,
     getScrollElement: () => messageListRef.current,
-    onChange: () => virtualizerChangedRef.current(),
+    // The Chat's scroll event can run before TanStack records the new offset, and a
+    // measurement can move the end without any scroll event. Both end in a change here.
+    onChange: updateJumpToLatest,
     // Avoid a blank first render before the App Shell viewport is measured.
     initialRect: CHAT_INITIAL_RECT,
     overscan: userMessageScrollTargetIndex === undefined ? 4 : 12,
@@ -412,18 +411,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     scrollIntentRef.current = intent;
   }, []);
 
-  const updateJumpToLatestVisibility = useCallback(() => {
-    const distanceFromBottom = virtualizer.getDistanceFromEnd();
-    setMoreBelow(distanceFromBottom > 2);
-    setShowJumpToLatest((visible) => (
-      visible
-        ? distanceFromBottom > HIDE_JUMP_TO_LATEST_DISTANCE_PX
-        : distanceFromBottom > SHOW_JUMP_TO_LATEST_DISTANCE_PX
-    ));
-  }, [virtualizer]);
-  // The Chat's scroll event can run before TanStack records the new offset, and a
-  // measurement can move the end without any scroll event. Both end in a change here.
-  virtualizerChangedRef.current = updateJumpToLatestVisibility;
+  const updateJumpToLatestVisibility = useCallback(() => updateJumpToLatest(virtualizer), [updateJumpToLatest, virtualizer]);
 
   const autoLoadEarlierIfUnderfilled = useCallback(() => {
     const messageList = messageListRef.current;
@@ -662,10 +650,10 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const jumpToLatest = useCallback(() => {
     scrollIntentRef.current = undefined;
     userMessageNavigationLockRef.current = undefined;
-    setShowJumpToLatest(false);
+    hideJumpToLatest();
     setScrollOwnership("following");
     virtualizer.scrollToEnd({ behavior: prefersReducedMotion() ? "auto" : "smooth" });
-  }, [setScrollOwnership, virtualizer]);
+  }, [hideJumpToLatest, setScrollOwnership, virtualizer]);
 
   // Overlay expansion is reading intent: preserve the viewport before its scroll range changes.
   const pauseFollowing = useCallback(() => {
