@@ -208,8 +208,25 @@ impl TaskProductApi {
                             .as_str()
                             .to_string(),
                         );
+                        crate::logging::info(
+                            "native_session_history_reconciled",
+                            serde_json::json!({
+                                "task_id": task.task_id,
+                                "agent_id": task.agent_id,
+                                "removed_count": 1,
+                                "evidence": "session_open",
+                            }),
+                        );
                     }
-                    Ok(false) => {}
+                    Ok(false) => crate::logging::info(
+                        "native_session_history_reconcile_skipped",
+                        serde_json::json!({
+                            "task_id": task.task_id,
+                            "agent_id": task.agent_id,
+                            "evidence": "session_open",
+                            "reason": "history_changed_or_protected",
+                        }),
+                    ),
                     Err(cleanup_error) => return protocol_error_from_runtime(cleanup_error),
                 }
             }

@@ -108,7 +108,7 @@ fn commit_frame(task_dir: &Path, schema_version: u16) {
         }
     }
     let mut metadata = metadata(task_dir);
-    let next = metadata["chatFrame"].as_u64().unwrap() + 1;
+    let next = metadata["chatSequence"].as_u64().unwrap() + 1;
     frame::append(
         &task_dir.join("chat.log"),
         &FutureFrame {
@@ -120,7 +120,7 @@ fn commit_frame(task_dir: &Path, schema_version: u16) {
         },
     )
     .unwrap();
-    metadata["chatFrame"] = json!(next);
+    metadata["chatSequence"] = json!(next);
     metadata["storageSequence"] = json!(metadata["storageSequence"].as_u64().unwrap() + 1);
     write_metadata(task_dir, &metadata);
 }
@@ -314,7 +314,7 @@ fn a_rebuilt_chat_continues_the_frame_numbers_of_the_set_aside_one() {
     let root = TempDir::new().unwrap();
     let task_dir = stored_task(root.path());
     commit_frame(&task_dir, CHAT_SCHEMA_VERSION + 1);
-    let before = metadata(&task_dir)["chatFrame"].as_u64().unwrap();
+    let before = metadata(&task_dir)["chatSequence"].as_u64().unwrap();
 
     let store = open(root.path());
     store.load(TASK_ID).unwrap();

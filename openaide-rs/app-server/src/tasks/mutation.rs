@@ -588,7 +588,8 @@ impl TaskMutations {
 
     pub(crate) fn purge_existing_tombstone(&self, task_id: &str) -> Result<(), RuntimeError> {
         let guard = self.lock();
-        let task = self.store.read_task(task_id)?;
+        // Metadata suffices: purging a tombstone never reads its Chat.
+        let task = self.store.read_task_metadata(task_id)?;
         if !task.tombstoned {
             return Err(RuntimeError::Conflict(
                 "Only a tombstoned Task can be physically purged".to_string(),

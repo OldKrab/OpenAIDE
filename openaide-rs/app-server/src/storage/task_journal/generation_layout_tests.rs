@@ -97,12 +97,15 @@ fn a_released_generation_task_converts_lazily_and_keeps_its_task_and_chat_facts(
     assert_eq!(loaded.task.message_queue.revision, 2);
     assert_eq!(loaded.task.agent_session_id.as_deref(), Some("session_1"));
 
-    // The converted Task is published as a schema 2 `task.json` and one
-    // `chat.log` that continues the generation's numbering; the old files are gone.
+    // The converted Task keeps the released `task.json` shape, naming the
+    // `chat.log` marker, and one `chat.log` continues the generation's
+    // numbering; the old files are gone.
     let converted = task_json(&task_dir);
-    assert_eq!(converted["schemaVersion"], 2);
-    assert_eq!(converted["chatFrame"], 2);
-    assert!(converted.get("chatSnapshot").is_none() && converted.get("chatJournal").is_none());
+    assert_eq!(converted["schemaVersion"], 1);
+    assert_eq!(converted["chatSequence"], 2);
+    assert_eq!(converted["chatSnapshot"], "chat.snapshot.chat-log");
+    assert_eq!(converted["chatJournal"], "chat.journal.chat-log");
+    assert!(task_dir.join("chat.snapshot.chat-log").is_file());
     assert!(task_dir.join("chat.log").is_file());
     assert!(generation_files(&task_dir).is_empty());
     assert_eq!(store.chat_version(FIXTURE_TASK).unwrap(), 2);
@@ -120,7 +123,7 @@ fn a_released_generation_task_converts_lazily_and_keeps_its_task_and_chat_facts(
         .unwrap();
     store.shutdown().unwrap();
     assert!(generation_files(&task_dir).is_empty());
-    assert_eq!(task_json(&task_dir)["chatFrame"], 3);
+    assert_eq!(task_json(&task_dir)["chatSequence"], 3);
     let (reopened, _) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
     assert_eq!(
         text_of(&reopened.load(FIXTURE_TASK).unwrap().messages[0]),
@@ -151,7 +154,10 @@ fn a_failed_conversion_leaves_the_released_bytes_authoritative_and_retryable() {
 
     fs::remove_dir(task_dir.join("chat.log.compact")).unwrap();
     assert_eq!(store.load(FIXTURE_TASK).unwrap().messages.len(), 2);
-    assert_eq!(task_json(&task_dir)["schemaVersion"], 2);
+    assert_eq!(
+        task_json(&task_dir)["chatSnapshot"],
+        "chat.snapshot.chat-log"
+    );
     store.shutdown().unwrap();
 }
 
@@ -186,7 +192,7 @@ fn a_journal_frame_past_the_released_checkpoint_rolls_forward_at_startup() {
     let listed = &store.list_task_records()[0];
     assert!(listed.message_queue.items.is_empty());
     assert_eq!(listed.message_queue.revision, 2);
-    assert_eq!(task_json(&task_dir)["chatFrame"], 2);
+    assert_eq!(task_json(&task_dir)["chatSequence"], 2);
     assert_eq!(store.load(FIXTURE_TASK).unwrap().messages.len(), 2);
     store.shutdown().unwrap();
 }
@@ -210,7 +216,10 @@ fn a_newer_released_chat_in_the_generation_layout_is_set_aside_and_continues_num
     assert!(task_dir.join("set-aside").join(SNAPSHOT).is_file());
     assert!(task_dir.join("set-aside").join(JOURNAL).is_file());
     assert!(generation_files(&task_dir).is_empty());
-    assert_eq!(task_json(&task_dir)["schemaVersion"], 2);
+    assert_eq!(
+        task_json(&task_dir)["chatSnapshot"],
+        "chat.snapshot.chat-log"
+    );
     // The released generation ended at frame 2, so the rebuilt Chat covers frame 3.
     assert_eq!(store.chat_version(FIXTURE_TASK).unwrap(), 3);
     store.shutdown().unwrap();
