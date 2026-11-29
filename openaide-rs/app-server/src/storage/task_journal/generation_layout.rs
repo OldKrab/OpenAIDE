@@ -5,10 +5,13 @@
 //! `chat.log`; nothing writes it any more.
 //!
 //! The conversion runs lazily at the Task's normal hydration boundary. It
-//! writes and validates the whole `chat.log`, publishes it with the schema 2
-//! `task.json` (the commit point), and only then removes the old files. A
-//! failure before the commit leaves the old bytes authoritative and the next
-//! hydration retries.
+//! writes and validates the whole `chat.log` and its marker
+//! (`chat_log_marker.rs`), publishes the `task.json` that names the marker
+//! (the commit point), and only then removes the old files. A failure before
+//! the commit leaves the old bytes authoritative and the next hydration
+//! retries. A `chat.log` left by an earlier layout, such as the one an older
+//! App Server orphaned when it set the Chat aside, is overwritten and never
+//! read: only `task.json` says which layout is authoritative.
 
 use std::collections::HashMap;
 use std::fs;
@@ -23,6 +26,7 @@ use crate::storage::atomic::sync_directory;
 use crate::storage::records::TaskRecord;
 
 use super::chat_log::{self, ChatFrame, ChatSnapshotFile};
+use super::chat_log_marker;
 use super::frame::{self, FaultInjector, JournalKind};
 use super::model::TaskProjection;
 use super::split::{self, CHAT_SCHEMA_VERSION};
@@ -238,7 +242,8 @@ pub(super) fn migrate(task_dir: &Path, faults: &FaultInjector) -> Result<u64, Ru
             message_meta: projection.message_meta.clone(),
             artifact_heads: projection.artifact_heads.clone(),
         };
-        // Written and read back before it can be referenced.
+        // Written and read back before it can be referenced; any `chat.log`
+        // already there is stale and replaced.
         let log_bytes = chat_log::publish_snapshot(
             task_dir,
             loaded.last_frame,
@@ -246,7 +251,9 @@ pub(super) fn migrate(task_dir: &Path, faults: &FaultInjector) -> Result<u64, Ru
             JournalKind::Compaction,
             faults,
         )?;
-        // The commit point: the schema 2 `task.json` names the converted Chat.
+        // The marker is durable before `task.json` names it.
+        chat_log_marker::write(task_dir)?;
+        // The commit point: `task.json` names the marker of the converted Chat.
         split::publish_task(
             task_dir,
             &projection.task,
@@ -325,13 +332,15 @@ pub(super) fn remove_files(task_dir: &Path) -> Result<(), RuntimeError> {
 }
 
 /// A name in the generation layout: the unsuffixed pair or one per generation.
+/// The `chat.log` marker shares the prefix but belongs to the live Chat.
 pub(super) fn is_generation_file(name: &str) -> bool {
-    [CHAT_SNAPSHOT_FILE, CHAT_JOURNAL_FILE].iter().any(|base| {
-        name == *base
-            || name
-                .strip_prefix(base)
-                .is_some_and(|rest| rest.starts_with('.'))
-    })
+    name != chat_log_marker::SNAPSHOT_NAME
+        && [CHAT_SNAPSHOT_FILE, CHAT_JOURNAL_FILE].iter().any(|base| {
+            name == *base
+                || name
+                    .strip_prefix(base)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        })
 }
 
 /// The schema version a Chat snapshot records, read without loading it.

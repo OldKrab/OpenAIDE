@@ -6,15 +6,14 @@ const JOURNAL_HEADER_BYTES = JOURNAL_MAGIC.length + 2;
 const MAX_FRAME_BYTES = 256 * 1024 * 1024;
 const CHAT_LOG_MAGIC = Buffer.from("OAIDECL\0");
 const CHAT_LOG_HEADER_BYTES = CHAT_LOG_MAGIC.length + 2 + 8;
+const CHAT_LOG_MARKER = "chat.snapshot.chat-log";
 const SUPPORTED_CHAT_SCHEMA_VERSIONS = new Set([1, 2]);
 
 /** Identifies the durable metadata envelope used by task-store-v1. */
 export function splitMetadata(taskFile) {
   if (!taskFile || typeof taskFile !== "object" || !taskFile.task) return undefined;
-  // Schema 2 keeps the Chat in one chat.log; schema 1 (not yet converted) names a snapshot and journal.
-  if (taskFile.schemaVersion === 2 ? typeof taskFile.chatFrame === "number" : typeof taskFile.chatSnapshot === "string") {
-    return taskFile;
-  }
+  // Both layouts are schema 1. A chat.log Task names a marker as its snapshot; otherwise it names a generation.
+  if (taskFile.schemaVersion === 1 && typeof taskFile.chatSnapshot === "string") return taskFile;
   return undefined;
 }
 
@@ -23,7 +22,7 @@ export function splitMetadata(taskFile) {
  * The App Server owns repair; this diagnostic helper must remain read-only.
  */
 export function readSplitProjectionMaybe(taskDir, metadata) {
-  if (metadata.schemaVersion === 2) return readChatLogMaybe(taskDir, metadata);
+  if (metadata.chatSnapshot === CHAT_LOG_MARKER) return readChatLogMaybe(taskDir, metadata);
   if (metadata.schemaVersion !== 1) return { error: `${path.join(taskDir, "task.json")}: unsupported Task metadata version` };
   if (typeof metadata.chatJournal !== "string") {
     return { error: `${path.join(taskDir, "task.json")}: missing Chat journal generation` };
@@ -84,8 +83,8 @@ function readChatLogMaybe(taskDir, metadata) {
       artifactHeads: structuredClone(snapshot.artifactHeads ?? {}),
       journal: { frameCount: 0, incompleteTailBytes: records.incompleteTailBytes },
     };
-    const committed = records.frames.filter((frame) => frame.sequence <= metadata.chatFrame);
-    if (covers + committed.length < metadata.chatFrame) throw new Error("Chat log is behind committed Task metadata");
+    const committed = records.frames.filter((frame) => frame.sequence <= metadata.chatSequence);
+    if (covers + committed.length < metadata.chatSequence) throw new Error("Chat log is behind committed Task metadata");
     for (const frame of committed) applyChatOperations(projection, frame.operations ?? []);
     projection.journal.frameCount = committed.length;
     return { value: projection };
