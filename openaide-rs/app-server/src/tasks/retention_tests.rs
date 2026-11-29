@@ -324,3 +324,98 @@ fn task_record(task_id: &str, workspace: &str, activity: String) -> TaskRecord {
         preparation: TaskPreparationRecord::Ready,
     }
 }
+
+/// Installs the checked-in generation-layout Task (the layout released before
+/// `chat.log`) into a state root before the store opens.
+fn install_generation_task(state: &std::path::Path) -> std::path::PathBuf {
+    let task_dir = state.join("task-store-v1/tasks/task_generation_fixture");
+    std::fs::create_dir_all(&task_dir).unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/storage/task_journal/fixtures/generation-layout-v1");
+    for entry in std::fs::read_dir(fixture).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), task_dir.join(entry.file_name())).unwrap();
+    }
+    task_dir
+}
+
+fn maintenance_api(state: std::path::PathBuf) -> (Store, TaskProductApi) {
+    let store = Store::open(state).unwrap();
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(crate::agent::mock::MockAgent),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    (store, api)
+}
+
+#[test]
+fn startup_maintenance_leaves_a_retained_task_unloaded_and_unconverted() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+    api.mark_task_used_at_for_test("task_generation_fixture", now)
+        .unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 0);
+    assert!(
+        !store.task_journal().is_loaded("task_generation_fixture"),
+        "maintenance decides on metadata and hydrates nothing"
+    );
+    assert!(task_dir.join("chat.snapshot.7f3a9c").is_file());
+    assert!(task_dir.join("chat.journal.7f3a9c").is_file());
+    assert!(!task_dir.join("chat.log").exists());
+}
+
+#[test]
+fn an_expired_generation_task_is_still_purged() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+    let cutoff = now - 7 * 24 * 60 * 60 * 1_000;
+    api.mark_task_used_at_for_test("task_generation_fixture", cutoff)
+        .unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 1);
+    assert!(!task_dir.exists());
+    assert!(matches!(
+        store.read_task("task_generation_fixture"),
+        Err(RuntimeError::TaskNotFound(_))
+    ));
+}
+
+#[test]
+fn maintenance_purges_a_tombstoned_generation_task() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    // The Task is tombstoned in its metadata, as a purge interrupted by a
+    // crash leaves it.
+    let path = task_dir.join("task.json");
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["task"]["tombstoned"] = true.into();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 1);
+    assert!(!task_dir.exists());
+    assert!(matches!(
+        store.read_task("task_generation_fixture"),
+        Err(RuntimeError::TaskNotFound(_))
+    ));
+}

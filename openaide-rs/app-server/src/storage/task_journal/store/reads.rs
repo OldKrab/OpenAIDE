@@ -116,6 +116,22 @@ impl TaskJournalStore {
             .contains_key(task_id)
     }
 
+    /// The Task's metadata record from the Navigation catalog, without
+    /// hydrating its Chat. Commits publish the catalog record under the same
+    /// lock as the projection, and an epoch overlay is already part of it, so
+    /// it is as current as the projection's Task for every field a caller
+    /// decides on; a caller about to act on it re-reads the projection first.
+    pub(crate) fn task_metadata(&self, task_id: &str) -> Result<TaskRecord, RuntimeError> {
+        validate_task_id(task_id)?;
+        self.inner
+            .catalog
+            .read()
+            .expect("Task catalog poisoned")
+            .get(task_id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::TaskNotFound(task_id.to_string()))
+    }
+
     /// Projects metadata without cloning Chat or queued attachment payloads. The
     /// callback runs under a read lock and must not call back into storage.
     pub(crate) fn inspect_task_record<T>(
