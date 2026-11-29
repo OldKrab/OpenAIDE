@@ -20,7 +20,7 @@ use crate::storage::subagents::{self, SubagentState};
 use super::artifact::ARTIFACTS_DIR;
 use super::frame::{self, FaultInjector};
 use super::model::TaskProjection;
-use super::{chat_log, generation_layout, split};
+use super::{chat_log, chat_log_marker, generation_layout, split};
 
 /// The latest set-aside Chat, kept for manual recovery until a later set-aside
 /// replaces it or the Task is deleted. Nothing reads it back.
@@ -70,6 +70,7 @@ fn chat_identity(file: &split::TaskFile) -> String {
 /// error, so a damaged Chat still fails closed.
 pub(super) fn detect(task_dir: &Path) -> Option<NewerChat> {
     let file = split::read_task_file(task_dir).ok()??;
+    let mut marker = None;
     let (snapshot, file_format, frame_format, schema, known_file_format) = match &file {
         split::TaskFile::Generations(metadata) => {
             let snapshot =
@@ -84,6 +85,9 @@ pub(super) fn detect(task_dir: &Path) -> Option<NewerChat> {
             )
         }
         split::TaskFile::Current(_) => {
+            // A newer App Server's marker makes the Chat newer even when the
+            // log itself still reads.
+            marker = chat_log_marker::newer_version(task_dir);
             let log = chat_log::recorded_versions(&chat_log::path(task_dir)).ok();
             (
                 log.as_ref().and_then(|recorded| recorded.snapshot_schema),
@@ -96,6 +100,7 @@ pub(super) fn detect(task_dir: &Path) -> Option<NewerChat> {
     };
     [
         ("chat_snapshot", snapshot, split::CHAT_SCHEMA_VERSION),
+        ("chat_log_marker", marker, chat_log_marker::SCHEMA_VERSION),
         ("chat_journal_format", file_format, known_file_format),
         ("chat_frame_format", frame_format, frame::FORMAT_VERSION),
         ("chat_journal_schema", schema, split::CHAT_SCHEMA_VERSION),

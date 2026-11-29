@@ -142,9 +142,11 @@ test("chat.log tasks replay only the frames the checkpoint commits", () => {
   fs.writeFileSync(
     taskFile,
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 1,
       storageSequence: 2,
-      chatFrame: 5,
+      chatSequence: 5,
+      chatSnapshot: "chat.snapshot.chat-log",
+      chatJournal: "chat.journal.chat-log",
       task: { task_id: "task_log", status: "inactive", message_history_version: 2 },
     }),
   );
@@ -182,7 +184,7 @@ test("chat.log tasks replay only the frames the checkpoint commits", () => {
   assert.equal(run("doctor", "task_log").finding_count, 0);
 
   const damaged = JSON.parse(fs.readFileSync(taskFile, "utf8"));
-  damaged.chatFrame = 9;
+  damaged.chatSequence = 9;
   fs.writeFileSync(taskFile, JSON.stringify(damaged));
   assert.ok(run("doctor", "task_log").findings.some((finding) => finding.code === "chat-storage-invalid"));
 });

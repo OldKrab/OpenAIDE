@@ -15,28 +15,34 @@ use crate::storage::atomic::{replace_file as durable_replace, sync_directory};
 use crate::storage::records::TaskRecord;
 
 use super::chat_log::{self, ChatFrame, ChatSnapshotFile, TaskMetadataPatch};
+use super::chat_log_marker;
 use super::frame::{FaultInjector, FaultPoint, JournalKind};
 use super::generation_layout::{self, GenerationMetadata};
 use super::model::{JournalFrame, TaskOperation, TaskProjection};
 use super::store::RecoveredTask;
 
 pub(super) const TASK_FILE: &str = "task.json";
-/// Version 2 names a `chat.log`; version 1 named Chat generations
-/// (`generation_layout.rs`) and is converted when its Task hydrates.
-const TASK_SCHEMA_VERSION: u16 = 2;
+/// Both layouts write version 1 so an older App Server can still read the
+/// Task's metadata (ADR-0078). A `chat.log` Task is told from a generation
+/// Task by `chatSnapshot` (`chat_log_marker.rs`), and a generation Task is
+/// converted when it hydrates.
+const TASK_SCHEMA_VERSION: u16 = generation_layout::TASK_SCHEMA_VERSION;
 /// Version 3 stores Chat images as references (ADR-0075). A version 2 Chat
 /// reads unchanged; hydration moves any inline images out and compacts it.
 pub(super) const CHAT_SCHEMA_VERSION: u16 = 3;
 
-#[derive(Deserialize, Serialize)]
+/// `task.json` of a `chat.log` Task, in the shape older releases read.
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DurableTaskFile {
+struct DurableTaskFile<'a> {
     schema_version: u16,
     storage_sequence: u64,
     /// Number of the last committed Chat frame: the startup checkpoint and the
     /// Task's Chat version. A mismatch with `chat.log` only triggers a scan of
     /// that log, never wrong data.
-    chat_frame: u64,
+    chat_sequence: u64,
+    chat_snapshot: &'a str,
+    chat_journal: &'a str,
     task: TaskRecord,
 }
 
@@ -92,15 +98,16 @@ pub(super) fn read_task_file(task_dir: &Path) -> Result<Option<TaskFile>, Runtim
     let envelope: Envelope = serde_json::from_slice(&bytes)?;
     let mut file = match envelope.schema_version {
         TASK_SCHEMA_VERSION => {
-            let file: DurableTaskFile = serde_json::from_slice(&bytes)?;
-            TaskFile::Current(TaskMetadata {
-                task: file.task,
-                storage_sequence: file.storage_sequence,
-                chat_frame: file.chat_frame,
-            })
-        }
-        generation_layout::TASK_SCHEMA_VERSION => {
-            TaskFile::Generations(generation_layout::parse(&bytes)?)
+            let file = generation_layout::parse(&bytes)?;
+            if file.chat_snapshot == chat_log_marker::SNAPSHOT_NAME {
+                TaskFile::Current(TaskMetadata {
+                    task: file.task,
+                    storage_sequence: file.storage_sequence,
+                    chat_frame: file.chat_sequence,
+                })
+            } else {
+                TaskFile::Generations(file)
+            }
         }
         version => {
             return Err(RuntimeError::Storage(format!(
@@ -263,6 +270,12 @@ pub(super) fn load_projection(
         Some(TaskFile::Current(metadata)) => metadata,
     };
     chat_log::remove_orphaned_temp(task_dir);
+    if let Some(version) = chat_log_marker::newer_version(task_dir) {
+        return Err(RuntimeError::Storage(format!(
+            "Chat marker schema version {version} is newer than this App Server"
+        )));
+    }
+    chat_log_marker::restore_if_missing(task_dir, &metadata.task.task_id)?;
     if !task_dir.join(super::newer_chat::PENDING_DIR).exists() {
         // Files of the generation layout a conversion could not remove. A
         // pending set-aside still owns them.
@@ -374,6 +387,7 @@ pub(super) fn publish_initial(
 ) -> Result<(), RuntimeError> {
     let started = Instant::now();
     fs::create_dir_all(task_dir)?;
+    chat_log_marker::write(task_dir)?;
     let chat_log_bytes = chat_log::publish_snapshot(
         task_dir,
         0,
@@ -495,6 +509,8 @@ pub(super) fn publish_replacement(
     covers: u64,
     faults: &FaultInjector,
 ) -> Result<(), RuntimeError> {
+    // Also replaces a marker a newer App Server wrote: the Chat is ours now.
+    chat_log_marker::write(task_dir)?;
     chat_log::publish_snapshot(
         task_dir,
         covers,
@@ -574,6 +590,8 @@ fn durable_chat_operations(operations: &[TaskOperation]) -> Vec<TaskOperation> {
         .collect()
 }
 
+/// Publishes `task.json` naming the `chat.log` marker. The marker must already
+/// be durable (`chat_log_marker.rs`); commits do not check it.
 pub(super) fn publish_task(
     task_dir: &Path,
     task: &TaskRecord,
@@ -588,7 +606,9 @@ pub(super) fn publish_task(
         &DurableTaskFile {
             schema_version: TASK_SCHEMA_VERSION,
             storage_sequence,
-            chat_frame,
+            chat_sequence: chat_frame,
+            chat_snapshot: chat_log_marker::SNAPSHOT_NAME,
+            chat_journal: chat_log_marker::JOURNAL_NAME,
             task,
         },
         JournalKind::Task,

@@ -10,8 +10,11 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
     before_purge: impl FnOnce(&crate::storage::records::TaskRecord) -> Result<(), RuntimeError>,
 ) -> Result<bool, RuntimeError> {
     let guard = target.lock();
-    let mut task = target.store.read_task(task_id)?;
-    if task.tombstoned {
+    // Startup maintenance visits every Task, so the decision runs on catalog
+    // metadata: loading a Chat here would hydrate (and convert) all of them
+    // (ADR-0078). Only a Task about to be tombstoned is hydrated.
+    let metadata = target.store.read_task_metadata(task_id)?;
+    if metadata.tombstoned {
         drop(guard);
         target.store.task_journal().purge_tombstoned_task(task_id)?;
         return Ok(true);
@@ -26,12 +29,26 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
             .mark_task_used(task_id, now_millis)?;
         return Ok(false);
     }
-    if !crate::tasks::retention::is_expired_idle_unpinned(
-        &task,
-        marker,
-        cutoff_millis,
-        process_protected,
-    ) {
+    let is_expired = |task: &crate::storage::records::TaskRecord| {
+        crate::tasks::retention::is_expired_idle_unpinned(
+            task,
+            marker,
+            cutoff_millis,
+            process_protected,
+        )
+    };
+    if !is_expired(&metadata) {
+        return Ok(false);
+    }
+    // The Chat loads only now, and the loaded record decides again so a change
+    // between the two reads cannot purge a Task that is no longer expired.
+    let mut task = target.store.read_task(task_id)?;
+    if task.tombstoned {
+        drop(guard);
+        target.store.task_journal().purge_tombstoned_task(task_id)?;
+        return Ok(true);
+    }
+    if !is_expired(&task) {
         return Ok(false);
     }
 

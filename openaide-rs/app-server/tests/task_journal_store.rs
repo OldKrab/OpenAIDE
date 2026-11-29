@@ -156,7 +156,7 @@ fn idle_compaction_merges_chat_deltas_into_the_materialized_snapshot() {
     // that covers all 128 frames.
     let metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(task_dir.join("task.json")).unwrap()).unwrap();
-    assert_eq!(metadata["chatFrame"], 128);
+    assert_eq!(metadata["chatSequence"], 128);
     let (reopened, _commits) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
     assert_eq!(
         agent_text(&reopened.load("task_split_compact").unwrap().messages[0]),
@@ -195,7 +195,7 @@ fn chat_committed_before_metadata_is_repaired_after_restart() {
         .join("task-store-v1/tasks/task_metadata_lag/task.json");
     let mut metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
-    metadata["chatFrame"] = serde_json::json!(0);
+    metadata["chatSequence"] = serde_json::json!(0);
     metadata["storageSequence"] = serde_json::json!(1);
     std::fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
 
@@ -206,7 +206,7 @@ fn chat_committed_before_metadata_is_repaired_after_restart() {
 
     let repaired: serde_json::Value =
         serde_json::from_slice(&std::fs::read(metadata_path).unwrap()).unwrap();
-    assert_eq!(repaired["chatFrame"], 1);
+    assert_eq!(repaired["chatSequence"], 1);
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn numbering_continues_after_a_compaction_that_was_renamed() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(metadata["chatFrame"], 3);
+    assert_eq!(metadata["chatSequence"], 3);
     let (again, _commits) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
     assert_eq!(
         agent_text(&again.load("task_after_rename").unwrap().messages[0]),

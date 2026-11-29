@@ -64,10 +64,10 @@ State now travels in three shapes, chosen by what the data is like, on a transpo
 ### Chat storage
 
 - Each Task has one `chat.log`: a snapshot record followed by delta frames. Frame numbers never restart; the last one is the Chat version. One Chat-changing transaction is one frame.
-- Compaction writes a new file with one snapshot record covering frames up to N and renames it over the old one. A crash before the rename leaves an orphaned temporary file; after it, numbering continues. This covers the crash case that Chat generations exist for, so the per-generation snapshot and journal files and the generation pointer in `task.json` are removed.
+- Compaction writes a new file with one snapshot record covering frames up to N and renames it over the old one. A crash before the rename leaves an orphaned temporary file; after it, numbering continues. This covers the crash case that Chat generations exist for, so the per-generation snapshot and journal files are removed. The generation fields stay in `task.json` with fixed names, for older releases ([ADR-0078](0078-older-app-servers-rebuild-a-newer-chat-from-its-native-session.md)).
 - The startup checkpoint in `task.json` is a frame number. A stale checkpoint only triggers a one-time scan of that Task.
 - Changes after a version are read from the frames after it and projected per message. The in-memory Task change log is removed.
-- The storage version increases, with a migration from the current layout, under ADR-0029's schema rules.
+- The `task.json` version does not change, so an older App Server still reads it and rebuilds the Chat. Task hydration converts the generation layout to `chat.log`; startup converts nothing.
 
 ### No presence on the server
 

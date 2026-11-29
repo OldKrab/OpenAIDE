@@ -43,6 +43,11 @@ impl Store {
         Ok(task)
     }
 
+    /// Task metadata from the catalog without loading the Task's Chat.
+    pub(crate) fn read_task_metadata(&self, task_id: &str) -> Result<TaskRecord, RuntimeError> {
+        self.task_journal().task_metadata(task_id)
+    }
+
     pub fn list_tasks(&self) -> Result<Vec<TaskRecord>, RuntimeError> {
         self.list_tasks_by_lifecycle(|lifecycle| lifecycle.is_open())
     }

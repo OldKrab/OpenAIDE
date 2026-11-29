@@ -7,6 +7,9 @@
 mod artifact;
 mod catalog;
 mod chat_log;
+#[cfg(test)]
+mod chat_log_compat_tests;
+mod chat_log_marker;
 /// Shared with the Subagent Chat streams the worker writes (ADR-0076).
 pub(crate) mod frame;
 mod generation_layout;

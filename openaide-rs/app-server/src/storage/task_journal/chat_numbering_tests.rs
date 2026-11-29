@@ -241,8 +241,8 @@ fn startup_scans_a_task_only_when_its_checkpoint_does_not_match_its_log() {
         .join("task.json");
     let mut metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
-    let frame = metadata["chatFrame"].as_u64().unwrap();
-    metadata["chatFrame"] = serde_json::json!(frame - 1);
+    let frame = metadata["chatSequence"].as_u64().unwrap();
+    metadata["chatSequence"] = serde_json::json!(frame - 1);
     std::fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let (stale, _) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
     assert_eq!(scans(&logs), 1);
@@ -267,8 +267,8 @@ fn a_checkpoint_beyond_the_log_fails_closed_instead_of_inventing_frames() {
     let metadata_path = task_dir(root.path()).join("task.json");
     let mut metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
-    let frame = metadata["chatFrame"].as_u64().unwrap();
-    metadata["chatFrame"] = serde_json::json!(frame + 3);
+    let frame = metadata["chatSequence"].as_u64().unwrap();
+    metadata["chatSequence"] = serde_json::json!(frame + 3);
     std::fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
 
     let (reopened, _) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
