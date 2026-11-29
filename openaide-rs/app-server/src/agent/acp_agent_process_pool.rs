@@ -211,12 +211,7 @@ impl AcpAgentProcessPool {
         agent_id: &str,
         mut open: AcpAgentProcessOpen,
     ) -> Result<AcpAgentProcessSession, RuntimeError> {
-        if let Some((process, operation)) = self.existing_process(agent_id).and_then(|process| {
-            process
-                .lifetime
-                .acquire()
-                .map(|operation| (process, operation))
-        }) {
+        if let Ok((process, operation)) = self.running_process(agent_id) {
             let owner_id = open.terminal_owner_id;
             match process.open_tx.send(open) {
                 Ok(()) => {
@@ -284,7 +279,13 @@ impl AcpAgentProcessPool {
                 let dispatch = lock_listing_dispatch(process_operation, self.list_timeout)?;
                 lock_wait_ms = queued_at.elapsed().as_millis();
                 let dispatch_started = Instant::now();
-                let (process, _operation) = self.get_or_launch_process(&agent_id)?;
+                // Decided under the lifecycle gate, so a process that is still being
+                // launched counts as running.
+                let (process, _operation) = if request.wakes_agent {
+                    self.get_or_launch_process(&agent_id)?
+                } else {
+                    self.running_process(&agent_id)?
+                };
                 let (reply_tx, reply_rx) = std::sync::mpsc::channel();
                 let sent = process.list_tx.send(AcpAgentProcessList {
                     request: request.clone(),
@@ -350,12 +351,16 @@ impl AcpAgentProcessPool {
         let fields = serde_json::json!({
             "operation": "agent/list_sessions/page", "operation_id": operation_id,
             "agent_id": agent_id, "attempt": attempts,
-            "outcome": if result.is_ok() { "completed" } else { "failed" },
+            "outcome": match &result {
+                Ok(_) => "completed",
+                Err(RuntimeError::AgentStopped(_)) => "skipped",
+                Err(_) => "failed",
+            },
             "duration_ms": started_at.elapsed().as_millis(),
             "lock_wait_ms": lock_wait_ms, "dispatch_ms": dispatch_ms,
             "error_kind": result.as_ref().err().map(RuntimeError::reason),
         });
-        if result.is_ok() {
+        if matches!(result, Ok(_) | Err(RuntimeError::AgentStopped(_))) {
             logging::info("acp_session_list_completed", fields);
         } else {
             logging::warn("acp_session_list_failed", fields);
@@ -579,7 +584,7 @@ impl AcpAgentProcessPool {
         &self,
         agent_id: &str,
     ) -> Result<AccountLimitsRead, RuntimeError> {
-        let (process, operation) = self.get_or_launch_process(agent_id)?;
+        let (process, operation) = self.running_process(agent_id)?;
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         process
             .control_tx
@@ -646,12 +651,24 @@ impl AcpAgentProcessPool {
         &self,
         agent_id: &str,
     ) -> Result<(AcpAgentProcessClient, ProcessOperation), RuntimeError> {
-        if let Some(process) = self.existing_process(agent_id) {
-            if let Some(operation) = process.lifetime.acquire() {
-                return Ok((process, operation));
-            }
+        match self.running_process(agent_id) {
+            Err(RuntimeError::AgentStopped(_)) => self.launch_process(agent_id, None),
+            running => running,
         }
-        self.launch_process(agent_id, None)
+    }
+
+    /// The Agent's current process, held for the caller. Reads that must not start an
+    /// Agent use this instead of `get_or_launch_process`.
+    fn running_process(
+        &self,
+        agent_id: &str,
+    ) -> Result<(AcpAgentProcessClient, ProcessOperation), RuntimeError> {
+        self.existing_process(agent_id)
+            .and_then(|process| {
+                let operation = process.lifetime.acquire()?;
+                Some((process, operation))
+            })
+            .ok_or_else(|| RuntimeError::AgentStopped(agent_id.to_string()))
     }
 
     fn launch_process(

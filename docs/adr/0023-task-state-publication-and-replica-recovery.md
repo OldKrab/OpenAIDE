@@ -37,7 +37,11 @@ Bounded discovery validates each raw Agent page before normalization. Descending
 It refreshes active catalogs:
 
 - once when Task Navigation gains a subscriber and once every five minutes while subscribers remain;
-- on explicit user Refresh.
+- on explicit user Refresh;
+- when an Agent becomes ready;
+- for a Project the user adds.
+
+The first Task Navigation subscription of an App Server run, explicit Refresh, and adding a Project may start stopped Agents. Every other refresh, including `taskNavigation/loadMore`, lists only Agents that are running and skips the rest without treating that as a failure, an empty history, or completion evidence. All refreshes except `loadMore` read each listed Agent's whole history.
 
 `taskNavigation/loadMore` raises a Project's process-local depth target without exposing Agent cursors to Frontend. Concurrent requests coalesce with one trailing generation. Disabling or removing an Agent hides both its durable Tasks and unadopted sessions without deleting retained data.
 

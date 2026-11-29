@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Notify;
 
+use crate::agent::acp_host_capabilities::AcpSessionBackgroundWorkMap;
 use crate::agent::acp_schema::SessionId;
 use crate::agent::acp_trace::AcpTraceSession;
 use crate::agent::events::{AgentBackgroundCommand, AgentBackgroundWork};
@@ -505,6 +506,15 @@ impl BackgroundWork {
             || !state.running_subagents.is_empty()
             || state.agent_running
             || state.open_questions > 0
+    }
+
+    /// Whether any session of one process does such work.
+    pub(super) fn any_keeps_session(works: &AcpSessionBackgroundWorkMap) -> bool {
+        works
+            .lock()
+            .expect("ACP background work map lock poisoned")
+            .values()
+            .any(Self::keeps_session)
     }
 
     /// Counts a question as open until the guard drops.

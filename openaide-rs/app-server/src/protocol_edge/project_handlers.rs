@@ -60,6 +60,9 @@ impl RpcGateway {
                 "workspace_root": project.workspace_root,
             }),
         );
+        // Nobody has read this Project's history yet, so its Agents are started for it.
+        self.agent_list_sessions
+            .request_added_project_native_session_catalog(project.project_id.as_str());
         responses::result_with_events(
             connection_id,
             id,

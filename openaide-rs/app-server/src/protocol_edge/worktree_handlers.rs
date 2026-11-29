@@ -387,6 +387,7 @@ fn protocol_error(error: RuntimeError) -> ProtocolError {
         }
         RuntimeError::AuthRequired(_) => ProtocolErrorCode::Unauthorized,
         RuntimeError::NotReady(_)
+        | RuntimeError::AgentStopped(_)
         | RuntimeError::SetupRequired(_)
         | RuntimeError::NodeJsRequired(_) => ProtocolErrorCode::Conflict,
         RuntimeError::MethodNotFound(_)

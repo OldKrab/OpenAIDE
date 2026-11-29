@@ -7,15 +7,40 @@ use openaide_app_server_protocol::errors::ProtocolError;
 use crate::agent::AgentListSessionsRequest;
 use crate::native_sessions::catalog::NativeSessionRef;
 use crate::projects::ProjectIdentity;
+use crate::protocol::errors::RuntimeError;
 
 use super::session_cursor::OpaqueSessionCursor;
 use super::{protocol_error_from_runtime, TaskProductApi};
 
-/// Bounds passive refresh work while covering the largest initial per-Project window.
-const INITIAL_NATIVE_SESSION_ROW_TARGET: usize = 20;
+/// What one discovery run was asked to find.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CatalogDemand {
+    /// Pagination of a context stops once it has this many unowned, unarchived rows.
+    pub(super) target_row_count: usize,
+    /// Whether the run may start stopped Agents. Otherwise it skips them: a skipped Agent
+    /// was not scanned, so its rows and completeness stay as they were.
+    pub(super) wakes_agents: bool,
+}
+
+impl CatalogDemand {
+    pub(super) fn whole_history(wakes_agents: bool) -> Self {
+        Self {
+            target_row_count: usize::MAX,
+            wakes_agents,
+        }
+    }
+
+    /// The demand that satisfies both.
+    pub(super) fn joined_with(self, other: Self) -> Self {
+        Self {
+            target_row_count: self.target_row_count.max(other.target_row_count),
+            wakes_agents: self.wakes_agents || other.wakes_agents,
+        }
+    }
+}
 
 impl TaskProductApi {
-    /// Discovers a bounded window for every known Project workspace and enabled Agent.
+    /// Discovers the demanded history of every known Project workspace and enabled Agent.
     ///
     /// ACP's cwd filter is exact, so roots, available worktrees, and historical Task
     /// workspaces are independent discovery contexts. This avoids making a sparse Project
@@ -28,7 +53,10 @@ impl TaskProductApi {
     ) -> Result<(), ProtocolError> {
         self.refresh_native_session_project_trees_with_id(
             project_filter,
-            target_row_count,
+            CatalogDemand {
+                target_row_count: target_row_count.unwrap_or(usize::MAX),
+                wakes_agents: true,
+            },
             &uuid::Uuid::new_v4().to_string(),
         )
     }
@@ -36,7 +64,7 @@ impl TaskProductApi {
     pub(super) fn refresh_native_session_project_trees_with_id(
         &self,
         project_filter: Option<&str>,
-        target_row_count: Option<usize>,
+        demand: CatalogDemand,
         refresh_id: &str,
     ) -> Result<(), ProtocolError> {
         let projects = self.configured_projects.projects();
@@ -111,7 +139,6 @@ impl TaskProductApi {
             ));
         }
         let agents = self.agent_registry.summaries();
-        let target_row_count = target_row_count.unwrap_or(INITIAL_NATIVE_SESSION_ROW_TARGET);
         let selected_workspaces = project_workspaces
             .iter()
             .filter(|(project_id, _)| project_filter.is_none_or(|filter| project_id == filter))
@@ -129,6 +156,8 @@ impl TaskProductApi {
                     .map(move |agent| (&agent.id, project_id, workspace_root))
             })
             .collect::<Vec<_>>();
+        // Agents this run found stopped, so their remaining contexts are not asked again.
+        let stopped_agents = std::sync::Mutex::new(HashSet::new());
         let next_context = std::sync::atomic::AtomicUsize::new(0);
         let agent_results = std::thread::scope(|scope| {
             // Start the bounded worker set before joining any worker. Joining a lazy
@@ -143,15 +172,32 @@ impl TaskProductApi {
                         while let Some((agent_id, project_id, workspace_root)) = contexts
                             .get(next_context.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                         {
+                            if stopped_agents
+                                .lock()
+                                .expect("stopped Agents poisoned")
+                                .contains(agent_id)
+                            {
+                                agent_outcomes
+                                    .push(NativeSessionContextRefresh::skipped(project_id));
+                                continue;
+                            }
                             match self.refresh_native_session_context(
                                 agent_id,
                                 project_id,
                                 workspace_root,
-                                target_row_count,
+                                demand,
                                 &task_records,
                                 refresh_id,
                             ) {
-                                Ok(outcome) => agent_outcomes.push(outcome),
+                                Ok(outcome) => {
+                                    if outcome.skipped {
+                                        stopped_agents
+                                            .lock()
+                                            .expect("stopped Agents poisoned")
+                                            .insert(*agent_id);
+                                    }
+                                    agent_outcomes.push(outcome);
+                                }
                                 Err(error) => {
                                     agent_error.get_or_insert(error);
                                 }
@@ -187,7 +233,11 @@ impl TaskProductApi {
 
         let mut discovered_counts = HashMap::<String, usize>::new();
         let mut projects_with_more = HashSet::<String>::new();
+        let mut projects_with_skipped_agents = HashSet::<String>::new();
         for outcome in outcomes {
+            if outcome.skipped {
+                projects_with_skipped_agents.insert(outcome.project_id.clone());
+            }
             discovered_counts
                 .entry(outcome.project_id.clone())
                 .and_modify(|count| *count = count.saturating_add(outcome.discovered_count))
@@ -199,7 +249,9 @@ impl TaskProductApi {
         self.native_catalog_refresh.mark_projects_exhausted(
             selected_project_ids
                 .iter()
-                .filter(|project_id| !projects_with_more.contains(*project_id)),
+                .filter(|project_id| !projects_with_more.contains(*project_id))
+                // A skipped Agent proves nothing, so the next request asks it again.
+                .filter(|project_id| !projects_with_skipped_agents.contains(*project_id)),
         );
         for project_id in selected_project_ids {
             let has_more = projects_with_more.contains(&project_id);
@@ -215,6 +267,7 @@ impl TaskProductApi {
                 serde_json::json!({
                     "project_id": project_id,
                     "discovered_count": discovered_counts.get(&project_id).copied().unwrap_or(0),
+                    "skipped_agents": projects_with_skipped_agents.contains(&project_id),
                 }),
             );
         }
@@ -226,7 +279,7 @@ impl TaskProductApi {
         agent_id: &str,
         project_id: &str,
         workspace_root: &str,
-        target_row_count: usize,
+        demand: CatalogDemand,
         task_records: &[crate::storage::records::TaskRecord],
         refresh_id: &str,
     ) -> Result<NativeSessionContextRefresh, ProtocolError> {
@@ -239,7 +292,8 @@ impl TaskProductApi {
                 "operation_id": context_id, "refresh_id": refresh_id, "attempt": 1,
                 "agent_id": agent_id,
                 "project_id": project_id,
-                "target_row_count": target_row_count,
+                "target_row_count": demand.target_row_count,
+                "wakes_agents": demand.wakes_agents,
             }),
         );
         let owned_sessions = task_records
@@ -258,6 +312,7 @@ impl TaskProductApi {
         let mut page_count = 0_usize;
         let mut has_more = false;
         let mut complete = false;
+        let mut skipped = false;
         let mut stop_reason = "error";
         let outcome = (|| {
             loop {
@@ -265,19 +320,23 @@ impl TaskProductApi {
                 // listing logs each page's boundary crossing under this operation id.
                 let page_id = uuid::Uuid::new_v4().to_string();
                 let page_started = Instant::now();
+                let listed = self.native_catalog_refresh.list_sessions(
+                    &self.agent_gateway,
+                    AgentListSessionsRequest {
+                        wakes_agent: demand.wakes_agents,
+                        operation_id: page_id.clone(),
+                        agent_id: agent_id.to_string(),
+                        cwd: Some(workspace_root.to_string()),
+                        cursor: cursor.current(),
+                    },
+                );
+                if matches!(listed, Err(RuntimeError::AgentStopped(_))) {
+                    skipped = true;
+                    stop_reason = "agent_stopped";
+                    break;
+                }
                 let page_outcome: Result<_, ProtocolError> = (|| {
-                    let result = self
-                        .native_catalog_refresh
-                        .list_sessions(
-                            &self.agent_gateway,
-                            AgentListSessionsRequest {
-                                operation_id: page_id.clone(),
-                                agent_id: agent_id.to_string(),
-                                cwd: Some(workspace_root.to_string()),
-                                cursor: cursor.current(),
-                            },
-                        )
-                        .map_err(protocol_error_from_runtime)?;
+                    let result = listed.map_err(protocol_error_from_runtime)?;
                     page_count = page_count.saturating_add(1);
                     let mut new_identity_count = 0_usize;
                     for session in &result.sessions {
@@ -333,7 +392,7 @@ impl TaskProductApi {
                     stop_reason = "no_progress";
                     break;
                 }
-                if visible_session_ids.len() >= target_row_count {
+                if visible_session_ids.len() >= demand.target_row_count {
                     has_more = next_cursor.is_some();
                     stop_reason = "visible_target";
                     break;
@@ -360,12 +419,17 @@ impl TaskProductApi {
                 discovered_count: seen_session_ids.len(),
                 has_more,
                 complete,
+                skipped,
             })
         })();
         let fields = serde_json::json!({
             "operation": "agent/list_sessions/context",
             "operation_id": context_id, "refresh_id": refresh_id, "attempt": 1,
-            "outcome": if outcome.is_ok() { "completed" } else { "failed" },
+            "outcome": match &outcome {
+                Ok(_) if skipped => "skipped",
+                Ok(_) => "completed",
+                Err(_) => "failed",
+            },
             "error_kind": outcome.as_ref().err().map(|error: &ProtocolError| &error.code),
             "stop_reason": stop_reason,
             "agent_id": agent_id,
@@ -384,10 +448,6 @@ impl TaskProductApi {
         }
         outcome
     }
-
-    pub(super) fn initial_native_session_row_target() -> usize {
-        INITIAL_NATIVE_SESSION_ROW_TARGET
-    }
 }
 
 pub(super) struct NativeSessionContextRefresh {
@@ -396,4 +456,18 @@ pub(super) struct NativeSessionContextRefresh {
     has_more: bool,
     /// The Agent reported every session of this workspace.
     pub(super) complete: bool,
+    /// The Agent was stopped and the run could not start it.
+    skipped: bool,
+}
+
+impl NativeSessionContextRefresh {
+    fn skipped(project_id: &str) -> Self {
+        Self {
+            project_id: project_id.to_string(),
+            discovered_count: 0,
+            has_more: false,
+            complete: false,
+            skipped: true,
+        }
+    }
 }

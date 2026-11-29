@@ -10,6 +10,7 @@ use std::time::Instant;
 use crate::agent::AgentProcessRun;
 use crate::storage::records::{TaskNativeSessionReloadRequirement, TaskRecord};
 
+use super::native_session_discovery::CatalogDemand;
 use super::TaskProductApi;
 
 /// The process run that answered the last complete listing of each Agent workspace.
@@ -82,7 +83,7 @@ impl TaskProductApi {
                     &task.agent_id,
                     project_id.as_str(),
                     &task.workspace_root,
-                    usize::MAX,
+                    CatalogDemand::whole_history(true),
                     &task_records,
                     &operation_id,
                 )

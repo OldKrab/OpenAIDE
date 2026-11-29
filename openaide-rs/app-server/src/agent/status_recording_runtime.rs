@@ -84,11 +84,14 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
         let agent_id = request.agent_id.clone();
         let result = self.inner.list_sessions(request);
         let snapshot = self.statuses.snapshot(&agent_id);
-        let probe = if snapshot.auth_methods.is_empty()
+        let incomplete = snapshot.auth_methods.is_empty()
             || matches!(
                 snapshot.status,
                 AgentStatus::Launching | AgentStatus::Installing | AgentStatus::Disconnected
-            ) {
+            );
+        // The probe only completes what this listing already learned, so it must not
+        // start an Agent the listing left stopped.
+        let probe = if incomplete && self.inner.process_run(&agent_id) != AgentProcessRun::Stopped {
             self.inner
                 .probe(AgentProbeRequest {
                     agent_id: agent_id.clone(),

@@ -1,6 +1,7 @@
 //! When an idle Native Session may be released, and what a caller meets while it ends.
 
 use super::*;
+use crate::agent::AgentProcessRun;
 use crate::agent::{
     AgentPromptOutcome, AgentSessionResume, AgentSessionSetConfigOptionRequest, TurnCancellation,
 };
@@ -190,6 +191,33 @@ fn a_running_background_command_keeps_the_session() {
 
     fixture.open_gate();
     fixture.wait_for_release();
+}
+
+/// A command can run silently for longer than the process would be retained.
+#[test]
+fn a_running_background_command_keeps_the_process() {
+    let fixture = Fixture::new("background");
+    let session = fixture.resume().unwrap();
+    let sink = Arc::new(CapturingSessionSink::default());
+    fixture
+        .runtime
+        .attach_session_event_sink(&session.key(), sink.clone())
+        .unwrap();
+    // The Agent sends this title after the command's start.
+    wait_until("the command's start to arrive", || {
+        !sink.metadata_updates().is_empty()
+    });
+    fixture.runtime.set_process_idle_timeouts(NEVER, EXPIRES);
+    outlast(EXPIRES);
+    assert_ne!(
+        fixture.runtime.process_run("codex"),
+        AgentProcessRun::Stopped
+    );
+
+    fixture.open_gate();
+    wait_until("the process to retire", || {
+        fixture.runtime.process_run("codex") == AgentProcessRun::Stopped
+    });
 }
 
 /// Answers the Agent's question once the test lets it.

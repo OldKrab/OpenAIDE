@@ -503,6 +503,42 @@ fn project_add_publishes_project_without_task_history() {
 }
 
 #[test]
+fn adding_a_project_asks_for_its_history() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().to_path_buf()).unwrap();
+    let workflow = Arc::new(RecordingCatalogRefresh::default());
+    let mut gateway = gateway_with_project_store_and_listing(store, workflow.clone());
+    let connection_id = ConnectionId::new("conn-1");
+    initialize(&mut gateway, connection_id.clone());
+    let workspace_root = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace_root).unwrap();
+
+    let added = response_value(gateway.handle_inbound(
+        connection_id.clone(),
+        request(
+            "2",
+            "project/add",
+            json!({ "workspaceRoot": workspace_root }),
+        ),
+        AppServerTime(2),
+    ));
+    let _rejected = gateway.handle_inbound(
+        connection_id,
+        request(
+            "3",
+            "project/add",
+            json!({ "workspaceRoot": root.path().join("missing") }),
+        ),
+        AppServerTime(3),
+    );
+
+    assert_eq!(
+        *workflow.added_projects.lock().unwrap(),
+        [added["result"]["project"]["projectId"].as_str().unwrap()]
+    );
+}
+
+#[test]
 fn updating_new_task_project_default_persists_across_snapshot_reads() {
     let (mut gateway, store) = gateway_with_project_context_and_store();
     let connection_id = ConnectionId::new("conn-1");
@@ -3901,6 +3937,7 @@ impl AgentListSessionsWorkflow for ListingAgentSessions {
 struct RecordingCatalogRefresh {
     requests: AtomicUsize,
     project_requests: Mutex<Vec<(String, usize)>>,
+    added_projects: Mutex<Vec<String>>,
 }
 
 impl AgentListSessionsWorkflow for RecordingCatalogRefresh {
@@ -3926,6 +3963,13 @@ impl AgentListSessionsWorkflow for RecordingCatalogRefresh {
             .lock()
             .unwrap()
             .push((project_id.to_string(), target_row_count));
+    }
+
+    fn request_added_project_native_session_catalog(&self, project_id: &str) {
+        self.added_projects
+            .lock()
+            .unwrap()
+            .push(project_id.to_string());
     }
 }
 

@@ -938,6 +938,7 @@ fn listing_sessions_does_not_create_a_native_session() {
 
     runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1167,6 +1168,7 @@ fn listing_then_starting_reuses_one_agent_process() {
 
     runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1198,6 +1200,7 @@ fn task_trace_preserves_initialize_capabilities_after_process_warmup() {
 
     runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1237,6 +1240,7 @@ fn listing_sessions_reuses_the_active_agent_process() {
 
     runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1269,6 +1273,7 @@ fn attached_session_resume_does_not_wait_for_discovery() {
         let runtime = runtime.clone();
         move || {
             runtime.list_sessions(AgentListSessionsRequest {
+                wakes_agent: true,
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 agent_id: "codex".to_string(),
                 cwd: Some(cwd_string()),
@@ -1359,6 +1364,7 @@ fn session_listing_timeout_does_not_disconnect_active_prompt() {
 
     let error = runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1413,6 +1419,7 @@ fn listing_sessions_recovers_after_a_failed_resume_ends_the_shared_process() {
 
     runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some(cwd_string()),
@@ -1518,6 +1525,12 @@ fn account_limits_are_read_without_a_session_and_pushed_ones_are_recorded() {
     };
     let statuses = crate::agent::status_cache::AgentStatusCache::default();
     runtime.kernel.with_account_limits(statuses.clone());
+    // A read uses a running process and never starts one.
+    runtime
+        .probe(crate::agent::AgentProbeRequest {
+            agent_id: "codex".to_string(),
+        })
+        .expect("start the agent");
 
     let reading = runtime
         .read_account_limits("codex")
@@ -1549,6 +1562,11 @@ fn an_agent_without_the_account_limits_extension_reports_the_method_missing() {
     let Some((runtime, _log_path)) = fixture_runtime(&temp, "plain-session") else {
         return;
     };
+    runtime
+        .probe(crate::agent::AgentProbeRequest {
+            agent_id: "codex".to_string(),
+        })
+        .expect("start the agent");
 
     assert!(matches!(
         runtime.read_account_limits("codex"),
@@ -4428,6 +4446,7 @@ fn deletion_reaches_agent_while_history_listing_is_pending() {
             let runtime = runtime.clone();
             move || {
                 runtime.list_sessions(AgentListSessionsRequest {
+                    wakes_agent: true,
                     operation_id: uuid::Uuid::new_v4().to_string(),
                     agent_id: "codex".into(),
                     cwd: Some(cwd_string()),
@@ -4486,6 +4505,7 @@ fn independent_history_reads_reach_agent_while_another_listing_is_pending() {
         let cwd = temp.path().join(format!("workspace-{index}"));
         workers.push(std::thread::spawn(move || {
             runtime.list_sessions(AgentListSessionsRequest {
+                wakes_agent: true,
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 agent_id: "codex".into(),
                 cwd: Some(cwd.to_string_lossy().into_owned()),

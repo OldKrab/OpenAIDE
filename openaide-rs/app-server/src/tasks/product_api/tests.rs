@@ -59,6 +59,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[path = "catalog_wake_tests.rs"]
+mod catalog_wake_tests;
+
 #[path = "native_catalog_refresh_tests.rs"]
 mod native_catalog_refresh_tests;
 
@@ -3575,7 +3578,7 @@ fn project_load_stops_after_the_requested_navigation_window() {
 }
 
 #[test]
-fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
+fn navigation_refresh_reads_the_whole_history_so_load_more_lists_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().join("state")).unwrap();
     let workspace_root = temp.path().join("bounded-navigation-project");
@@ -3610,6 +3613,7 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
     wait_until(|| !api.native_session_catalog().refreshing());
 
+    let calls_after_refresh = agent.requested_cursors().len();
     for agent_id in BUILT_IN_AGENT_METADATA.map(|agent| agent.id) {
         assert_eq!(
             agent.requested_cursors_for(agent_id),
@@ -3618,10 +3622,12 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
                 Some("page-2".to_string()),
                 Some("page-3".to_string()),
                 Some("page-4".to_string()),
+                Some("page-5".to_string()),
+                Some("page-6".to_string()),
             ]
         );
     }
-    assert!(api
+    assert!(!api
         .native_session_catalog()
         .project_has_more(project.project_id.as_str()));
 
@@ -3631,12 +3637,7 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
             .project_refreshing(project.project_id.as_str())
     });
 
-    for agent_id in BUILT_IN_AGENT_METADATA.map(|agent| agent.id) {
-        assert!(agent
-            .requested_cursors_for(agent_id)
-            .iter()
-            .any(|cursor| cursor.as_deref() == Some("page-5")));
-    }
+    assert_eq!(agent.requested_cursors().len(), calls_after_refresh);
 }
 
 #[test]

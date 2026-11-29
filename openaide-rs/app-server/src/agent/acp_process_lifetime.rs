@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,6 +11,10 @@ use tokio::time::Instant;
 
 /// Retention policy shared by every process of a pool. It is a live value so
 /// a change applies to running processes as well as later ones.
+///
+/// `short` applies until the process does session work and is renewed by any client
+/// request. From then on `long` applies and only session work renews it, so listing
+/// and other reads never keep a process whose sessions are idle.
 #[derive(Clone, Copy)]
 pub(super) struct ProcessIdleTimeouts {
     pub(super) short: Duration,
@@ -20,7 +24,7 @@ pub(super) struct ProcessIdleTimeouts {
 impl Default for ProcessIdleTimeouts {
     fn default() -> Self {
         Self {
-            short: Duration::from_secs(6 * 60),
+            short: Duration::from_secs(60),
             long: Duration::from_secs(30 * 60),
         }
     }
@@ -40,14 +44,89 @@ struct Lifetime {
 }
 
 struct State {
-    last_activity: Instant,
-    long_retention: bool,
+    /// The last message that renewed the retention in force.
+    renewed_at: Instant,
+    /// The message kind behind `renewed_at` once the process did session work.
+    last_session_work: Option<&'static str>,
+    /// Client requests for session work, so their answers count as that work too.
+    /// They renew retention only; an unanswered one never holds the process.
+    session_requests: HashMap<RawJsonRpcId, &'static str>,
+    messages: MessageCounts,
     stopping: bool,
     /// Set once ACP `initialize` answers. Before that a launcher such as `npx -y`
     /// may still be installing the Agent package.
     initialized: bool,
     admitted_operations: usize,
     agent_requests: HashSet<RawJsonRpcId>,
+}
+
+/// What the process carried since it launched, for the retention diagnostics.
+#[derive(Default)]
+struct MessageCounts {
+    session_work: u64,
+    other_client: u64,
+    other_agent: u64,
+}
+
+impl State {
+    /// Names the session work a message belongs to, if any. Only these bounded method
+    /// names reach diagnostics.
+    fn session_work(
+        &mut self,
+        message: &RawJsonRpcMessage,
+        from_client: bool,
+    ) -> Option<&'static str> {
+        match message {
+            RawJsonRpcMessage::Request(request) if from_client => {
+                let work = client_session_work(request.method.as_ref())?;
+                self.session_requests.insert(request.id.clone(), work);
+                Some(work)
+            }
+            RawJsonRpcMessage::Request(request) => {
+                self.agent_requests.insert(request.id.clone());
+                Some("agent_request")
+            }
+            RawJsonRpcMessage::Response(response) => {
+                let (RawJsonRpcResponse::Result { id, .. } | RawJsonRpcResponse::Error { id, .. }) =
+                    response;
+                if from_client {
+                    self.agent_requests.remove(id).then_some("agent_request")
+                } else {
+                    self.session_requests.remove(id)
+                }
+            }
+            RawJsonRpcMessage::Notification(notification) if !from_client => {
+                agent_session_work(notification.method.as_ref())
+            }
+            RawJsonRpcMessage::Notification(_) => None,
+        }
+    }
+}
+
+/// Client requests that open, use, or change a Native Session. Closing one is not work.
+fn client_session_work(method: &str) -> Option<&'static str> {
+    [
+        "session/new",
+        "session/prompt",
+        "session/fork",
+        "session/resume",
+        "session/load",
+        "session/set_config_option",
+        "session/set_mode",
+        "session/set_model",
+        "session/delete",
+        "_session/steering",
+        "_session/async_task/stop",
+    ]
+    .into_iter()
+    .find(|work| *work == method)
+}
+
+/// Notifications through which an Agent reports activity of its own sessions.
+fn agent_session_work(method: &str) -> Option<&'static str> {
+    ["session/update", "_session/state_changed"]
+        .into_iter()
+        .find(|work| *work == method)
 }
 
 impl AcpProcessLifetime {
@@ -61,8 +140,10 @@ impl AcpProcessLifetime {
     pub(super) fn following(timeouts: watch::Receiver<ProcessIdleTimeouts>) -> Self {
         Self(Arc::new(Lifetime {
             state: Mutex::new(State {
-                last_activity: Instant::now(),
-                long_retention: false,
+                renewed_at: Instant::now(),
+                last_session_work: None,
+                session_requests: HashMap::new(),
+                messages: MessageCounts::default(),
                 stopping: false,
                 initialized: false,
                 admitted_operations: 0,
@@ -129,61 +210,65 @@ impl AcpProcessLifetime {
 
     fn observe(&self, message: &RawJsonRpcMessage, from_client: bool) {
         let mut state = self.0.state.lock().expect("ACP lifetime poisoned");
-        state.last_activity = Instant::now();
-        match message {
-            RawJsonRpcMessage::Request(request) => {
-                if !from_client {
-                    state.agent_requests.insert(request.id.clone());
-                }
-                if from_client
-                    && !state.long_retention
-                    && matches!(
-                        request.method.as_ref(),
-                        "session/new"
-                            | "session/prompt"
-                            | "session/fork"
-                            | "session/set_config_option"
-                            | "session/set_mode"
-                            | "session/set_model"
-                            | "session/delete"
-                    )
-                {
-                    state.long_retention = true;
-                    crate::logging::info(
-                        "acp_agent_process_retention_promoted",
-                        serde_json::json!({
-                            "operation": "agent/process_lifetime",
-                            "operation_id": self.operation_id(),
-                            "idle_timeout_ms": self.0.timeouts.borrow().long.as_millis(),
-                        }),
-                    );
-                }
+        if let Some(work) = state.session_work(message, from_client) {
+            state.messages.session_work += 1;
+            state.renewed_at = Instant::now();
+            if state.last_session_work.replace(work).is_none() {
+                crate::logging::info(
+                    "acp_agent_process_retention_promoted",
+                    serde_json::json!({
+                        "operation": "agent/process_lifetime",
+                        "operation_id": self.operation_id(),
+                        "session_work": work,
+                        "idle_timeout_ms": self.0.timeouts.borrow().long.as_millis(),
+                    }),
+                );
             }
-            RawJsonRpcMessage::Response(response) => {
-                let (RawJsonRpcResponse::Result { id, .. } | RawJsonRpcResponse::Error { id, .. }) =
-                    response;
-                if from_client {
-                    state.agent_requests.remove(id);
-                }
+        } else {
+            if from_client {
+                state.messages.other_client += 1;
+            } else {
+                state.messages.other_agent += 1;
             }
-            RawJsonRpcMessage::Notification(_) => {}
+            let answers_client = !from_client && matches!(message, RawJsonRpcMessage::Response(_));
+            if state.last_session_work.is_none() && (from_client || answers_client) {
+                state.renewed_at = Instant::now();
+            }
         }
         drop(state);
         self.0.changed.notify_one();
+    }
+
+    /// Explains the retention in force, so an unexpectedly long or short process life
+    /// is diagnosable from its terminal event alone.
+    pub(super) fn retention_report(&self) -> serde_json::Value {
+        let state = self.0.state.lock().expect("ACP lifetime poisoned");
+        serde_json::json!({
+            "last_session_work": state.last_session_work,
+            "last_session_work_age_ms": state
+                .last_session_work
+                .map(|_| state.renewed_at.elapsed().as_millis()),
+            "session_work_count": state.messages.session_work,
+            "other_client_message_count": state.messages.other_client,
+            "other_agent_message_count": state.messages.other_agent,
+        })
     }
 
     /// Atomically claims expiration so a caller cannot reuse a retiring process.
     /// Client requests are retained by operation guards, including their local
     /// timeout/cancellation. Tracking their wire IDs would pin the process forever
     /// when an Agent never replies. Agent requests remain pending until we respond.
-    pub(super) async fn expired(&self) -> Duration {
+    ///
+    /// `has_background_work` is asked only when retention ran out: work without a turn
+    /// may stay silent for longer than that, and ending the process would end it too.
+    pub(super) async fn expired(&self, has_background_work: impl Fn() -> bool) -> Duration {
         let mut timeouts = self.0.timeouts.clone();
         loop {
             let changed = self.0.changed.notified();
             let deadline = {
                 let policy = *timeouts.borrow_and_update();
                 let mut state = self.0.state.lock().expect("ACP lifetime poisoned");
-                let timeout = if state.long_retention {
+                let timeout = if state.last_session_work.is_some() {
                     policy.long
                 } else {
                     policy.short
@@ -191,12 +276,25 @@ impl AcpProcessLifetime {
                 if state.admitted_operations > 0 || !state.agent_requests.is_empty() {
                     None
                 } else {
-                    let deadline = state.last_activity + timeout;
-                    if Instant::now() >= deadline {
+                    let deadline = state.renewed_at + timeout;
+                    if Instant::now() < deadline {
+                        Some(deadline)
+                    } else if has_background_work() {
+                        state.renewed_at = Instant::now();
+                        state.last_session_work = Some("background_work");
+                        crate::logging::info(
+                            "acp_agent_process_retained",
+                            serde_json::json!({
+                                "operation": "agent/process_lifetime",
+                                "operation_id": self.operation_id(),
+                                "reason": "background_work",
+                            }),
+                        );
+                        continue;
+                    } else {
                         state.stopping = true;
                         return timeout;
                     }
-                    Some(deadline)
                 }
             };
             // A pool that is gone can no longer change the policy.

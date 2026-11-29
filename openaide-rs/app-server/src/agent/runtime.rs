@@ -252,6 +252,9 @@ pub struct AgentListSessionsRequest {
     /// Optional ACP cwd filter. `None` requests the Agent's global session catalog.
     pub cwd: Option<String>,
     pub cursor: Option<String>,
+    /// Whether this listing may start the Agent's process. Otherwise a stopped Agent
+    /// answers `RuntimeError::AgentStopped`, which is neither a failure nor a history.
+    pub wakes_agent: bool,
 }
 
 #[derive(Clone)]

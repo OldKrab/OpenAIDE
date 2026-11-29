@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
+use crate::agent::acp_background_work::BackgroundWork;
 use crate::agent::acp_schema::InitializeResponse;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::Agent;
@@ -203,6 +204,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
         session_event_sinks.clone(),
     );
     let session_background_works = native_subagents.background_works();
+    let process_background_works = native_subagents.background_works();
     let session_traces: crate::agent::acp_host_capabilities::AcpSessionTraceMap = Arc::default();
     let diagnostic_current_prompts = current_prompts.clone();
     let diagnostic_active_session_ids = active_session_ids.clone();
@@ -472,7 +474,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
     let (result, selected_shutdown, idle_timeout) = tokio::select! {
         result = connection => (result.map_err(acp_error), false, None),
         _ = shutdown_rx.changed() => (Ok(()), true, None),
-        timeout = lifetime.expired() => (Ok(()), true, Some(timeout)),
+        timeout = lifetime.expired(|| BackgroundWork::any_keeps_session(&process_background_works)) => (Ok(()), true, Some(timeout)),
     };
     // Shutdown and transport completion can become ready in the same scheduler turn. The
     // authoritative control signal wins even when `select!` observes the connection first.
@@ -509,6 +511,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
                 "exit_signal": terminal.exit_signal,
                 "active_session_count": terminal.active_session_count,
                 "active_prompt_count": terminal.active_prompt_count,
+                "retention": lifetime.retention_report(),
             }),
         ),
         Err(_) => logging::warn(
@@ -525,6 +528,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
                 "exit_signal": terminal.exit_signal,
                 "active_session_count": terminal.active_session_count,
                 "active_prompt_count": terminal.active_prompt_count,
+                "retention": lifetime.retention_report(),
             }),
         ),
     }

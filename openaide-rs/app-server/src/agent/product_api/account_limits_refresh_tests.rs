@@ -10,7 +10,9 @@ use crate::agent::events::{
 };
 use crate::agent::gateway::AgentGateway;
 use crate::agent::status_cache::AgentStatusCache;
-use crate::agent::{AgentEventSink, AgentPrompt, AgentRuntime, AgentSession, AgentSessionStart};
+use crate::agent::{
+    AgentEventSink, AgentProcessRun, AgentPrompt, AgentRuntime, AgentSession, AgentSessionStart,
+};
 use crate::protocol::errors::RuntimeError;
 
 const CLAUDE: &str = "claude-code";
@@ -19,9 +21,18 @@ const CLAUDE: &str = "claude-code";
 struct LimitsAgent {
     reads: Arc<AtomicUsize>,
     answer: Result<Option<AgentAccountLimitsChange>, RuntimeError>,
+    stopped: bool,
 }
 
 impl AgentRuntime for LimitsAgent {
+    fn process_run(&self, _agent_id: &str) -> AgentProcessRun {
+        if self.stopped {
+            AgentProcessRun::Stopped
+        } else {
+            AgentProcessRun::Running("run".to_string())
+        }
+    }
+
     fn read_account_limits(
         &self,
         _agent_id: &str,
@@ -64,6 +75,7 @@ fn gateway(
     let agent = LimitsAgent {
         reads: reads.clone(),
         answer,
+        stopped: false,
     };
     (AgentGateway::new(Arc::new(agent)), reads)
 }
@@ -147,4 +159,25 @@ fn no_read_starts_for_another_agent_or_one_that_is_not_signed_in() {
     );
     assert!(start(&gateway, &statuses, CLAUDE, Duration::ZERO).is_none());
     assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+/// The limits last read stay shown; looking at a Task must not start the Agent.
+#[test]
+fn no_read_starts_while_the_agent_is_stopped() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let gateway = AgentGateway::new(Arc::new(LimitsAgent {
+        reads: reads.clone(),
+        answer: Ok(Some(five_hour(39))),
+        stopped: true,
+    }));
+    let statuses = AgentStatusCache::default();
+    statuses.record_account_limits(CLAUDE, five_hour(12));
+
+    assert!(start(&gateway, &statuses, CLAUDE, Duration::ZERO).is_none());
+
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        statuses.account_limits(CLAUDE).expect("limits").windows[0].used_percent,
+        12
+    );
 }

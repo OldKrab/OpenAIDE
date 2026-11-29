@@ -76,6 +76,7 @@ impl AgentService {
             return Err(RuntimeError::InvalidParams("workspace_root".to_string()));
         }
         self.gateway.list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: params.agent_id,
             cwd: Some(workspace_root.to_string_lossy().to_string()),

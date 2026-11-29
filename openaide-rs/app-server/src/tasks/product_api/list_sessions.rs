@@ -12,6 +12,7 @@ use crate::protocol::model::TaskStatus;
 use crate::storage::records::{TaskLifecycle, TaskRecord};
 use crate::tasks::mutation::{TaskCommitOptions, TaskMutationResult};
 
+use super::native_session_discovery::CatalogDemand;
 use super::session_cursor::OpaqueSessionCursor;
 use super::{
     protocol_error_from_runtime, AgentListSessionsWorkflow, NativeCatalogRefreshRequester,
@@ -79,7 +80,9 @@ struct NativeCatalogRefreshState {
     exhausted_project_ids: HashSet<String>,
     // TODO: unify global and Project demand by Agent plus canonical workspace;
     // separate coordinators can still repeat a context during overlapping refreshes.
-    project_targets: HashMap<String, usize>,
+    project_demands: HashMap<String, CatalogDemand>,
+    /// Navigation was subscribed once, so the startup listing was asked for.
+    startup_listing_requested: bool,
     running: bool,
     /// Who asked during the current run, so the run that answers them can name its cause.
     trailing_requester: Option<NativeCatalogRefreshRequester>,
@@ -126,7 +129,11 @@ impl NativeCatalogRefreshCoordinator {
             "returned_count": result.as_ref().ok().map(|page| page.sessions.len()),
             "error_kind": result.as_ref().err().map(|error| error.reason()),
         });
-        if result.is_err() {
+        let stopped = matches!(
+            &result,
+            Err(crate::protocol::errors::RuntimeError::AgentStopped(_))
+        );
+        if result.is_err() && !stopped {
             crate::logging::warn("native_session_page_failed", fields);
         } else if queue_ms >= LISTING_QUEUE_WAIT_LOG_MS {
             crate::logging::info("native_session_page_queued", fields);
@@ -198,9 +205,19 @@ impl TaskProductApi {
         project_id: &str,
         target_row_count: usize,
     ) {
-        self.request_native_session_catalog_refresh_for_project_target(
+        self.request_native_session_catalog_refresh_for_project(
             openaide_app_server_protocol::ids::ProjectId::from(project_id.to_string()),
-            target_row_count,
+            CatalogDemand {
+                target_row_count,
+                wakes_agents: false,
+            },
+        );
+    }
+
+    pub(crate) fn request_added_project_native_session_catalog(&self, project_id: &str) {
+        self.request_native_session_catalog_refresh_for_project(
+            openaide_app_server_protocol::ids::ProjectId::from(project_id.to_string()),
+            CatalogDemand::whole_history(true),
         );
     }
 
@@ -217,14 +234,27 @@ impl TaskProductApi {
         requester: NativeCatalogRefreshRequester,
     ) {
         self.native_catalog_refresh.begin_ordinary_refresh();
+        let mut requester = requester;
         {
             let mut state = self
                 .native_catalog_refresh
                 .state
                 .lock()
                 .expect("Native Session catalog refresh state poisoned");
+            if requester == NativeCatalogRefreshRequester::NavigationSubscribed
+                && !std::mem::replace(&mut state.startup_listing_requested, true)
+            {
+                requester = NativeCatalogRefreshRequester::Startup;
+            }
             if state.running {
-                state.trailing_requester = Some(requester);
+                // One run answers everyone who asked meanwhile, so it starts stopped
+                // Agents if any of them may.
+                if !state
+                    .trailing_requester
+                    .is_some_and(NativeCatalogRefreshRequester::wakes_agents)
+                {
+                    state.trailing_requester = Some(requester);
+                }
                 return;
             }
             state.running = true;
@@ -236,19 +266,18 @@ impl TaskProductApi {
         );
 
         let api = self.clone();
-        let mut requester = requester;
         std::thread::spawn(move || loop {
             let started_at = Instant::now();
             let operation_id = uuid::Uuid::new_v4().to_string();
             api.native_catalog_refresh.record_run_started();
             crate::logging::info(
                 "native_session_catalog_refresh_started",
-                serde_json::json!({ "operation": "agent/list_sessions", "operation_id": operation_id, "requester": requester.as_str(), "attempt": 1 }),
+                serde_json::json!({ "operation": "agent/list_sessions", "operation_id": operation_id, "requester": requester.as_str(), "wakes_agents": requester.wakes_agents(), "attempt": 1 }),
             );
             let refresh = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 api.refresh_native_session_project_trees_with_id(
                     None,
-                    Some(Self::initial_native_session_row_target()),
+                    CatalogDemand::whole_history(requester.wakes_agents()),
                     &operation_id,
                 )
             }))
@@ -306,17 +335,18 @@ impl TaskProductApi {
         });
     }
 
-    fn request_native_session_catalog_refresh_for_project_target(
+    fn request_native_session_catalog_refresh_for_project(
         &self,
         project_id: openaide_app_server_protocol::ids::ProjectId,
-        target_row_count: usize,
+        demand: CatalogDemand,
     ) {
         // An exhaustive scan is authoritative until the next ordinary refresh. Archive and
         // Restore only reclassify cached entries, so repeating Agent pagination cannot reveal
         // another row and is particularly expensive for large histories.
-        if self
-            .native_catalog_refresh
-            .project_is_exhausted(project_id.as_str())
+        if !demand.wakes_agents
+            && self
+                .native_catalog_refresh
+                .project_is_exhausted(project_id.as_str())
         {
             crate::logging::info(
                 "native_session_project_catalog_refresh_skipped",
@@ -324,7 +354,7 @@ impl TaskProductApi {
                     "operation": "agent/list_sessions/project",
                     "project_id": project_id.as_str(),
                     "reason": "history_exhausted",
-                    "target_row_count": target_row_count,
+                    "target_row_count": demand.target_row_count,
                 }),
             );
             if self
@@ -342,13 +372,13 @@ impl TaskProductApi {
                 .state
                 .lock()
                 .expect("Native Session catalog refresh state poisoned");
-            if let Some(target) = state.project_targets.get_mut(project_id.as_str()) {
-                *target = (*target).max(target_row_count);
+            if let Some(current) = state.project_demands.get_mut(project_id.as_str()) {
+                *current = current.joined_with(demand);
                 return;
             }
             state
-                .project_targets
-                .insert(project_id.as_str().to_string(), target_row_count);
+                .project_demands
+                .insert(project_id.as_str().to_string(), demand);
         }
         if self
             .native_catalog
@@ -359,12 +389,12 @@ impl TaskProductApi {
         }
         let api = self.clone();
         std::thread::spawn(move || loop {
-            let target_row_count = api
+            let demand = api
                 .native_catalog_refresh
                 .state
                 .lock()
                 .expect("Native Session catalog refresh state poisoned")
-                .project_targets[project_id.as_str()];
+                .project_demands[project_id.as_str()];
             let started_at = Instant::now();
             let operation_id = uuid::Uuid::new_v4().to_string();
             crate::logging::info(
@@ -373,13 +403,14 @@ impl TaskProductApi {
                     "operation": "agent/list_sessions/project",
                     "operation_id": operation_id, "attempt": 1,
                     "project_id": project_id.as_str(),
-                    "target_row_count": target_row_count,
+                    "target_row_count": demand.target_row_count,
+                    "wakes_agents": demand.wakes_agents,
                 }),
             );
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 api.refresh_native_session_project_trees_with_id(
                     Some(project_id.as_str()),
-                    Some(target_row_count),
+                    demand,
                     &operation_id,
                 )
             }))
@@ -407,7 +438,7 @@ impl TaskProductApi {
                     "operation": "agent/list_sessions/project",
                     "operation_id": operation_id, "attempt": 1,
                     "project_id": project_id.as_str(),
-                    "target_row_count": target_row_count,
+                    "target_row_count": demand.target_row_count,
                     "outcome": outcome,
                     "duration_ms": started_at.elapsed().as_millis(),
                 }),
@@ -417,10 +448,10 @@ impl TaskProductApi {
                 .state
                 .lock()
                 .expect("Native Session catalog refresh state poisoned");
-            if state.project_targets[project_id.as_str()] > target_row_count {
+            if state.project_demands[project_id.as_str()] != demand {
                 continue;
             }
-            state.project_targets.remove(project_id.as_str());
+            state.project_demands.remove(project_id.as_str());
             api.native_catalog
                 .set_project_refreshing(project_id.as_str(), false);
             api.task_notifier
@@ -431,10 +462,7 @@ impl TaskProductApi {
 
     #[cfg(test)]
     pub(super) fn refresh_native_session_catalogs(&self) -> Result<(), ProtocolError> {
-        self.refresh_native_session_project_trees(
-            None,
-            Some(Self::initial_native_session_row_target()),
-        )
+        self.refresh_native_session_project_trees(None, None)
     }
 
     /// Advances idle owned Task activity from listing and records possible external changes
@@ -584,6 +612,7 @@ impl TaskProductApi {
                 .list_sessions(
                     &self.agent_gateway,
                     AgentListSessionsRequest {
+                        wakes_agent: true,
                         operation_id: uuid::Uuid::new_v4().to_string(),
                         agent_id: params.agent_id.as_str().to_string(),
                         cwd: Some(project.workspace_root.clone()),
@@ -715,6 +744,10 @@ impl AgentListSessionsWorkflow for TaskProductApi {
 
     fn request_native_session_catalog_load_more(&self, project_id: &str, target_row_count: usize) {
         TaskProductApi::request_native_session_catalog_load_more(self, project_id, target_row_count)
+    }
+
+    fn request_added_project_native_session_catalog(&self, project_id: &str) {
+        TaskProductApi::request_added_project_native_session_catalog(self, project_id)
     }
 }
 

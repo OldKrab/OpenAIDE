@@ -47,6 +47,8 @@ pub(crate) trait TaskAdoptNativeSessionWorkflow: Send + Sync {
 /// Why a Native Session catalog refresh was asked for; logged with the run it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeCatalogRefreshRequester {
+    /// The first Navigation subscription of this App Server run.
+    Startup,
     Periodic,
     NavigationSubscribed,
     ClientRefresh,
@@ -57,11 +59,23 @@ pub(crate) enum NativeCatalogRefreshRequester {
 impl NativeCatalogRefreshRequester {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            Self::Startup => "startup",
             Self::Periodic => "periodic",
             Self::NavigationSubscribed => "navigation_subscribed",
             Self::ClientRefresh => "client_refresh",
             Self::AgentsReady => "agents_ready",
             Self::LoadMore => "load_more",
+        }
+    }
+
+    /// Whether the refresh may start stopped Agents. Everything that happens on its own or
+    /// only reveals known history lists running Agents, or no Agent would ever stop.
+    pub(super) fn wakes_agents(self) -> bool {
+        match self {
+            Self::Startup | Self::ClientRefresh => true,
+            Self::Periodic | Self::NavigationSubscribed | Self::AgentsReady | Self::LoadMore => {
+                false
+            }
         }
     }
 }
@@ -87,6 +101,9 @@ pub(crate) trait AgentListSessionsWorkflow: Send + Sync {
     ) {
         self.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::LoadMore);
     }
+
+    /// Reads the whole history of a Project the user just added, starting stopped Agents.
+    fn request_added_project_native_session_catalog(&self, _project_id: &str) {}
 }
 
 pub(crate) trait TaskStorageMaintenanceWorkflow: Send + Sync {

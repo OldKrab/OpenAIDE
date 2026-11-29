@@ -637,6 +637,7 @@ fn status_from_probe_error(error: &RuntimeError) -> AgentStatus {
             AgentStatus::Unsupported
         }
         RuntimeError::NotReady(_)
+        | RuntimeError::AgentStopped(_)
         | RuntimeError::Internal(_)
         | RuntimeError::AgentReported(_)
         | RuntimeError::InvalidParams(_)
