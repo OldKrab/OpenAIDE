@@ -424,6 +424,8 @@ fn a_slow_read_does_not_hold_up_later_requests_on_the_link() {
 
     client.send(&frame(2, "before", "client/heartbeat", json!({})));
     client.send(&frame(3, "slow", FILE_VIEWER_CHANGES, json!({})));
+    // The read runs on its own thread, which may start after a later reply is already written.
+    crate::test_sync::wait_until("the read to start", || parked.load(Ordering::SeqCst));
     client.send(&frame(4, "after", "client/heartbeat", json!({})));
 
     // The read is parked until `released`, so only the other two replies can arrive.
@@ -433,7 +435,6 @@ fn a_slow_read_does_not_hold_up_later_requests_on_the_link() {
         answered.push(reply["message"]["id"].as_str().unwrap().to_string());
     }
     assert_eq!(answered, ["before", "after"]);
-    assert!(parked.load(Ordering::SeqCst), "the read was never started");
 
     released.store(true, Ordering::SeqCst);
     let slow = client.receive_type("frame");
