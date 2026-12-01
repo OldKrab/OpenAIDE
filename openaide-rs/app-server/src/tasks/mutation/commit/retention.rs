@@ -16,7 +16,7 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
     let metadata = target.store.read_task_metadata(task_id)?;
     if metadata.tombstoned {
         drop(guard);
-        target.store.task_journal().purge_tombstoned_task(task_id)?;
+        purge_files(target, task_id)?;
         return Ok(true);
     }
     let marker = target.store.task_journal().task_last_used_millis(task_id)?;
@@ -45,7 +45,7 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
     let mut task = target.store.read_task(task_id)?;
     if task.tombstoned {
         drop(guard);
-        target.store.task_journal().purge_tombstoned_task(task_id)?;
+        purge_files(target, task_id)?;
         return Ok(true);
     }
     if !is_expired(&task) {
@@ -68,6 +68,16 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
     )?;
     super::notify_task_changed(target, &facts);
     drop(guard);
-    target.store.task_journal().purge_tombstoned_task(task_id)?;
+    purge_files(target, task_id)?;
     Ok(true)
+}
+
+/// Deletes a tombstoned Task's files and says so.
+pub(in crate::tasks::mutation) fn purge_files(
+    target: &TaskMutations,
+    task_id: &str,
+) -> Result<(), RuntimeError> {
+    target.store.task_journal().purge_tombstoned_task(task_id)?;
+    target.notifier.task_purged(task_id);
+    Ok(())
 }

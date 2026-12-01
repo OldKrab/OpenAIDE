@@ -1,99 +1,68 @@
-//! Per-Project Native Session discovery state, shared by the discovery workers that write it
-//! and the Navigation owner that reads it (design 2.2).
-//!
-//! The Navigation owner also writes the demand board: how many history rows the open Tasks
-//! views want per Project. Discovery reads it at the start of each context, so its depth is a
-//! count target derived from the views and a Project nobody shows is never listed.
+//! Per-Project Native Session discovery: how far the workers got, which Navigation shows, and how
+//! many rows the open views want, which decides how deep the workers list.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use openaide_app_server_protocol::ids::ProjectId;
 
-/// What discovery knows about one Project, as Navigation reports it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ProjectDiscovery {
-    /// Discovery stopped before exhausting an Agent's history, so more rows may exist.
-    pub(crate) undiscovered: bool,
-    /// A discovery run for this Project is in flight.
-    pub(crate) loading: bool,
-    /// The last discovery run for this Project failed.
-    pub(crate) failed: bool,
-}
+use crate::dispatcher::Dispatcher;
 
-#[derive(Default)]
-struct Inner {
-    undiscovered: HashSet<String>,
-    loading: HashSet<String>,
-    failed: HashSet<String>,
-    demand: HashMap<String, usize>,
-}
-
+/// The discovery workers' view of the dispatcher, which holds all of this next to the rows.
 #[derive(Clone, Default)]
 pub(crate) struct DiscoveryState {
-    inner: Arc<Mutex<Inner>>,
+    dispatcher: Dispatcher,
 }
 
 impl DiscoveryState {
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner
-            .lock()
-            .expect("native session discovery state poisoned")
+    pub(crate) fn new(dispatcher: Dispatcher) -> Self {
+        Self { dispatcher }
     }
 
-    pub(crate) fn project(&self, project_id: &str) -> ProjectDiscovery {
-        let inner = self.inner();
-        ProjectDiscovery {
-            undiscovered: inner.undiscovered.contains(project_id),
-            loading: inner.loading.contains(project_id),
-            failed: inner.failed.contains(project_id),
-        }
+    pub(crate) fn set_undiscovered(&self, project_id: &str, undiscovered: bool) {
+        self.dispatcher
+            .update_discovery(&project(project_id), |state| {
+                state.undiscovered = undiscovered;
+            });
     }
 
-    /// Each setter returns whether the value changed, so callers mark Navigation dirty only then.
-    pub(crate) fn set_undiscovered(&self, project_id: &str, undiscovered: bool) -> bool {
-        set_member(&mut self.inner().undiscovered, project_id, undiscovered)
+    pub(crate) fn set_loading(&self, project_id: &str, loading: bool) {
+        self.dispatcher
+            .update_discovery(&project(project_id), |state| state.loading = loading);
     }
 
-    pub(crate) fn set_loading(&self, project_id: &str, loading: bool) -> bool {
-        set_member(&mut self.inner().loading, project_id, loading)
+    pub(crate) fn set_failed(&self, project_id: &str, failed: bool) {
+        self.dispatcher
+            .update_discovery(&project(project_id), |state| state.failed = failed);
     }
 
-    pub(crate) fn set_failed(&self, project_id: &str, failed: bool) -> bool {
-        set_member(&mut self.inner().failed, project_id, failed)
+    #[cfg(test)]
+    pub(crate) fn project(&self, project_id: &str) -> crate::navigation::ProjectDiscovery {
+        self.dispatcher.discovery(&project(project_id))
     }
 
-    /// Replaces the demand board. Returns the Projects whose target grew, which discovery
-    /// must now deepen.
-    pub(crate) fn replace_demand(&self, demand: HashMap<String, usize>) -> Vec<(String, usize)> {
-        let mut inner = self.inner();
-        let grown = demand
-            .iter()
-            .filter(|(project, target)| {
-                inner
-                    .demand
-                    .get(*project)
-                    .is_none_or(|previous| previous < *target)
-            })
-            .map(|(project, target)| (project.clone(), *target))
-            .collect();
-        inner.demand = demand;
-        grown
+    #[cfg(test)]
+    pub(crate) fn replace_demand(&self, demand: std::collections::HashMap<String, usize>) {
+        self.dispatcher.set_discovery_demand(
+            demand
+                .into_iter()
+                .map(|(project_id, target)| (ProjectId::from(project_id), target))
+                .collect(),
+        );
     }
 
     /// Every Project a Tasks view currently shows.
     pub(crate) fn demanded_projects(&self) -> Vec<String> {
-        self.inner().demand.keys().cloned().collect()
+        self.dispatcher
+            .demanded_projects()
+            .into_iter()
+            .map(|project_id| project_id.as_str().to_string())
+            .collect()
     }
 
     /// The row target for a Project, or `None` when no Tasks view shows it.
     pub(crate) fn target(&self, project_id: &str) -> Option<usize> {
-        self.inner().demand.get(project_id).copied()
+        self.dispatcher.discovery_target(&project(project_id))
     }
 }
 
-fn set_member(set: &mut HashSet<String>, project_id: &str, present: bool) -> bool {
-    if present {
-        set.insert(project_id.to_string())
-    } else {
-        set.remove(project_id)
-    }
+fn project(project_id: &str) -> ProjectId {
+    ProjectId::from(project_id.to_string())
 }

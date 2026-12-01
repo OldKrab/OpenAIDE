@@ -1,8 +1,8 @@
 //! Each client connection's one outbound sequence (ADR-0086, "Publish order is wire order").
 //!
-//! Every reply, event, and server request for a connection is appended here at the moment App
-//! Server produces it, while the protocol lock is still held, so the append order is the order of
-//! App Server's decisions. A transport moves a connection's queue to its wire with
+//! The [`Dispatcher`](crate::dispatcher::Dispatcher) appends every reply, event, and server request
+//! for a connection here, under its lock and at the moment App Server produces it, so the append
+//! order is the order of App Server's decisions. A transport moves a connection's queue to its wire with
 //! [`Outbox::transfer`], which holds that connection's transfer lock across the drain and the
 //! write: two transfers for one connection cannot interleave, and nothing reaches a wire except
 //! through here.
@@ -20,7 +20,7 @@ use crate::client_lifecycle::ConnectionId;
 use crate::logging;
 use crate::server_requests::ServerRequestDelivery;
 
-use super::{GatewayEventDelivery, GatewayOutcome, GatewayResponse, InboundProtocolMessage};
+use super::{GatewayResponse, InboundProtocolMessage};
 
 /// A queue this long means a connection stopped transferring while App Server kept publishing.
 const LARGE_BACKLOG: usize = 1_024;
@@ -39,16 +39,6 @@ pub(crate) enum OutboundMessage {
     /// One change to the global state for this connection's client (ADR-0086).
     Sync(Box<SyncNotification>),
     ServerRequest(ServerRequestEnvelope<Value>),
-}
-
-impl OutboundMessage {
-    #[cfg(test)]
-    pub(crate) fn server_request_method(&self) -> Option<&str> {
-        match self {
-            Self::ServerRequest(envelope) => Some(envelope.method.as_str()),
-            _ => None,
-        }
-    }
 }
 
 /// Whether, and under which wire id, an inbound message is answered.
@@ -73,7 +63,7 @@ impl ReplyRoute {
         }
     }
 
-    fn reply_id(self, response: &GatewayResponse) -> Option<Value> {
+    pub(crate) fn reply_id(self, response: &GatewayResponse) -> Option<Value> {
         match self {
             Self::Request(id) => Some(id),
             Self::Rejection(id) if matches!(response, GatewayResponse::Error(_)) => Some(id),
@@ -111,15 +101,6 @@ impl Outbox {
         }
     }
 
-    pub(crate) fn push_events(&self, events: impl IntoIterator<Item = GatewayEventDelivery>) {
-        for event in events {
-            self.push(
-                &event.delivery.connection_id,
-                OutboundMessage::Event(Box::new(event.event)),
-            );
-        }
-    }
-
     pub(crate) fn push_sync(&self, connection_id: &ConnectionId, sync: SyncNotification) {
         self.push(connection_id, OutboundMessage::Sync(Box::new(sync)));
     }
@@ -134,29 +115,6 @@ impl Outbox {
                 OutboundMessage::ServerRequest(request.envelope),
             );
         }
-    }
-
-    /// Appends what one inbound message produced. Its events and server requests go first, so
-    /// a reply follows everything its request published; the reply goes to the requesting
-    /// connection. Returns whether a reply was queued.
-    pub(crate) fn push_outcome(&self, outcome: GatewayOutcome, route: ReplyRoute) -> bool {
-        let GatewayOutcome::Respond {
-            connection_id,
-            response,
-            events,
-            server_requests,
-            ..
-        } = outcome
-        else {
-            return false;
-        };
-        self.push_events(events);
-        self.push_server_requests(server_requests);
-        let Some(id) = route.reply_id(&response) else {
-            return false;
-        };
-        self.push(&connection_id, OutboundMessage::Reply { id, response });
-        true
     }
 
     /// Moves the connection's queued messages to `write`, in order, holding the connection's
@@ -234,6 +192,22 @@ impl Outbox {
         if idle {
             connections.remove(connection_id);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_events(&self, connection_id: &ConnectionId) -> Vec<AppServerEvent> {
+        let mut connections = self.connections.lock().expect("outbox poisoned");
+        let Some(queue) = connections.get_mut(connection_id) else {
+            return Vec::new();
+        };
+        let mut events = Vec::new();
+        for message in std::mem::take(&mut queue.messages) {
+            match message {
+                OutboundMessage::Event(event) => events.push(*event),
+                other => queue.messages.push_back(other),
+            }
+        }
+        events
     }
 
     #[cfg(test)]

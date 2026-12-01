@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use openaide_app_server_protocol::envelopes::ServerRequestEnvelope;
-use openaide_app_server_protocol::ids::{ClientInstanceId, RequestId};
+use openaide_app_server_protocol::ids::{ClientInstanceId, RequestId, TaskId};
 use openaide_app_server_protocol::server_requests::{
     PermissionRequestParams, QuestionRequestParams,
 };
@@ -27,6 +27,8 @@ pub struct ServerRequestBroker {
     pub(super) available_responders: HashMap<ClientInstanceId, AvailableResponder>,
     /// Which connected clients hold which secure-storage keys (ADR-0086, `secret/read`).
     pub(super) secret_holders: super::secret_holders::SecretHolders,
+    /// Tasks whose pending requests changed since [`Self::take_changed_tasks`].
+    changed_tasks: HashSet<TaskId>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +56,18 @@ impl ServerRequestBroker {
             records: HashMap::new(),
             available_responders: HashMap::new(),
             secret_holders: Default::default(),
+            changed_tasks: HashSet::new(),
+        }
+    }
+
+    /// The Tasks whose pending requests may have changed since the last call.
+    pub(super) fn take_changed_tasks(&mut self) -> HashSet<TaskId> {
+        std::mem::take(&mut self.changed_tasks)
+    }
+
+    pub(super) fn mark_changed(&mut self, scope: &PendingRequestScope) {
+        if let PendingRequestScope::Task { task_id } = scope {
+            self.changed_tasks.insert(task_id.clone());
         }
     }
 
@@ -107,6 +121,7 @@ impl ServerRequestBroker {
                 .map(|delivery| delivery.client_instance_id.clone()),
         );
         self.records.insert(request_id.clone(), record);
+        self.mark_changed(&snapshot.scope);
 
         OpenRequestOutcome::Opened {
             snapshot,
@@ -161,9 +176,11 @@ impl ServerRequestBroker {
             }
         };
         record.status = RequestStatus::Resolved;
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
         ResponseOutcome::Accepted {
             request_id,
-            scope: record.snapshot.scope.clone(),
+            scope,
             responder,
             result,
         }
@@ -179,7 +196,9 @@ impl ServerRequestBroker {
             return None;
         }
         record.status = RequestStatus::Interrupted;
-        Some(record.snapshot.scope.clone())
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
+        Some(scope)
     }
 
     pub fn resolve_request_without_responder(
@@ -192,7 +211,9 @@ impl ServerRequestBroker {
             return None;
         }
         record.status = RequestStatus::Resolved;
-        Some(record.snapshot.scope.clone())
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
+        Some(scope)
     }
 
     pub(super) fn mark_and_build_deliveries(

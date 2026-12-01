@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use openaide_app_server::protocol_edge::run_task_update_publisher;
 use openaide_app_server::protocol_edge::stdio::ProtocolEdgeStdioDispatcher;
 
 /// Bounds how long a queued server request waits when nothing signals a delivery.
@@ -14,7 +13,6 @@ const STDIO_FLUSH_FALLBACK_WAKE: Duration = Duration::from_millis(250);
 /// to stdout on each delivery signal, and the stdin loop flushes after each line so replies and
 /// rejections do not wait for a wake.
 pub(super) fn run_stdio(mut dispatcher: ProtocolEdgeStdioDispatcher) {
-    let task_updates = dispatcher.take_task_updates();
     let worktree_updates = dispatcher.take_worktree_updates();
     let agent_status_updates = dispatcher.take_agent_status_updates();
     let host_requests = dispatcher.take_host_requests();
@@ -22,14 +20,6 @@ pub(super) fn run_stdio(mut dispatcher: ProtocolEdgeStdioDispatcher) {
     let dispatcher = Arc::new(Mutex::new(dispatcher));
     let stdin = io::stdin();
     let stdout = Arc::new(Mutex::new(io::stdout()));
-    if let Some(task_updates) = task_updates {
-        let dispatcher = dispatcher.clone();
-        thread::spawn(move || {
-            for update in task_updates {
-                lock(&dispatcher).publish_task_update(update);
-            }
-        });
-    }
     if let Some(worktree_updates) = worktree_updates {
         let dispatcher = dispatcher.clone();
         thread::spawn(move || {
@@ -136,12 +126,6 @@ pub(super) fn run_local_http_handoff(
                 let response = gateway.respond_to_acp_host_request(&request);
                 let _ = host_bridge.try_handle_response(&response);
             }
-        });
-    }
-    if let Some(task_updates) = dispatcher.take_task_updates() {
-        let gateway = dispatcher.shared_gateway();
-        spawn_named("openaide-pub-tasks", move || {
-            run_task_update_publisher(task_updates, gateway);
         });
     }
     if let Some(worktree_updates) = dispatcher.take_worktree_updates() {

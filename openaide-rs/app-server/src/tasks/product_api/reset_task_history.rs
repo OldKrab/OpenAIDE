@@ -1,12 +1,11 @@
 use crate::agent::AgentSessionKey;
-use crate::protocol_edge::RemovedTask;
 use openaide_app_server_protocol::errors::ProtocolError;
 
 use super::{protocol_error_from_runtime, TaskProductApi};
 
 impl TaskProductApi {
     /// Settles runtime ownership before removing only OpenAIDE's local Task data.
-    pub(super) fn reset_local_task_history(&self) -> Result<Vec<RemovedTask>, ProtocolError> {
+    pub(super) fn reset_local_task_history(&self) -> Result<(), ProtocolError> {
         let _adoption = self
             .native_adoption
             .lock()
@@ -18,11 +17,9 @@ impl TaskProductApi {
         let tasks = self.store.task_journal().list_task_records();
         let removed_tasks = tasks
             .iter()
-            .map(|task| RemovedTask {
-                task_id: task.task_id.clone().into(),
-                next_revision: task.revision.saturating_add(1),
-            })
+            .map(|task| (task.task_id.clone().into(), task.revision.saturating_add(1)))
             .collect::<Vec<_>>();
+        let task_count = removed_tasks.len();
         for task in &tasks {
             let Some(session_id) = task.agent_session_id.as_ref() else {
                 continue;
@@ -40,10 +37,11 @@ impl TaskProductApi {
             .map_err(protocol_error_from_runtime)?;
         self.turn_acceptance.clear();
         self.history_sync.clear_task_state();
+        self.task_notifier.task_history_reset(removed_tasks);
         crate::logging::info(
             "task_history_reset_completed",
-            serde_json::json!({ "task_count": removed_tasks.len() }),
+            serde_json::json!({ "task_count": task_count }),
         );
-        Ok(removed_tasks)
+        Ok(())
     }
 }

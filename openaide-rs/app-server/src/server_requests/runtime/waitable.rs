@@ -64,9 +64,7 @@ impl ServerRequestRuntime {
         unknown_holder: bool,
     ) {
         let key_count = keys.len();
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
+        self.lock()
             .broker
             .declare_secret_holding(client.clone(), keys, unknown_holder);
         logging::info(
@@ -89,12 +87,7 @@ impl ServerRequestRuntime {
         label: Option<String>,
         now: AppServerTime,
     ) -> Result<OpenWaitableRequest, RuntimeError> {
-        let (delivery, routing) = self
-            .inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .secret_holder_for(&key);
+        let (delivery, routing) = self.lock().broker.secret_holder_for(&key);
         let Some(delivery) = delivery else {
             logging::warn(
                 "secret_read_unrouted",
@@ -213,11 +206,7 @@ impl ServerRequestRuntime {
         )?;
         // Client-scoped shell requests never appear in a Task state snapshot, so the transport
         // must push them on its next poll. Task-scoped requests are rendered from state instead.
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .defer_deliveries(&opened.deliveries);
+        self.lock().broker.defer_deliveries(&opened.deliveries);
         Ok(opened)
     }
 
@@ -236,7 +225,7 @@ impl ServerRequestRuntime {
             title: title.into(),
             params,
         };
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let OpenRequestOutcome::Opened {
             snapshot,
             deliveries,
@@ -275,7 +264,7 @@ impl ServerRequestRuntime {
         cancellation: &crate::agent::TurnCancellation,
     ) -> Result<Value, RuntimeError> {
         let started_at = Instant::now();
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         loop {
             if cancellation.is_cancelled() {
                 inner.waitable_requests.remove(request_id);
@@ -303,27 +292,15 @@ impl ServerRequestRuntime {
                     ));
                 }
             };
-            let (next_inner, _) = self
-                .changed
-                .wait_timeout(inner, remaining.min(Duration::from_millis(50)))
-                .expect("server request runtime poisoned");
-            inner = next_inner;
+            inner = inner.wait_timeout(remaining.min(Duration::from_millis(50)));
         }
     }
 
     /// Auth terminal frames may contain credentials. Do not retain a resolved frame in the
     /// reverse-RPC broker; ordering comes from one outstanding exchange, not retained history.
     pub(crate) fn forget_auth_terminal_exchange(&self, request_id: &RequestId) {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         inner.waitable_requests.remove(request_id);
         inner.broker.forget_auth_terminal_exchange(request_id);
-    }
-
-    pub(crate) fn is_auth_terminal_exchange(&self, request_id: &RequestId) -> bool {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .is_auth_terminal_exchange(request_id)
     }
 }

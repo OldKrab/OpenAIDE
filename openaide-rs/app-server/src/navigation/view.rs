@@ -9,9 +9,9 @@ use openaide_app_server_protocol::navigation::{
 };
 use openaide_app_server_protocol::task::TaskNavigationSection;
 
-use crate::native_sessions::discovery_state::ProjectDiscovery;
-
+use super::board::Touched;
 use super::rows::{compare_groups, row_ref_id, ProjectRows, Row};
+use super::ProjectDiscovery;
 
 pub(super) struct View {
     pub(super) params: NavigationViewParams,
@@ -66,7 +66,7 @@ impl View {
             .map_or(self.params.history_limit, |limit| limit.history_limit) as usize
     }
 
-    fn selects(&self, project_id: &ProjectId) -> bool {
+    pub(super) fn selects(&self, project_id: &ProjectId) -> bool {
         self.params
             .project_ids
             .as_ref()
@@ -94,12 +94,13 @@ impl View {
             .collect()
     }
 
-    /// Diffs the view against `rows` and records the result as sent. `None` when the client
-    /// already holds exactly this state.
+    /// Compares the Projects `touched` with what this client was sent and records the result as
+    /// sent. `None` when the client already holds exactly this state.
     pub(super) fn diff(
         &mut self,
         rows: &HashMap<ProjectId, ProjectRows>,
         discovery: impl Fn(&ProjectId) -> ProjectDiscovery,
+        touched: &Touched,
     ) -> Option<NavigationFrame> {
         let tasks = self.section() == TaskNavigationSection::Tasks;
         let mut selected: Vec<(&ProjectId, &ProjectRows)> =
@@ -107,6 +108,7 @@ impl View {
         selected.sort_by(|left, right| compare_groups(*left, *right));
         let desired: Vec<Desired<'_>> = selected
             .iter()
+            .filter(|(project_id, _)| touched.contains(project_id))
             .map(|(project_id, project_rows)| {
                 let window = self.window(project_id, project_rows);
                 let state = project_discovery(tasks, discovery(project_id));
@@ -130,10 +132,7 @@ impl View {
             })
             .collect();
 
-        let group_order: Vec<ProjectId> = desired
-            .iter()
-            .map(|group| group.project_id.clone())
-            .collect();
+        let group_order: Vec<ProjectId> = selected.iter().map(|(id, _)| (*id).clone()).collect();
         let present: HashSet<&ProjectId> = group_order.iter().collect();
         let mut removed_groups: Vec<ProjectId> = self
             .sent

@@ -45,7 +45,6 @@ impl RpcGateway {
             Ok(mutation) => mutation,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.navigation.mark_project(mutation.project_id.clone());
         self.result::<NativeSessionSetTitleResult>(
             connection_id,
             id,
@@ -73,7 +72,6 @@ impl RpcGateway {
             Ok(mutation) => mutation,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.navigation.mark_project(mutation.project_id.clone());
         self.result::<NativeSessionSetPinnedResult>(
             connection_id,
             id,
@@ -101,7 +99,6 @@ impl RpcGateway {
             Ok(mutation) => mutation,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.navigation.mark_project(mutation.project_id.clone());
         self.result::<NativeSessionArchiveResult>(
             connection_id,
             id,
@@ -130,7 +127,6 @@ impl RpcGateway {
             Ok(mutation) => mutation,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.navigation.mark_project(mutation.project_id.clone());
         self.result::<NativeSessionRestoreResult>(
             connection_id,
             id,
@@ -166,7 +162,6 @@ impl RpcGateway {
             Ok(mutation) => mutation,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.navigation.mark_project(mutation.project_id.clone());
         self.result::<NativeSessionForkResult>(
             connection_id,
             id,

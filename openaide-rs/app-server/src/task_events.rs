@@ -1,10 +1,11 @@
 use std::sync::mpsc;
 
 use openaide_app_server_protocol::events::TaskChanges;
-use openaide_app_server_protocol::ids::{MessageId, ProjectId};
+use openaide_app_server_protocol::ids::{MessageId, TaskId};
 use openaide_app_server_protocol::snapshot::ChatItem;
 
-use crate::navigation::NavigationDirty;
+use crate::dispatcher::Dispatcher;
+use crate::navigation::{NavigationChange, TaskRow};
 use openaide_app_server_protocol::task::ToolDetailSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +57,8 @@ pub struct CommittedTaskChange {
     /// Exact values captured by the durable transaction, never re-read during publication.
     pub changes: TaskChanges,
     pub tool_details: Vec<ToolDetailUpdate>,
-    /// The Project whose Navigation rows this commit changed (row fields, membership,
-    /// lifecycle or order). The notifier marks it dirty when the commit is announced.
-    pub navigation: Option<ProjectId>,
+    /// What Navigation must show of the Task from now on, when this commit changed that.
+    pub navigation: Option<Box<TaskRow>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +78,6 @@ pub enum TaskUpdateKind {
         chat: Vec<openaide_app_server_protocol::events::TaskChatChange>,
         current_plan: Option<Option<openaide_app_server_protocol::snapshot::AgentPlanSnapshot>>,
     },
-    /// Navigation was marked dirty. The update only wakes the publisher, which flushes.
-    NavigationDirty,
 }
 
 impl TaskUpdateKind {
@@ -91,7 +89,6 @@ impl TaskUpdateKind {
             Self::ToolDetailChanged { .. } => "tool_detail_changed",
             Self::SubagentCatalogChanged { .. } => "subagent_catalog_changed",
             Self::SubagentHistoryChanged { .. } => "subagent_history_changed",
-            Self::NavigationDirty => "navigation_dirty",
         }
     }
 }
@@ -103,50 +100,85 @@ pub struct TaskUpdate {
     pub kind: TaskUpdateKind,
 }
 
+/// How a Task commit says what it did. Saving code calls it right after the disk write, still
+/// under the Task lock, so two commits are announced in the order they were made.
 #[derive(Clone, Default)]
 pub struct TaskUpdateNotifier {
-    sender: Option<mpsc::Sender<TaskUpdate>>,
-    navigation_dirty: NavigationDirty,
+    sink: Sink,
+}
+
+#[derive(Clone, Default)]
+enum Sink {
+    #[default]
+    Disabled,
+    Dispatcher(Dispatcher),
+    /// The legacy stdio Runtime, which has no clients to dispatch to, and tests that inspect
+    /// what a commit announced.
+    Channel(mpsc::Sender<TaskUpdate>),
 }
 
 pub type TaskUpdateReceiver = mpsc::Receiver<TaskUpdate>;
 
 impl TaskUpdateNotifier {
     pub fn disabled() -> Self {
-        Self {
-            sender: None,
-            navigation_dirty: NavigationDirty::default(),
-        }
+        Self::default()
     }
 
     pub fn channel() -> (Self, TaskUpdateReceiver) {
         let (sender, receiver) = mpsc::channel();
-        (
-            Self {
-                sender: Some(sender),
-                navigation_dirty: NavigationDirty::default(),
-            },
-            receiver,
-        )
+        let sink = Sink::Channel(sender);
+        (Self { sink }, receiver)
     }
 
-    /// The marks the Navigation owner consumes.
-    pub(crate) fn navigation_dirty(&self) -> NavigationDirty {
-        self.navigation_dirty.clone()
+    pub(crate) fn to_dispatcher(dispatcher: Dispatcher) -> Self {
+        let sink = Sink::Dispatcher(dispatcher);
+        Self { sink }
+    }
+
+    /// The dispatcher commits are announced to. Without one, a detached dispatcher nobody is
+    /// connected to.
+    pub(crate) fn dispatcher(&self) -> Dispatcher {
+        match &self.sink {
+            Sink::Dispatcher(dispatcher) => dispatcher.clone(),
+            Sink::Disabled | Sink::Channel(_) => Dispatcher::new(),
+        }
     }
 
     pub(crate) fn task_changed(&self, task_id: &str, revision: u64, change: CommittedTaskChange) {
-        // The mark is set at the commit, before anything else can observe it. The Task's own
-        // update is the wake: the publisher takes the protocol lock for it, and releasing the
-        // lock flushes the mark.
-        if let Some(project_id) = &change.navigation {
-            self.navigation_dirty.mark_project(project_id.clone());
-        }
         self.publish(TaskUpdate {
             task_id: task_id.to_string(),
             revision,
             kind: TaskUpdateKind::Changed(Box::new(change)),
         });
+    }
+
+    /// The Task's files are gone, after its tombstone was already announced as a commit.
+    pub(crate) fn task_purged(&self, task_id: &str) {
+        if let Sink::Dispatcher(dispatcher) = &self.sink {
+            let task_id = TaskId::from(task_id.to_string());
+            dispatcher.navigation_changed(NavigationChange::TaskPurged(task_id));
+        }
+    }
+
+    /// Task history was reset: none of these Tasks exists any more.
+    pub(crate) fn task_history_reset(&self, removed: Vec<(TaskId, u64)>) {
+        for (task_id, revision) in removed {
+            self.task_changed(
+                task_id.as_str(),
+                revision,
+                CommittedTaskChange {
+                    changes: TaskChanges {
+                        removed: true,
+                        ..Default::default()
+                    },
+                    tool_details: Vec::new(),
+                    navigation: None,
+                },
+            );
+        }
+        if let Sink::Dispatcher(dispatcher) = &self.sink {
+            dispatcher.navigation_changed(NavigationChange::TasksCleared);
+        }
     }
 
     /// Publishes the Chat changes one committed frame made, to the subscribers of the Chat they
@@ -251,25 +283,13 @@ impl TaskUpdateNotifier {
         });
     }
 
-    /// Marks one Project's Navigation rows or discovery state changed. Called at the commit
-    /// or state change itself, so a handler's reply already follows the marks it made.
-    pub(crate) fn navigation_project_changed(&self, project_id: impl Into<ProjectId>) {
-        if self.navigation_dirty.mark_project(project_id.into()) {
-            self.wake_navigation();
-        }
-    }
-
-    fn wake_navigation(&self) {
-        self.publish(TaskUpdate {
-            task_id: String::new(),
-            revision: 0,
-            kind: TaskUpdateKind::NavigationDirty,
-        });
-    }
-
     fn publish(&self, update: TaskUpdate) {
-        if let Some(sender) = &self.sender {
-            let _ = sender.send(update);
+        match &self.sink {
+            Sink::Disabled => {}
+            Sink::Dispatcher(dispatcher) => dispatcher.task_updated(update),
+            Sink::Channel(sender) => {
+                let _ = sender.send(update);
+            }
         }
     }
 }

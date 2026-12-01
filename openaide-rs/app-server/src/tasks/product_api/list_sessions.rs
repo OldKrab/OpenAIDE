@@ -201,8 +201,9 @@ impl NativeCatalogRefreshCoordinator {
 }
 
 impl TaskProductApi {
-    /// Deepens one Project's discovery to the target the Navigation owner published on the
-    /// demand board, because a view now wants more history rows than were discovered.
+    /// Deepens one Project's discovery, because a view now wants more history rows than were
+    /// discovered. The dispatcher calls this from inside whatever commit made the view grow, so
+    /// it only starts a thread and takes no lock a commit could hold.
     pub(crate) fn request_native_session_discovery_deepening(&self, project_id: &str) {
         self.request_native_session_catalog_refresh_for_project(
             openaide_app_server_protocol::ids::ProjectId::from(project_id.to_string()),
@@ -320,14 +321,9 @@ impl TaskProductApi {
                     "reason": "history_exhausted",
                 }),
             );
-            if self
-                .native_catalog
+            self.native_catalog
                 .discovery()
-                .set_undiscovered(project_id.as_str(), false)
-            {
-                self.task_notifier
-                    .navigation_project_changed(project_id.as_str().to_string());
-            }
+                .set_undiscovered(project_id.as_str(), false);
             return;
         }
         {
@@ -340,7 +336,7 @@ impl TaskProductApi {
                 .deepening_projects
                 .insert(project_id.as_str().to_string())
             {
-                // The running worker re-reads the demand board when it finishes a pass.
+                // The running worker re-reads the target when it finishes a pass.
                 return;
             }
         }
@@ -419,17 +415,11 @@ impl TaskProductApi {
         });
     }
 
-    /// Flips the per-Project loading flag and marks Navigation dirty where it changed.
     pub(super) fn set_projects_loading(&self, project_ids: &[String], loading: bool) {
         for project_id in project_ids {
-            if self
-                .native_catalog
+            self.native_catalog
                 .discovery()
-                .set_loading(project_id, loading)
-            {
-                self.task_notifier
-                    .navigation_project_changed(project_id.clone());
-            }
+                .set_loading(project_id, loading);
         }
     }
 
@@ -658,10 +648,7 @@ impl TaskProductApi {
                     .collect(),
                 Some(generation),
             )
-            .map_err(protocol_error_from_runtime)?;
-        self.task_notifier
-            .navigation_project_changed(project_id.to_string());
-        Ok(())
+            .map_err(protocol_error_from_runtime)
     }
 
     fn unowned_native_sessions(

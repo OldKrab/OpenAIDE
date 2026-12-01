@@ -6,7 +6,6 @@ use openaide_app_server_protocol::task::TaskNavigationSearchParams;
 
 use super::*;
 use crate::navigation_search::NavigationSearch;
-use crate::snapshots::TaskNavigationStore;
 
 fn search_request(text: &str) -> InboundProtocolMessage {
     request(
@@ -21,10 +20,7 @@ fn search_request(text: &str) -> InboundProtocolMessage {
 
 fn searchable_gateway() -> (RpcGateway, Store) {
     let (gateway, store) = gateway_with_project_context_and_store();
-    let search = NavigationSearch::new(
-        std::sync::Arc::new(TaskNavigationStore::new(store.clone())),
-        store.clone(),
-    );
+    let search = NavigationSearch::new(gateway.dispatcher.clone(), store.clone());
     (
         gateway.with_navigation_search(std::sync::Arc::new(search)),
         store,
@@ -44,6 +40,7 @@ fn search_answers_an_initialized_client() {
     );
     task.message_history_version = 1;
     store.write_task(&task).unwrap();
+    gateway.dispatcher.load_task_rows(&store).unwrap();
     let connection_id = ConnectionId::new("conn-1");
     initialize_client(&mut gateway, connection_id.clone());
     let gateway = SharedRpcGateway::new(gateway);

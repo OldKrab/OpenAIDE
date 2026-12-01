@@ -1,38 +1,12 @@
 //! Row model, the one comparator, the live rule, and group ordering.
 
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::ProjectId;
 use openaide_app_server_protocol::navigation::NavigationRowRef;
 use openaide_app_server_protocol::snapshot::{
     TaskNavigationEntry, TaskStatus as ProtocolTaskStatus,
 };
-use openaide_app_server_protocol::task::TaskNavigationSection;
-
-use crate::native_sessions::discovery_state::ProjectDiscovery;
-
-/// Unsorted rows of one Project that pass the membership filters.
-pub(crate) struct SourceGroup {
-    pub(crate) project_id: ProjectId,
-    pub(crate) label: String,
-    pub(crate) entries: Vec<TaskNavigationEntry>,
-}
-
-/// Where Navigation reads membership-filtered rows and discovery progress.
-pub(crate) trait NavigationSource: Send + Sync {
-    /// Groups for `projects`, or every Project when `None`. Membership filters are applied
-    /// here: enabled Agent, removed Projects, and Tasks without messages. Configured Projects
-    /// appear even when empty.
-    fn groups(
-        &self,
-        section: TaskNavigationSection,
-        projects: Option<&HashSet<ProjectId>>,
-    ) -> Result<Vec<SourceGroup>, ProtocolError>;
-
-    fn discovery(&self, project_id: &ProjectId) -> ProjectDiscovery;
-}
 
 /// One sorted row. `hash` fingerprints the body so a view can tell what it last sent.
 pub(crate) struct Row {
@@ -40,6 +14,8 @@ pub(crate) struct Row {
     pub(crate) entry: TaskNavigationEntry,
     pub(crate) live_by_state: bool,
     pub(crate) hash: u64,
+    /// The label its Project gets when no configured Project names it.
+    label: String,
     sort: SortKey,
 }
 
@@ -52,6 +28,7 @@ struct SortKey {
 
 pub(crate) struct ProjectRows {
     pub(crate) label: String,
+    configured: bool,
     pub(crate) rows: Vec<Row>,
     /// Whether any Task is running or has Background Work, which ranks the whole group first.
     pub(crate) has_in_progress: bool,
@@ -82,26 +59,72 @@ pub(crate) fn row_ref_id(row: &NavigationRowRef) -> String {
 }
 
 impl ProjectRows {
-    pub(crate) fn build(group: SourceGroup) -> Self {
-        let mut rows: Vec<Row> = group.entries.into_iter().map(Row::new).collect();
-        rows.sort_by(|left, right| left.sort.compare(&right.sort));
-        let has_in_progress = rows.iter().any(|row| row.sort.active);
-        let activity = rows
+    pub(crate) fn empty(configured_label: Option<&str>) -> Self {
+        Self {
+            label: configured_label.unwrap_or_default().to_string(),
+            configured: configured_label.is_some(),
+            rows: Vec::new(),
+            has_in_progress: false,
+            activity: None,
+        }
+    }
+
+    /// Puts one row in, instead of the one with the same id when it `replaces` one. Returns
+    /// whether anything changed; if so, [`Self::settle`] must run before the rows are read.
+    pub(crate) fn put(&mut self, row: Row, replaces: bool) -> bool {
+        let held = replaces
+            .then(|| self.rows.iter().position(|held| held.id == row.id))
+            .flatten();
+        match held {
+            Some(index) if self.rows[index].hash == row.hash => return false,
+            Some(index) => self.rows[index] = row,
+            None => self.rows.push(row),
+        }
+        true
+    }
+
+    /// Like [`Self::put`], takes the row with this id out.
+    pub(crate) fn take_out(&mut self, row_id: &str) {
+        self.rows.retain(|row| row.id != row_id);
+    }
+
+    /// Sorts and summarizes the rows after one change, however many of them it moved.
+    pub(crate) fn settle(&mut self) {
+        self.rows
+            .sort_by(|left, right| left.sort.compare(&right.sort));
+        self.summarize();
+    }
+
+    /// Whether the group stays listed: a configured Project does even when it has no rows.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.configured || !self.rows.is_empty()
+    }
+
+    fn summarize(&mut self) {
+        self.has_in_progress = self.rows.iter().any(|row| row.sort.active);
+        self.activity = self
+            .rows
             .iter()
-            .filter(|row| !has_in_progress || row.sort.active)
+            .filter(|row| !self.has_in_progress || row.sort.active)
             .filter_map(|row| row.sort.activity)
             .max();
-        Self {
-            label: group.label,
-            rows,
-            has_in_progress,
-            activity,
+        if !self.configured {
+            // A Task names its Project by the Project root; a Native Session only by the folder
+            // it ran in, which may be a worktree.
+            let named_by = self
+                .rows
+                .iter()
+                .find(|row| matches!(row.entry, TaskNavigationEntry::Task { .. }))
+                .or_else(|| self.rows.first());
+            if let Some(row) = named_by {
+                self.label.clone_from(&row.label);
+            }
         }
     }
 }
 
 impl Row {
-    fn new(entry: TaskNavigationEntry) -> Self {
+    pub(crate) fn new(entry: TaskNavigationEntry, label: String) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         // Serialization of a plain data value cannot fail; an empty body would only force a resend.
         serde_json::to_vec(&entry)
@@ -111,6 +134,7 @@ impl Row {
             id: row_id(&entry),
             live_by_state: live_by_state(&entry),
             hash: hasher.finish(),
+            label,
             sort: SortKey::of(&entry),
             entry,
         }

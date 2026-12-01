@@ -27,12 +27,6 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.result_with_events::<SupportRecoverStuckSessionsResult>(
-            connection_id,
-            id,
-            meta,
-            result,
-            Vec::new(),
-        )
+        self.result::<SupportRecoverStuckSessionsResult>(connection_id, id, meta, result)
     }
 }

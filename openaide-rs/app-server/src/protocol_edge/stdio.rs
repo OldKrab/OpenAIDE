@@ -14,7 +14,6 @@ use crate::protocol::host::{HostBridge, HostRequest};
 use crate::protocol_edge::{InboundProtocolMessage, SharedRpcGateway};
 use crate::storage::Store;
 use crate::storage_runtime::StateRoot;
-use crate::task_events::{TaskUpdate, TaskUpdateReceiver};
 use crate::worktree_events::WorktreeUpdateReceiver;
 
 #[cfg(test)]
@@ -45,7 +44,6 @@ pub struct ProtocolEdgeStdioDispatcher {
     connection_id: ConnectionId,
     next_tick: u64,
     concurrent_reads: crate::protocol_edge::concurrent_reads::ConcurrentReads,
-    task_updates: Option<TaskUpdateReceiver>,
     worktree_updates: Option<WorktreeUpdateReceiver>,
     agent_status_updates: Option<AgentStatusUpdateReceiver>,
     host_bridge: HostBridge,
@@ -186,17 +184,12 @@ impl ProtocolEdgeStdioDispatcher {
             // milliseconds, so stdio activity must use the same time domain.
             next_tick: AppServerTime::now().0,
             concurrent_reads: Default::default(),
-            task_updates: Some(output.task_updates),
             worktree_updates: Some(output.worktree_updates),
             agent_status_updates: Some(output.agent_status_updates),
             host_bridge,
             host_requests,
             storage_fatal_events: Some(output.storage_fatal_events),
         })
-    }
-
-    pub fn take_task_updates(&mut self) -> Option<TaskUpdateReceiver> {
-        self.task_updates.take()
     }
 
     pub fn take_worktree_updates(&mut self) -> Option<WorktreeUpdateReceiver> {
@@ -323,21 +316,6 @@ impl ProtocolEdgeStdioDispatcher {
             json!({ "reason_code": rejection.reason_code }),
         );
         self.gateway.queue_rejection(&self.connection_id, rejection);
-    }
-
-    /// Publishes a committed Task update and queues the server requests it made deliverable;
-    /// the flush moves them to stdout.
-    pub fn publish_task_update(&mut self, update: TaskUpdate) {
-        let now = self.next_time();
-        self.gateway.publish_committed_task_update(&update, now);
-        self.gateway
-            .queue_deliverable_server_requests(&self.connection_id, now);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn handle_task_update(&mut self, update: TaskUpdate) -> Vec<String> {
-        self.publish_task_update(update);
-        self.outbound().flush(|lines| lines)
     }
 
     fn next_time(&mut self) -> AppServerTime {

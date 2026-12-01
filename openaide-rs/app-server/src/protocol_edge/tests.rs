@@ -43,6 +43,8 @@ use crate::client_lifecycle::{
     AppServerTime, ClientExpiryOutcome, ClientHub, ClientLivenessPolicy, ConnectionId,
 };
 use crate::diagnostics::RuntimeDiagnosticsWorkflow;
+use crate::dispatcher::Dispatcher;
+use crate::navigation::{NavigationChange, TaskRow};
 use crate::server_requests::ServerRequestRuntime;
 use crate::server_requests::{OpenRequestOutcome, ServerRequestAnswer, ServerRequestDraft};
 use crate::settings::{
@@ -54,7 +56,6 @@ use crate::snapshots::{
     AgentRegistrySnapshotSource, ProjectCollectionStore, SnapshotBuilder, SnapshotSources,
     TaskListSnapshot, TaskSnapshotSource, TaskSnapshotStore,
 };
-use crate::state_sync::{EventAddress, StateStream};
 use crate::storage::Store;
 use crate::task_events::{
     CommittedChatChange, CommittedTaskChange, TaskUpdate, TaskUpdateKind, ToolDetailUpdate,
@@ -723,7 +724,7 @@ fn project_refresh_rechecks_folder_availability() {
 }
 
 #[test]
-fn workspace_root_change_marks_navigation_dirty_for_every_section() {
+fn workspace_root_change_moves_the_project_in_every_section_before_the_reply() {
     let mut gateway = gateway_with_project_context();
     let connection_id = ConnectionId::new("conn-1");
     let mut params = init_params("client-1");
@@ -751,7 +752,7 @@ fn workspace_root_change_marks_navigation_dirty_for_every_section() {
             AppServerTime(2),
         ));
     }
-    assert!(!gateway.navigation.is_dirty());
+    gateway.published();
 
     response_value(gateway.handle_inbound(
         connection_id,
@@ -768,8 +769,24 @@ fn workspace_root_change_marks_navigation_dirty_for_every_section() {
         AppServerTime(3),
     ));
 
-    // Both sections' views recompute from the one dirty mark; no handler publishes rows.
-    assert!(gateway.navigation.is_dirty());
+    let frames: Vec<_> = gateway
+        .published()
+        .into_iter()
+        .map(|published| match published.event.payload {
+            AppServerEventPayload::NavigationFrame { frame } => frame,
+            other => panic!("expected a Navigation frame, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    for frame in frames {
+        let labels: Vec<_> = frame
+            .groups
+            .iter()
+            .map(|group| &group.project_label)
+            .collect();
+        assert_eq!(labels, ["beta"]);
+        assert_eq!(frame.removed_groups.len(), 1);
+    }
 }
 
 #[test]
@@ -1908,7 +1925,7 @@ fn navigation_subscribe_after_initialize_returns_baseline_and_stores_subscriptio
 
     let value = response_value(outcome);
     assert_eq!(value["result"]["frame"]["section"], json!("tasks"));
-    assert_eq!(gateway.state_stream.subscription_count(), 1);
+    assert!(gateway.dispatcher.has_tasks_view());
 }
 
 #[test]
@@ -1982,15 +1999,11 @@ fn tool_detail_subscription_receives_only_changes_for_its_artifact() {
             details: fixed_tool_detail(),
             terminal_appends: Vec::new(),
         }],
-        TestNavigationChange::None,
     );
-    let deliveries = gateway.publish_task_update(&update, AppServerTime(5));
+    let deliveries = gateway.publish_task_update(update);
 
     assert_eq!(deliveries.len(), 1);
-    assert_eq!(
-        deliveries[0].delivery.client_instance_id.as_str(),
-        "client-2"
-    );
+    assert_eq!(deliveries[0].client.as_str(), "client-2");
     assert!(matches!(
         deliveries[0].event.payload,
         AppServerEventPayload::ToolDetailChanged { ref deltas, .. }
@@ -2012,12 +2025,9 @@ fn tool_detail_subscription_receives_only_changes_for_its_artifact() {
             ],
         },
     };
-    let deliveries = gateway.publish_task_update(&delta, AppServerTime(6));
+    let deliveries = gateway.publish_task_update(delta);
     assert_eq!(deliveries.len(), 1);
-    assert_eq!(
-        deliveries[0].delivery.client_instance_id.as_str(),
-        "client-2"
-    );
+    assert_eq!(deliveries[0].client.as_str(), "client-2");
     assert!(matches!(
         &deliveries[0].event.payload,
         AppServerEventPayload::ToolDetailChanged { artifact_id, deltas, .. }
@@ -2199,203 +2209,69 @@ fn task_question_is_never_sent_as_a_server_request() {
 }
 
 #[test]
-fn opening_task_permission_publishes_pending_request_in_task_state_stream() {
+fn opening_task_permission_publishes_it_to_the_tasks_subscribers() {
     let mut gateway = initialized_gateway("client-1", "conn-1");
-    gateway.handle_inbound(
-        ConnectionId::new("conn-1"),
-        request(
-            "2",
-            STATE_SUBSCRIBE,
-            StateSubscribeParams {
-                scope: SubscriptionScope::Task {
-                    task_id: TaskId::from("task-1"),
-                },
-                known_version: None,
-            },
-        ),
-        AppServerTime(2),
-    );
+    subscribe_to_task(&mut gateway, "task-1");
+
     gateway
         .server_requests
         .open(task_server_request("task-1"), Vec::new(), AppServerTime(3));
 
-    let deliveries = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            2,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(4),
+    assert_eq!(
+        published_request_sets(&gateway.published()),
+        [vec!["server-request-1".to_string()]]
     );
-
-    assert!(deliveries.iter().any(|delivery| matches!(
-        &delivery.event.payload,
-        AppServerEventPayload::TaskRequestsUpdated { requests, .. }
-            if requests.iter().any(|request| request.request_id.as_str() == "server-request-1")
-    )));
 }
 
 #[test]
-fn stopping_task_publishes_empty_request_set_after_pending_question_is_interrupted() {
+fn interrupting_a_tasks_question_publishes_an_empty_request_set() {
     let mut gateway = initialized_gateway("client-1", "conn-1");
-    gateway.handle_inbound(
-        ConnectionId::new("conn-1"),
-        request(
-            "2",
-            STATE_SUBSCRIBE,
-            StateSubscribeParams {
-                scope: SubscriptionScope::Task {
-                    task_id: TaskId::from("task-1"),
-                },
-                known_version: None,
-            },
-        ),
-        AppServerTime(2),
-    );
+    subscribe_to_task(&mut gateway, "task-1");
     gateway.server_requests.open(
         task_question_request("task-1"),
         Vec::new(),
         AppServerTime(3),
     );
-    let opened = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            1,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(4),
-    );
-    assert!(opened.iter().any(|delivery| matches!(
-        &delivery.event.payload,
-        AppServerEventPayload::TaskRequestsUpdated { requests, .. }
-            if requests.iter().any(|request| request.request_id.as_str() == "server-request-1")
-    )));
+    assert_eq!(published_request_sets(&gateway.published()).len(), 1);
+
     gateway
         .server_requests
         .interrupt_task_requests(&TaskId::from("task-1"), AppServerTime(5));
 
-    let update = committed_task_status_update(
+    assert_eq!(
+        published_request_sets(&gateway.published()),
+        [Vec::<String>::new()]
+    );
+}
+
+#[test]
+fn an_auto_approved_permission_is_never_published_as_pending() {
+    let mut gateway = initialized_gateway("client-1", "conn-1");
+    subscribe_to_task(&mut gateway, "task-1");
+
+    let approved = gateway.server_requests.open_auto_approved_permission(
         "task-1",
-        2,
-        openaide_app_server_protocol::snapshot::TaskStatus::Stopping,
-    );
-    let deliveries = gateway.publish_task_update(&update, AppServerTime(6));
-
-    assert!(deliveries.iter().any(|delivery| matches!(
-        delivery.event.payload,
-        AppServerEventPayload::TaskRequestsUpdated { ref requests, .. } if requests.is_empty()
-    )));
-}
-
-#[test]
-fn auto_approved_permission_seen_by_task_stream_is_cleared_by_next_task_update() {
-    // A Task update published between opening and auto-approving a permission exposes it;
-    // the update committed by the resolution must withdraw it while the Task keeps running.
-    let mut gateway = initialized_gateway("client-1", "conn-1");
-    subscribe_to_task(&mut gateway, "task-1");
-    let request_id = gateway
-        .server_requests
-        .open_permission_request(
-            "task-1",
-            &auto_approvable_permission("agent-request-1"),
-            Vec::new(),
-            AppServerTime(3),
-        )
-        .expect("open permission")
-        .expect("permission opened");
-    let exposed = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            1,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(4),
-    );
-    assert!(published_request_sets(&exposed)
-        .iter()
-        .any(|requests| requests.contains(&request_id.as_str().to_string())));
-    assert!(gateway.server_requests.auto_approve_permission(
-        &request_id,
+        &auto_approvable_permission("agent-request-1"),
         "allow",
-        AppServerTime(5)
-    ));
-
-    let deliveries = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            2,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(6),
-    );
-
-    assert_eq!(
-        published_request_sets(&deliveries),
-        vec![Vec::<String>::new()]
-    );
-}
-
-#[test]
-fn auto_approved_permission_seen_in_subscription_snapshot_is_cleared_by_next_task_update() {
-    let mut gateway = initialized_gateway("client-1", "conn-1");
-    let request_id = gateway
-        .server_requests
-        .open_permission_request(
-            "task-1",
-            &auto_approvable_permission("agent-request-1"),
-            Vec::new(),
-            AppServerTime(2),
-        )
-        .expect("open permission")
-        .expect("permission opened");
-    subscribe_to_task(&mut gateway, "task-1");
-    assert!(gateway.server_requests.auto_approve_permission(
-        &request_id,
-        "allow",
-        AppServerTime(4)
-    ));
-
-    let deliveries = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            1,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(5),
-    );
-
-    assert_eq!(
-        published_request_sets(&deliveries),
-        vec![Vec::<String>::new()]
-    );
-}
-
-#[test]
-fn task_update_without_exposed_requests_publishes_no_request_set() {
-    let mut gateway = initialized_gateway("client-1", "conn-1");
-    subscribe_to_task(&mut gateway, "task-1");
-
-    let deliveries = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            1,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
         AppServerTime(3),
     );
 
+    assert!(approved.is_some());
+    assert!(published_request_sets(&gateway.published()).is_empty());
+    assert!(!gateway
+        .server_requests
+        .has_pending_for_task(&TaskId::from("task-1")));
+}
+
+#[test]
+fn a_task_update_publishes_no_request_set() {
+    let mut gateway = initialized_gateway("client-1", "conn-1");
+    subscribe_to_task(&mut gateway, "task-1");
+
+    let deliveries =
+        gateway.publish_task_update(committed_task_update("task-1", 1, Vec::new(), Vec::new()));
+
+    assert!(!deliveries.is_empty());
     assert!(published_request_sets(&deliveries).is_empty());
 }
 
@@ -2416,7 +2292,7 @@ fn subscribe_to_task(gateway: &mut RpcGateway, task_id: &str) {
     );
 }
 
-fn published_request_sets(deliveries: &[GatewayEventDelivery]) -> Vec<Vec<String>> {
+fn published_request_sets(deliveries: &[Published]) -> Vec<Vec<String>> {
     deliveries
         .iter()
         .filter_map(|delivery| match &delivery.event.payload {
@@ -2476,7 +2352,9 @@ fn current_task_subscriber_can_answer_before_server_request_delivery_drains() {
         .server_requests
         .open(task_server_request("task-1"), Vec::new(), AppServerTime(3));
 
-    let outcome = gateway.handle_inbound(
+    gateway.published();
+
+    gateway.handle_inbound(
         ConnectionId::new("conn-1"),
         InboundProtocolMessage::ClientResponse {
             request_id: "server-request-1".to_string(),
@@ -2485,7 +2363,7 @@ fn current_task_subscriber_can_answer_before_server_request_delivery_drains() {
         AppServerTime(4),
     );
 
-    let events = response_events(outcome);
+    let events = gateway.published();
     assert!(events.iter().any(|delivery| matches!(
         delivery.event.payload,
         AppServerEventPayload::TaskRequestsUpdated { ref requests, .. } if requests.is_empty()
@@ -2559,7 +2437,8 @@ fn pending_request_resolve_resolves_a_task_permission() {
         AppServerTime(4),
     );
 
-    let events = response_events(outcome);
+    response_value(outcome);
+    let events = gateway.published();
     assert!(events.iter().any(|delivery| matches!(
         delivery.event.payload,
         AppServerEventPayload::TaskRequestsUpdated { ref requests, .. } if requests.is_empty()
@@ -2589,35 +2468,6 @@ fn unknown_client_response_returns_permission_error() {
         error.error.message,
         "Permission request is no longer answerable."
     );
-}
-
-#[test]
-fn a_committed_navigation_change_publishes_no_row_events_itself() {
-    let mut gateway = initialized_gateway("client-1", "local-http:client-1");
-    gateway.handle_inbound(
-        ConnectionId::new("local-http:client-1"),
-        request(
-            "2",
-            NAVIGATION_SUBSCRIBE,
-            navigation_view(openaide_app_server_protocol::task::TaskNavigationSection::Tasks),
-        ),
-        AppServerTime(2),
-    );
-
-    // The commit marked the Project dirty; the Navigation owner, not the publisher, computes
-    // and publishes frames.
-    let published = gateway.publish_task_update(
-        &committed_task_update(
-            "task-1",
-            2,
-            Vec::new(),
-            Vec::new(),
-            TestNavigationChange::Upsert,
-        ),
-        AppServerTime(3),
-    );
-
-    assert!(published.is_empty());
 }
 
 #[test]
@@ -2660,19 +2510,15 @@ fn new_task_update_is_delivered_only_to_its_owner_task_subscription() {
         AppServerTime(4),
     ));
 
-    let events = gateway.publish_task_update(
-        &committed_task_update(
-            "task-new",
-            1,
-            vec![CommittedChatChange::Replace],
-            Vec::new(),
-            TestNavigationChange::None,
-        ),
-        AppServerTime(5),
-    );
+    let events = gateway.publish_task_update(committed_task_update(
+        "task-new",
+        1,
+        vec![CommittedChatChange::Replace],
+        Vec::new(),
+    ));
 
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].delivery.client_instance_id.as_str(), "client-1");
+    assert_eq!(events[0].client.as_str(), "client-1");
     assert!(matches!(
         events[0].event.payload,
         AppServerEventPayload::TaskChanged { .. }
@@ -2723,7 +2569,6 @@ fn committed_agent_text_deltas_publish_append_and_chunk_in_order() {
             2,
             vec![CommittedChatChange::Append { item }],
             Vec::new(),
-            TestNavigationChange::None,
         ),
         committed_task_update(
             "task-1",
@@ -2733,14 +2578,13 @@ fn committed_agent_text_deltas_publish_append_and_chunk_in_order() {
                 text: " second".to_string(),
             }],
             Vec::new(),
-            TestNavigationChange::None,
         ),
     ];
 
     let payloads = updates
         .iter()
-        .flat_map(|update| gateway.publish_task_update(update, AppServerTime(update.revision)))
-        .map(|delivery| delivery.event.payload)
+        .flat_map(|update| gateway.publish_task_update(update.clone()))
+        .map(|published| published.event.payload)
         .collect::<Vec<_>>();
 
     assert!(
@@ -2823,7 +2667,11 @@ fn unsubscribe_after_initialize_removes_subscription() {
     );
 
     response_value(outcome);
-    assert_eq!(gateway.state_stream.subscription_count(), 0);
+    assert!(!gateway.dispatcher.has_tasks_view());
+    assert!(gateway
+        .dispatcher
+        .subscriptions_for_client(&ClientInstanceId::from("client-1"))
+        .is_empty());
 }
 
 #[test]
@@ -2845,23 +2693,15 @@ fn reinitialized_client_receives_later_events_on_new_connection() {
         AppServerTime(4),
     );
 
-    let publish = gateway.state_stream.publish(
-        EventAddress::Client {
-            client: ClientInstanceId::from("client-1"),
-            scope: openaide_app_server_protocol::state::SubscriptionScope::TaskNavigation {
-                section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-            },
-        },
-        empty_navigation_frame(),
-        |client_id| gateway.client_hub.delivery_for(client_id),
-        AppServerTime(5),
-    );
+    gateway
+        .dispatcher
+        .navigation_changed(NavigationChange::Task(Box::new(navigation_row(
+            "task-1", "5",
+        ))));
 
-    assert_eq!(publish.deliveries.len(), 1);
-    assert_eq!(
-        publish.deliveries[0].delivery.connection_id,
-        ConnectionId::new("conn-2")
-    );
+    let published = gateway.published();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].connection_id, ConnectionId::new("conn-2"));
 }
 
 #[test]
@@ -3256,6 +3096,9 @@ fn gateway_with_project_store_and_listing(
 ) -> RpcGateway {
     let project_roots = crate::projects::ConfiguredProjectRoots::default();
     project_roots.enable_persistence(store.clone()).unwrap();
+    let dispatcher = Dispatcher::new();
+    project_roots.announce_to(dispatcher.clone());
+    dispatcher.load_task_rows(&store).unwrap();
     let task_snapshots = Arc::new(TaskSnapshotStore::new(store.clone()));
     let snapshots = SnapshotBuilder::with_sources(
         "server-1".into(),
@@ -3277,7 +3120,7 @@ fn gateway_with_project_store_and_listing(
     RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10, 10)),
         AppLifecycle::new(),
-        StateStream::new(),
+        dispatcher,
         ServerRequestRuntime::new(),
         ShellFileRevealRegistry::new(),
         snapshots,
@@ -3317,7 +3160,7 @@ fn gateway_with_attachments(attachments: Arc<dyn AttachmentFileBrowserWorkflow>)
     RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10, 10)),
         AppLifecycle::new(),
-        StateStream::new(),
+        Dispatcher::new(),
         ServerRequestRuntime::new(),
         ShellFileRevealRegistry::new(),
         SnapshotBuilder::new("server-1".into(), "root-1".into()),
@@ -3359,7 +3202,7 @@ fn gateway_with_agent_mutations_and_task_release(
     RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10, 10)),
         AppLifecycle::new(),
-        StateStream::new(),
+        Dispatcher::new(),
         ServerRequestRuntime::new(),
         ShellFileRevealRegistry::new(),
         SnapshotBuilder::new("server-1".into(), "root-1".into()),
@@ -3457,7 +3300,7 @@ fn gateway_with_agent_session_listing(
     RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10, 10)),
         AppLifecycle::new(),
-        StateStream::new(),
+        Dispatcher::new(),
         ServerRequestRuntime::new(),
         ShellFileRevealRegistry::new(),
         SnapshotBuilder::new("server-1".into(), "root-1".into()),
@@ -3498,7 +3341,7 @@ pub(super) fn gateway_with_agent_authenticate(
     RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10, 10)),
         AppLifecycle::new(),
-        StateStream::new(),
+        Dispatcher::new(),
         ServerRequestRuntime::new(),
         ShellFileRevealRegistry::new(),
         SnapshotBuilder::new("server-1".into(), "root-1".into()),
@@ -5074,13 +4917,6 @@ fn response_value_and_server_requests(
     }
 }
 
-fn response_events(outcome: GatewayOutcome) -> Vec<GatewayEventDelivery> {
-    match outcome {
-        GatewayOutcome::Respond { events, .. } => events,
-        other => panic!("expected response, got {other:?}"),
-    }
-}
-
 fn response_error(outcome: GatewayOutcome) -> ErrorEnvelope {
     match outcome {
         GatewayOutcome::Respond {
@@ -5091,16 +4927,29 @@ fn response_error(outcome: GatewayOutcome) -> ErrorEnvelope {
     }
 }
 
-fn empty_navigation_frame() -> AppServerEventPayload {
-    AppServerEventPayload::NavigationFrame {
-        frame: openaide_app_server_protocol::navigation::NavigationFrame {
-            section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-            revision: 1,
-            group_order: None,
-            removed_groups: Vec::new(),
-            groups: Vec::new(),
+/// A sidebar row of `project-1`, last active at `activity`.
+fn navigation_row(task_id: &str, activity: &str) -> TaskRow {
+    use openaide_app_server_protocol::snapshot::{TaskLifecycle, TaskStatus, TaskSummary};
+    TaskRow::for_test(
+        TaskSummary {
+            task_id: task_id.into(),
+            project_id: "project-1".into(),
+            agent_id: "agent".into(),
+            lifecycle: TaskLifecycle::Open,
+            title: None,
+            status: TaskStatus::Idle,
+            updated_at: activity.to_string(),
+            last_activity: activity.to_string(),
+            unread: false,
+            pinned: false,
+            attention: None,
+            has_messages: true,
+            worktree_id: None,
+            workspace_available: true,
         },
-    }
+        None,
+        Some(openaide_app_server_protocol::task::TaskNavigationSection::Tasks),
+    )
 }
 
 fn navigation_view(
@@ -5120,7 +4969,6 @@ fn committed_task_update(
     revision: u64,
     chat: Vec<CommittedChatChange>,
     tool_details: Vec<ToolDetailUpdate>,
-    navigation: TestNavigationChange,
 ) -> TaskUpdate {
     use openaide_app_server_protocol::events::{TaskChanges, TaskChatChange};
     use openaide_app_server_protocol::snapshot::ChatSnapshot;
@@ -5144,10 +4992,6 @@ fn committed_task_update(
             },
         })
         .collect();
-    let navigation = match navigation {
-        TestNavigationChange::None => None,
-        TestNavigationChange::Upsert => Some("project-1".into()),
-    };
     TaskUpdate {
         task_id: task_id.to_string(),
         revision,
@@ -5157,7 +5001,7 @@ fn committed_task_update(
                 ..TaskChanges::default()
             },
             tool_details,
-            navigation,
+            navigation: None,
         })),
     }
 }
@@ -5197,11 +5041,6 @@ fn committed_task_status_update(
             navigation: None,
         })),
     }
-}
-
-enum TestNavigationChange {
-    None,
-    Upsert,
 }
 
 fn task_server_request(task_id: &str) -> ServerRequestDraft {

@@ -1,89 +1,42 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId};
 use openaide_app_server_protocol::navigation::{NavigationFrame, NavigationViewParams};
+use openaide_app_server_protocol::snapshot::TaskNavigationEntry;
 use openaide_app_server_protocol::task::TaskNavigationSection;
 
-use super::dirty::NavigationDirty;
-use super::rows::{NavigationSource, ProjectRows};
+use super::board::{Board, NavigationChange, Touched};
 use super::view::View;
-use crate::native_sessions::discovery_state::DiscoveryState;
+use super::ProjectDiscovery;
 
-/// A recompute this slow explains Navigation latency; healthy flushes stay quiet.
-const SLOW_FLUSH: Duration = Duration::from_millis(50);
-
-/// Frames one flush produced, in the order they must be published.
+/// What one change produced: frames in the order they must be published, and the Projects
+/// whose Tasks-view row target grew, which discovery must deepen.
 #[derive(Default)]
-pub(crate) struct FlushedFrames {
+pub(crate) struct Changes {
     pub(crate) frames: Vec<(ClientInstanceId, NavigationFrame)>,
-    /// Projects whose Tasks-view row target grew, which discovery must deepen.
-    pub(crate) deepen: Vec<(ProjectId, usize)>,
+    pub(crate) deepen: Vec<ProjectId>,
 }
 
+/// Every Navigation row and every client's views. Only the dispatcher reaches it, under its
+/// lock, and nothing here reads a disk or takes another lock.
 #[derive(Default)]
-struct SectionRows {
-    projects: HashMap<ProjectId, ProjectRows>,
-    /// False until the section has been read in full once.
-    loaded: bool,
-}
-
-/// Serves every client's Navigation views. Only the protocol lock holder may call it.
-pub(crate) struct NavigationOwner {
-    source: Arc<dyn NavigationSource>,
-    dirty: NavigationDirty,
-    discovery: DiscoveryState,
+pub(crate) struct Navigation {
+    board: Board,
     views: HashMap<(ClientInstanceId, TaskNavigationSection), View>,
-    sections: HashMap<TaskNavigationSection, SectionRows>,
+    /// How many history rows the open Tasks views want per Project. Discovery lists a Project
+    /// only as deep as this, and not at all when no view shows it.
+    demand: HashMap<ProjectId, usize>,
+    /// A demand discovery tests ask for without opening a view.
+    #[cfg(test)]
+    pinned_demand: Option<HashMap<ProjectId, usize>>,
     /// Stamped on each frame produced (see `NavigationFrame::revision`).
     revision: u64,
 }
 
-impl NavigationOwner {
-    pub(crate) fn new(
-        source: Arc<dyn NavigationSource>,
-        dirty: NavigationDirty,
-        discovery: DiscoveryState,
-    ) -> Self {
-        Self {
-            source,
-            dirty,
-            discovery,
-            views: HashMap::new(),
-            sections: HashMap::new(),
-            revision: 0,
-        }
-    }
-
+impl Navigation {
     /// The revision of the latest frame produced; a baseline with no changes carries it.
     pub(crate) fn revision(&self) -> u64 {
         self.revision
-    }
-
-    /// An owner over no Projects, for gateways built without a Task store.
-    pub(crate) fn empty() -> Self {
-        Self::new(
-            Arc::new(EmptySource),
-            NavigationDirty::default(),
-            DiscoveryState::default(),
-        )
-    }
-
-    /// For handlers whose mutation changed one Project's rows. The flush before the reply
-    /// publishes the frames, so the handler publishes nothing itself.
-    pub(crate) fn mark_project(&self, project_id: ProjectId) {
-        self.dirty.mark_project(project_id);
-    }
-
-    /// For changes that can touch every Project: the Project or Agent collections.
-    pub(crate) fn mark_all(&self) {
-        self.dirty.mark_all();
-    }
-
-    pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty.is_dirty()
     }
 
     pub(crate) fn has_tasks_view(&self) -> bool {
@@ -92,24 +45,44 @@ impl NavigationOwner {
             .any(|(_, section)| *section == TaskNavigationSection::Tasks)
     }
 
-    /// Registers or re-parameterizes a view and recomputes. The returned frames include the
-    /// view's own diff (its full baseline when `baseline`), so the caller can answer with it.
+    /// Moves the rows one change names and compares the views that show them.
+    pub(crate) fn apply(&mut self, change: NavigationChange) -> Changes {
+        let touched = self.board.apply(change);
+        if touched.none() {
+            return Changes::default();
+        }
+        let keys: Vec<_> = self.views.keys().cloned().collect();
+        let mut frames = Vec::new();
+        for key in keys {
+            if let Some(frame) = self.diff_view(&key, &touched) {
+                frames.push((key.0, frame));
+            }
+        }
+        Changes {
+            frames,
+            deepen: self.update_demand(),
+        }
+    }
+
+    /// Registers or re-parameterizes a view. Returns its own frame: what changed for it, or the
+    /// full baseline when `baseline`.
     pub(crate) fn upsert_view(
         &mut self,
         client: &ClientInstanceId,
         params: NavigationViewParams,
         baseline: bool,
-    ) -> Result<FlushedFrames, ProtocolError> {
+    ) -> (Option<NavigationFrame>, Vec<ProjectId>) {
         let key = (client.clone(), params.section);
         let view = self
             .views
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| View::new(params.clone()));
         view.params = params;
         if baseline {
             view.reset();
         }
-        self.recompute()
+        let frame = self.diff_view(&key, &Touched::all());
+        (frame, self.update_demand())
     }
 
     pub(crate) fn remove_view(
@@ -126,157 +99,89 @@ impl NavigationOwner {
         self.update_demand();
     }
 
-    /// Recomputes the dirty Projects once and diffs every view. Many marks cost one recompute.
-    pub(crate) fn flush(&mut self) -> FlushedFrames {
-        let started_at = Instant::now();
-        match self.recompute() {
-            Ok(flushed) => {
-                let elapsed = started_at.elapsed();
-                if elapsed >= SLOW_FLUSH {
-                    crate::logging::info(
-                        "navigation_flush_slow",
-                        serde_json::json!({
-                            "operation": "navigation_flush",
-                            "outcome": "completed",
-                            "view_count": self.views.len(),
-                            "frame_count": flushed.frames.len(),
-                            "duration_ms": elapsed.as_millis(),
-                        }),
-                    );
-                }
-                flushed
-            }
-            Err(error) => {
-                crate::logging::warn(
-                    "navigation_recompute_failed",
-                    serde_json::json!({
-                        "operation": "navigation_flush",
-                        "outcome": "failed",
-                        "error_code": format!("{:?}", error.code),
-                    }),
-                );
-                FlushedFrames::default()
-            }
-        }
+    pub(crate) fn discovery(&self, project_id: &ProjectId) -> ProjectDiscovery {
+        self.board.discovery(project_id)
     }
 
-    fn recompute(&mut self) -> Result<FlushedFrames, ProtocolError> {
-        if let Err(error) = self.refresh_rows() {
-            // The marks were consumed; keep them so the next flush retries.
-            self.dirty.mark_all();
-            return Err(error);
-        }
-        let keys: Vec<_> = self.views.keys().cloned().collect();
-        let mut frames = Vec::new();
-        for key in keys {
-            if let Some(frame) = self.diff_view(&key) {
-                frames.push((key.0, frame));
-            }
-        }
-        let deepen = self.update_demand();
-        Ok(FlushedFrames { frames, deepen })
+    /// Every Project a Tasks view currently shows.
+    pub(crate) fn demanded_projects(&self) -> Vec<ProjectId> {
+        self.demand.keys().cloned().collect()
     }
 
-    /// Rebuilds the sorted rows the dirty marks invalidate, for sections that have views.
-    fn refresh_rows(&mut self) -> Result<(), ProtocolError> {
-        let marks = self.dirty.take();
-        let wanted: HashSet<TaskNavigationSection> =
-            self.views.keys().map(|(_, section)| *section).collect();
-        for section in [TaskNavigationSection::Tasks, TaskNavigationSection::Archive] {
-            let cache = self.sections.entry(section).or_default();
-            if !wanted.contains(&section) {
-                // Nobody watches it, so a mark would be stale by the time somebody does.
-                if !marks.is_empty() {
-                    cache.loaded = false;
-                    cache.projects.clear();
-                }
-                continue;
-            }
-            if marks.all || !cache.loaded {
-                let groups = self.source.groups(section, None)?;
-                cache.projects = groups
-                    .into_iter()
-                    .map(|group| (group.project_id.clone(), ProjectRows::build(group)))
-                    .collect();
-                cache.loaded = true;
-            } else if !marks.projects.is_empty() {
-                let groups = self.source.groups(section, Some(&marks.projects))?;
-                for project in &marks.projects {
-                    cache.projects.remove(project);
-                }
-                for group in groups {
-                    cache
-                        .projects
-                        .insert(group.project_id.clone(), ProjectRows::build(group));
-                }
-            }
-        }
-        Ok(())
+    /// The row target for a Project, or `None` when no Tasks view shows it.
+    pub(crate) fn target(&self, project_id: &ProjectId) -> Option<usize> {
+        self.demand.get(project_id).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_demand(&mut self, demand: HashMap<ProjectId, usize>) {
+        self.demand = demand.clone();
+        self.pinned_demand = Some(demand);
+    }
+
+    /// A copy of the rows a section shows, for search.
+    pub(crate) fn rows(
+        &self,
+        section: TaskNavigationSection,
+        projects: Option<&HashSet<ProjectId>>,
+    ) -> Vec<TaskNavigationEntry> {
+        self.board
+            .section(section)
+            .iter()
+            .filter(|(project_id, _)| projects.is_none_or(|set| set.contains(project_id)))
+            .flat_map(|(_, rows)| rows.rows.iter().map(|row| row.entry.clone()))
+            .collect()
     }
 
     fn diff_view(
         &mut self,
         key: &(ClientInstanceId, TaskNavigationSection),
+        touched: &Touched,
     ) -> Option<NavigationFrame> {
-        let rows = &self.sections.get(&key.1)?.projects;
-        let source = &self.source;
-        let mut frame = self
-            .views
-            .get_mut(key)?
-            .diff(rows, |project_id| source.discovery(project_id))?;
+        let board = &self.board;
+        let mut frame = self.views.get_mut(key)?.diff(
+            board.section(key.1),
+            |project_id| board.discovery(project_id),
+            touched,
+        )?;
         self.revision += 1;
         frame.revision = self.revision;
         Some(frame)
     }
 
-    /// Replaces the demand board from the Tasks views: the largest history limit any of them
-    /// applies to each Project they show. The Archive never drives discovery.
-    fn update_demand(&mut self) -> Vec<(ProjectId, usize)> {
-        let mut demand = HashMap::<String, usize>::new();
-        if let Some(rows) = self.sections.get(&TaskNavigationSection::Tasks) {
-            for view in self
-                .views
-                .values()
-                .filter(|view| view.section() == TaskNavigationSection::Tasks)
-            {
-                for project_id in rows.projects.keys() {
-                    if view
-                        .params
-                        .project_ids
-                        .as_ref()
-                        .is_some_and(|ids| !ids.contains(project_id))
-                    {
-                        continue;
-                    }
-                    let target = view.history_limit(project_id);
-                    let entry = demand.entry(project_id.as_str().to_string()).or_default();
-                    *entry = (*entry).max(target);
+    /// Recomputes the demand from the Tasks views: the largest history limit any of them applies
+    /// to each Project they show. The Archive never drives discovery. Returns the Projects whose
+    /// target grew.
+    fn update_demand(&mut self) -> Vec<ProjectId> {
+        let mut demand = HashMap::<ProjectId, usize>::new();
+        for view in self
+            .views
+            .values()
+            .filter(|view| view.section() == TaskNavigationSection::Tasks)
+        {
+            for project_id in self.board.section(TaskNavigationSection::Tasks).keys() {
+                if !view.selects(project_id) {
+                    continue;
                 }
+                let target = view.history_limit(project_id);
+                let entry = demand.entry(project_id.clone()).or_default();
+                *entry = (*entry).max(target);
             }
         }
-        self.discovery
-            .replace_demand(demand)
-            .into_iter()
-            .map(|(project, target)| (ProjectId::from(project), target))
-            .collect()
-    }
-}
-
-struct EmptySource;
-
-impl NavigationSource for EmptySource {
-    fn groups(
-        &self,
-        _section: TaskNavigationSection,
-        _projects: Option<&HashSet<ProjectId>>,
-    ) -> Result<Vec<super::rows::SourceGroup>, ProtocolError> {
-        Ok(Vec::new())
-    }
-
-    fn discovery(
-        &self,
-        _project_id: &ProjectId,
-    ) -> crate::native_sessions::discovery_state::ProjectDiscovery {
-        Default::default()
+        #[cfg(test)]
+        if let Some(pinned) = &self.pinned_demand {
+            demand = pinned.clone();
+        }
+        let grown = demand
+            .iter()
+            .filter(|(project, target)| {
+                self.demand
+                    .get(*project)
+                    .is_none_or(|previous| previous < *target)
+            })
+            .map(|(project, _)| project.clone())
+            .collect();
+        self.demand = demand;
+        grown
     }
 }

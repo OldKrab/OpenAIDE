@@ -191,7 +191,7 @@ fn removed_update() -> TaskUpdate {
 }
 
 fn events_for<'a>(
-    deliveries: &'a [GatewayEventDelivery],
+    deliveries: &'a [Published],
     scope: &SubscriptionScope,
 ) -> Vec<&'a AppServerEventPayload> {
     deliveries
@@ -222,7 +222,7 @@ fn each_entity_reply_reaches_the_wire_before_its_notifications() {
             ),
             AppServerTime(10),
         );
-        gateway.publish_committed_task_update(&update, AppServerTime(11));
+        gateway.dispatcher().task_updated(update);
         assert_reply_precedes_events(&gateway, &connection_id, label);
     }
 }
@@ -246,7 +246,9 @@ fn a_subagent_history_reply_reaches_the_wire_before_its_notifications() {
         ),
         AppServerTime(10),
     );
-    gateway.publish_committed_task_update(&history_changed(&subagent, 1), AppServerTime(11));
+    gateway
+        .dispatcher()
+        .task_updated(history_changed(&subagent, 1));
 
     assert_reply_precedes_events(&gateway, &connection_id, "subagent history");
 }
@@ -283,7 +285,7 @@ fn a_tool_detail_commit_is_one_notification_with_fields_appends_and_version() {
     assert_eq!(baseline["snapshot"]["terminalSync"]["kind"], "full");
     assert_eq!(baseline["snapshot"]["details"]["revision"], json!(1));
 
-    let published = gateway.publish_task_update(&tool_detail_commit(2), AppServerTime(11));
+    let published = gateway.publish_task_update(tool_detail_commit(2));
 
     let events = events_for(&published, &tool_scope());
     assert_eq!(events.len(), 1, "{events:?}");
@@ -388,7 +390,7 @@ fn a_subagent_history_commit_is_one_notification_with_its_version() {
     } = fixture();
     subscribe(&mut gateway, history_scope(&subagent), None);
 
-    let published = gateway.publish_task_update(&history_changed(&subagent, 1), AppServerTime(11));
+    let published = gateway.publish_task_update(history_changed(&subagent, 1));
 
     let events = events_for(&published, &history_scope(&subagent));
     assert_eq!(events.len(), 1);
@@ -412,10 +414,10 @@ fn a_deleted_task_ends_each_entity_subscription_with_a_final_removal() {
     let scopes = [tool_scope(), history_scope(&subagent), catalog_scope()];
     for scope in &scopes {
         subscribe(&mut gateway, scope.clone(), None);
-        assert_eq!(gateway.state_stream.subscribers_for_scope(scope).len(), 1);
+        assert_eq!(gateway.dispatcher.subscribers_for_scope(scope).len(), 1);
     }
 
-    let removal = gateway.publish_task_update(&removed_update(), AppServerTime(11));
+    let removal = gateway.publish_task_update(removed_update());
 
     for scope in &scopes {
         let events = events_for(&removal, scope);
@@ -424,9 +426,9 @@ fn a_deleted_task_ends_each_entity_subscription_with_a_final_removal() {
             matches!(events[0], AppServerEventPayload::TaskContentRemoved { .. }),
             "{scope:?}: {events:?}"
         );
-        assert!(gateway.state_stream.subscribers_for_scope(scope).is_empty());
+        assert!(gateway.dispatcher.subscribers_for_scope(scope).is_empty());
     }
-    let later = gateway.publish_task_update(&history_changed(&subagent, 2), AppServerTime(12));
+    let later = gateway.publish_task_update(history_changed(&subagent, 2));
     assert!(events_for(&later, &history_scope(&subagent)).is_empty());
 }
 
@@ -437,7 +439,7 @@ fn another_tasks_changes_do_not_reach_an_entity_subscription() {
     let mut other = tool_detail_commit(2);
     other.task_id = "task-elsewhere".to_string();
 
-    let published = gateway.publish_task_update(&other, AppServerTime(11));
+    let published = gateway.publish_task_update(other);
 
     assert!(events_for(&published, &tool_scope()).is_empty());
 }

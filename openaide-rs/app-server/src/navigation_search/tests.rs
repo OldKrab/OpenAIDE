@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Instant;
 
 use openaide_app_server_protocol::snapshot::TaskNavigationEntry;
@@ -8,13 +7,13 @@ use openaide_app_server_protocol::task::{
 
 use super::matcher::{Matcher, Scratch};
 use super::*;
+use crate::dispatcher::Dispatcher;
 use crate::native_sessions::catalog::{
     NativeSessionCatalog, NativeSessionObservation, NativeSessionRef,
 };
 use crate::protocol::model::{
     AgentMessagePart, AgentMessageRole, ChatMessage, IsolationKind, NormalizedMessage, TaskStatus,
 };
-use crate::snapshots::TaskNavigationStore;
 use crate::storage::records::{TaskLifecycle, TaskRecord};
 
 fn snippet(query: &str, text: &str) -> Option<SearchSnippet> {
@@ -179,6 +178,7 @@ fn agent(id: &str, role: AgentMessageRole, text: &str) -> ChatMessage {
 struct Fixture {
     _temp: tempfile::TempDir,
     store: Store,
+    dispatcher: Dispatcher,
     catalog: NativeSessionCatalog,
 }
 
@@ -186,10 +186,12 @@ impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(temp.path().to_path_buf()).unwrap();
-        let catalog = NativeSessionCatalog::open(store.clone()).unwrap();
+        let dispatcher = Dispatcher::new();
+        let catalog = NativeSessionCatalog::open_for(store.clone(), dispatcher.clone()).unwrap();
         Self {
             _temp: temp,
             store,
+            dispatcher,
             catalog,
         }
     }
@@ -222,11 +224,8 @@ impl Fixture {
     }
 
     fn search_with(&self, text: &str, hits: usize, bytes: usize) -> TaskNavigationSearchResult {
-        let navigation = Arc::new(TaskNavigationStore::with_native_sessions(
-            self.store.clone(),
-            self.catalog.clone(),
-        ));
-        NavigationSearch::new(navigation, self.store.clone())
+        self.dispatcher.load_task_rows(&self.store).unwrap();
+        NavigationSearch::new(self.dispatcher.clone(), self.store.clone())
             .with_limits(hits, bytes)
             .search(TaskNavigationSearchParams {
                 text: text.to_string(),
@@ -468,8 +467,7 @@ fn scan_budget_stops_reading_chats_and_marks_truncated() {
 #[test]
 fn too_long_text_is_refused_and_blank_text_is_empty() {
     let fixture = Fixture::new();
-    let navigation = Arc::new(TaskNavigationStore::new(fixture.store.clone()));
-    let search = NavigationSearch::new(navigation, fixture.store.clone());
+    let search = NavigationSearch::new(fixture.dispatcher.clone(), fixture.store.clone());
 
     let long = search.search(TaskNavigationSearchParams {
         text: "a".repeat(MAX_QUERY_CHARS + 1),

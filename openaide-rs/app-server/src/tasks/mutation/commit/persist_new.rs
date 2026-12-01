@@ -4,7 +4,7 @@ use crate::storage::records::TaskRecord;
 use crate::storage::Store;
 use crate::task_events::CommittedTaskChange;
 
-use super::{navigation_change::navigation_member, project_committed_changes, ChangedFields};
+use super::{navigation_change::navigation_row, project_committed_changes, ChangedFields};
 use crate::tasks::mutation::{TaskCommitFacts, TaskMutations};
 
 pub(super) fn persist_new_task(
@@ -82,7 +82,7 @@ pub(super) fn persist_new_task(
         message_queue: true,
         removed: task.tombstoned,
     };
-    let navigation = navigation_member(task).then(|| projected.task.project_id.clone());
+    let navigation = Some(navigation_row(task, &projected.task));
     // Test-only injected writers validate failure before any durable frame.
     write_task(&target.store, task)?;
     let projection = crate::storage::task_journal::TaskProjection {

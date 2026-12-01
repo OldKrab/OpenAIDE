@@ -4901,13 +4901,12 @@ fn background_native_session_failure_marks_the_project_discovery_failed() {
         fail_list: true,
         ..Default::default()
     });
-    let (notifier, updates) = TaskUpdateNotifier::channel();
     let api = TaskProductApi::new(
         store.clone(),
         Arc::new(StorageProjectResolver::new(store)),
         AgentRegistry::default_built_ins(),
         agent,
-        notifier,
+        TaskUpdateNotifier::disabled(),
     )
     .unwrap();
 
@@ -4918,14 +4917,6 @@ fn background_native_session_failure_marks_the_project_discovery_failed() {
 
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
 
-    // Discovery only marks the Project dirty; the Navigation owner publishes the state.
-    assert!(matches!(
-        updates
-            .recv_timeout(crate::test_sync::WATCHDOG)
-            .unwrap()
-            .kind,
-        TaskUpdateKind::NavigationDirty
-    ));
     wait_until(|| {
         !api.native_catalog_refresh.is_running()
             && api
@@ -8213,10 +8204,8 @@ fn reset_task_history_settles_active_work_and_closes_without_deleting_native_ses
     api.send(send_params("task-existing", "hello")).unwrap();
     wait_until(|| agent.prompts.load(Ordering::SeqCst) == 1);
 
-    let reset = api.reset_local_task_history().unwrap();
+    api.reset_local_task_history().unwrap();
 
-    assert_eq!(reset.len(), 1);
-    assert_eq!(reset[0].task_id, TaskId::from("task-existing"));
     assert!(store.task_journal().list_task_records().is_empty());
     assert_eq!(api.shutdown_blockers().unwrap().active_turns, 0);
     assert_eq!(agent.prompt_completions.load(Ordering::SeqCst), 1);

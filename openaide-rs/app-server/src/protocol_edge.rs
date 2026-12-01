@@ -22,7 +22,7 @@ mod notification_handlers;
 pub(crate) mod outbox;
 mod project_handlers;
 pub(crate) mod reliable_session;
-mod responses;
+pub(crate) mod responses;
 mod routing;
 mod server_request_handlers;
 mod session_deletion_handler;
@@ -34,15 +34,12 @@ mod support_handlers;
 mod task_attention_handlers;
 mod task_config_handlers;
 mod task_handlers;
-mod task_update_publisher;
 mod terminal_handlers;
 mod worktree_handlers;
 
 pub use delivery_signal::DeliverySignal;
-pub(crate) use messages::event_deliveries;
-pub use messages::{GatewayEventDelivery, GatewayOutcome, GatewayResponse, InboundProtocolMessage};
+pub use messages::{GatewayOutcome, GatewayResponse, InboundProtocolMessage};
 pub use shared_gateway::SharedRpcGateway;
-pub use task_update_publisher::{run_task_update_publisher, TaskUpdatePublication};
 
 use openaide_app_server_protocol::envelopes::RequestMeta;
 use openaide_app_server_protocol::methods::{
@@ -60,6 +57,7 @@ use crate::agent::product_api::{
 use crate::app_lifecycle::{AppLifecycle, InitializeAdmission, LifecycleState};
 use crate::client_lifecycle::{AppServerTime, ClientHub, ConnectionId};
 use crate::diagnostics::RuntimeDiagnosticsWorkflow;
+use crate::dispatcher::Dispatcher;
 use crate::global_state::GlobalAreas;
 use crate::projects::ConfiguredProjectRoots;
 use crate::protocol::errors::RuntimeError;
@@ -69,8 +67,7 @@ use crate::settings::{
     RuntimeSettingsWorkflow, SkillsSettingsWorkflow,
 };
 use crate::shell_file_handles::ShellFileRevealRegistry;
-use crate::snapshots::{SnapshotBuilder, TaskSnapshotSource};
-use crate::state_sync::StateStream;
+use crate::snapshots::{SnapshotBuilder, SnapshotProvider, TaskSnapshotSource};
 use crate::tasks::product_api::{
     AgentListSessionsWorkflow, AttachmentFileBrowserWorkflow, TaskFileSearchWorkflow,
     TaskMetadataWorkflow, TaskOpenWorkflow, TaskPlanWorkflow, TaskReleaseWorkflow,
@@ -84,17 +81,12 @@ use crate::tasks::product_api::{
 pub struct RpcGateway {
     pub(crate) client_hub: ClientHub,
     pub(crate) lifecycle: AppLifecycle,
-    pub(crate) state_stream: StateStream,
+    /// Who watches what, and every connection's outbound sequence. Reachable without this
+    /// gateway's lock: Task commits publish through it directly.
+    pub(crate) dispatcher: Dispatcher,
     /// The one owner of the global state; every change to it is published through it.
     pub(crate) global_state: crate::global_state::GlobalStateOwner,
     pub(crate) server_requests: ServerRequestRuntime,
-    /// Every connection's outbound sequence. Publications append here under the protocol lock;
-    /// transports drain it through `SharedRpcGateway::transfer_outbound`.
-    pub(crate) outbox: outbox::Outbox,
-    /// Tasks whose pending requests a client may still be showing. Request resolution is not
-    /// itself a Task update, so the next Task update withdraws a set it no longer contains.
-    pub(crate) tasks_with_visible_requests:
-        std::collections::HashSet<openaide_app_server_protocol::ids::TaskId>,
     ready_catalog_agents: std::collections::HashSet<openaide_app_server_protocol::ids::AgentId>,
     pub(crate) shell_file_reveals: ShellFileRevealRegistry,
     pub(crate) file_viewer: crate::file_viewer::FileViewerRegistry,
@@ -102,9 +94,6 @@ pub struct RpcGateway {
     pub(crate) navigation_search: Arc<dyn crate::navigation_search::NavigationSearchWorkflow>,
     pub(crate) snapshots: SnapshotBuilder,
     pub(crate) task_snapshots: Arc<dyn TaskSnapshotSource>,
-    /// Serves every client's Navigation views. Only the protocol lock holder reaches it, so
-    /// its recompute never races a handler's mutation.
-    pub(crate) navigation: crate::navigation::NavigationOwner,
     project_roots: ConfiguredProjectRoots,
     probe_facts: AppServerProbeFacts,
     diagnostics: Arc<dyn RuntimeDiagnosticsWorkflow>,
@@ -145,12 +134,6 @@ pub(crate) trait AppServerShutdownWorkflow: Send + Sync {
     fn shutdown_blockers(&self) -> Result<ShutdownBlockers, RuntimeError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RemovedTask {
-    pub(crate) task_id: openaide_app_server_protocol::ids::TaskId,
-    pub(crate) next_revision: u64,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ShutdownBlockers {
     pub active_turns: usize,
@@ -188,7 +171,7 @@ impl RpcGateway {
     pub(crate) fn new(
         client_hub: ClientHub,
         lifecycle: AppLifecycle,
-        state_stream: StateStream,
+        dispatcher: Dispatcher,
         server_requests: ServerRequestRuntime,
         shell_file_reveals: ShellFileRevealRegistry,
         snapshots: SnapshotBuilder,
@@ -222,14 +205,14 @@ impl RpcGateway {
         shutdown: Arc<dyn AppServerShutdownWorkflow>,
     ) -> Self {
         let terminals = crate::terminals::Terminals::default();
+        server_requests.announce_to(dispatcher.clone());
+        dispatcher.deepen_discovery_with(Arc::downgrade(&agent_list_sessions));
         Self {
             client_hub,
             lifecycle,
-            state_stream,
+            dispatcher,
             global_state: Default::default(),
             server_requests,
-            outbox: outbox::Outbox::default(),
-            tasks_with_visible_requests: Default::default(),
             ready_catalog_agents: Default::default(),
             shell_file_reveals,
             file_viewer: crate::file_viewer::FileViewerRegistry::new(),
@@ -237,7 +220,6 @@ impl RpcGateway {
             navigation_search: Arc::new(crate::navigation_search::NoNavigationSearch),
             snapshots: snapshots.with_terminals(terminals.clone()),
             task_snapshots,
-            navigation: crate::navigation::NavigationOwner::empty(),
             project_roots,
             probe_facts,
             diagnostics,
@@ -272,14 +254,6 @@ impl RpcGateway {
             remote_device_service: None,
             terminals,
         }
-    }
-
-    pub(crate) fn with_navigation(
-        mut self,
-        navigation: crate::navigation::NavigationOwner,
-    ) -> Self {
-        self.navigation = navigation;
-        self
     }
 
     /// The snapshot builder reads the same service, so a subscription and a
@@ -409,18 +383,13 @@ impl RpcGateway {
             // Projects and the client itself gets them in its baseline, not as a change.
             self.publish_global_state(GlobalAreas::PROJECTS);
         }
-        let previous_connection = self
-            .client_hub
-            .client_by_instance(&params.client_instance_id)
-            .map(|client| client.connection_id)
-            .filter(|previous| previous != &connection_id);
+        // Everything sent to this client from here on waits behind the reply.
+        let opening = self
+            .dispatcher
+            .attach(&params.client_instance_id, &connection_id);
         let outcome = self
             .client_hub
             .initialize(connection_id.clone(), params, now);
-        if let Some(previous) = previous_connection {
-            // The client now reads only this connection; the old queue predates its new baseline.
-            self.outbox.discard(&previous, "client_reattached");
-        }
         let (context, reattached) = match outcome {
             crate::client_lifecycle::InitializeClientOutcome::NewClient { context } => {
                 (context, false)
@@ -444,26 +413,21 @@ impl RpcGateway {
                     .expect("initialized client must have a delivery"),
                 now,
             );
-        let global = match self.global_state_for(&context) {
-            Ok(global) => global,
-            Err(error) => return self.error(connection_id, id, meta, error),
+        let snapshot = self.global_state_for(&context).and_then(|global| {
+            self.snapshots
+                .client_snapshot(&context, context.requested_surface.clone(), global)
+        });
+        let outcome = match snapshot {
+            Ok(snapshot) => responses::result_with_server_requests(
+                connection_id,
+                id,
+                meta,
+                InitializeResult { snapshot },
+                server_requests,
+            ),
+            Err(error) => self.error(connection_id, id, meta, error),
         };
-        let snapshot = match self.snapshots.client_snapshot(
-            &context,
-            context.requested_surface.clone(),
-            global,
-        ) {
-            Ok(snapshot) => snapshot,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        responses::result_with_events_and_server_requests(
-            connection_id,
-            id,
-            meta,
-            InitializeResult { snapshot },
-            Vec::new(),
-            server_requests,
-        )
+        outcome.completing(opening)
     }
 
     fn handle_subscribe(
@@ -472,7 +436,6 @@ impl RpcGateway {
         id: String,
         params: Value,
         meta: RequestMeta,
-        now: AppServerTime,
     ) -> GatewayOutcome {
         let params = match serde_json::from_value::<StateSubscribeParams>(params) {
             Ok(params) => params,
@@ -488,18 +451,24 @@ impl RpcGateway {
                 responses::not_initialized(STATE_SUBSCRIBE.to_string()),
             );
         };
-        let (mut result, _) = match self.state_stream.subscribe_with_membership(
-            &ctx,
-            params.scope,
-            params.known_version,
-            &self.snapshots,
-            now,
-        ) {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
+        let opening = self
+            .dispatcher
+            .open_watch(&ctx.client_instance_id, &params.scope);
+        let snapshot = self
+            .snapshots
+            .snapshot(&ctx, &params.scope, params.known_version);
+        let outcome = match snapshot {
+            Ok(mut snapshot) => {
+                self.add_pending_to_subscription_snapshot(&mut snapshot);
+                let result = StateSubscribeResult {
+                    scope: params.scope,
+                    snapshot,
+                };
+                self.result::<StateSubscribeResult>(connection_id, id, meta, result)
+            }
+            Err(error) => self.error(connection_id, id, meta, error),
         };
-        self.add_pending_to_subscription_snapshot(&mut result.snapshot);
-        self.result::<StateSubscribeResult>(connection_id, id, meta, result)
+        outcome.completing(opening)
     }
 
     fn handle_unsubscribe(
@@ -508,7 +477,6 @@ impl RpcGateway {
         id: String,
         params: Value,
         meta: RequestMeta,
-        now: AppServerTime,
     ) -> GatewayOutcome {
         let params = match serde_json::from_value::<StateUnsubscribeParams>(params) {
             Ok(params) => params,
@@ -524,7 +492,11 @@ impl RpcGateway {
                 responses::not_initialized(STATE_UNSUBSCRIBE.to_string()),
             );
         };
-        let result = self.state_stream.unsubscribe(&ctx, params.scope, now);
+        self.dispatcher
+            .unsubscribe(&ctx.client_instance_id, &params.scope);
+        let result = StateUnsubscribeResult {
+            scope: params.scope,
+        };
         self.result::<StateUnsubscribeResult>(connection_id, id, meta, result)
     }
 
@@ -577,6 +549,10 @@ fn probe_lifecycle(state: LifecycleState) -> ClientProbeLifecycle {
     }
 }
 
+#[cfg(test)]
+mod gateway_test_support;
+#[cfg(test)]
+pub(crate) use gateway_test_support::Published;
 #[cfg(test)]
 mod tests;
 

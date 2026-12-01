@@ -135,6 +135,9 @@ impl ServerRequestBroker {
                 });
             }
         }
+        if !outcomes.is_empty() {
+            self.mark_changed(scope);
+        }
         outcomes
     }
 

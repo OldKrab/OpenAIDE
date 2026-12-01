@@ -32,7 +32,7 @@ impl ServerRequestRuntime {
             title: "Question".to_string(),
             params,
         };
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let opened = inner.broker.open(draft, Vec::new(), AppServerTime(0));
         let OpenRequestOutcome::Opened {
             snapshot,
@@ -54,7 +54,7 @@ impl ServerRequestRuntime {
         request_id: &RequestId,
         cancellation: &TurnCancellation,
     ) -> Result<QuestionRequestResponse, RuntimeError> {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         loop {
             if cancellation.is_cancelled() {
                 inner.broker.interrupt_request(request_id, AppServerTime(0));
@@ -68,11 +68,7 @@ impl ServerRequestRuntime {
                 inner.question_waiters.remove(request_id);
                 return Ok(result);
             }
-            let (next, _) = self
-                .changed
-                .wait_timeout(inner, std::time::Duration::from_millis(50))
-                .expect("server request runtime poisoned");
-            inner = next;
+            inner = inner.wait_timeout(std::time::Duration::from_millis(50));
         }
     }
 }

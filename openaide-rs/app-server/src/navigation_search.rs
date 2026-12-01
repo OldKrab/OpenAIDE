@@ -1,6 +1,6 @@
 //! One-shot search over Task Navigation rows (ADR-0086, "Search").
 //!
-//! Rows come from the Navigation source the Navigation views read (membership filters
+//! Rows are the ones the Navigation views read (membership filters
 //! included), for both the open and the archived section, and a hit carries the row body
 //! a Navigation frame would. Matching is a case-insensitive literal phrase:
 //!
@@ -20,7 +20,6 @@ mod matcher;
 mod tests;
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Instant;
 
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
@@ -32,7 +31,8 @@ use openaide_app_server_protocol::task::{
     TaskNavigationSection, TextHighlight,
 };
 
-use crate::navigation::{live_by_state, NavigationSource, SourceGroup};
+use crate::dispatcher::Dispatcher;
+use crate::navigation::live_by_state;
 use crate::protocol::model::{AgentMessagePart, AgentMessageRole, NormalizedMessage};
 use crate::storage::Store;
 
@@ -67,7 +67,7 @@ impl NavigationSearchWorkflow for NoNavigationSearch {
 }
 
 pub(crate) struct NavigationSearch {
-    navigation: Arc<dyn NavigationSource>,
+    dispatcher: Dispatcher,
     store: Store,
     limits: Limits,
 }
@@ -79,9 +79,9 @@ struct Limits {
 }
 
 impl NavigationSearch {
-    pub(crate) fn new(navigation: Arc<dyn NavigationSource>, store: Store) -> Self {
+    pub(crate) fn new(dispatcher: Dispatcher, store: Store) -> Self {
         Self {
-            navigation,
+            dispatcher,
             store,
             limits: Limits {
                 max_hits: MAX_HITS,
@@ -151,18 +151,10 @@ impl NavigationSearchWorkflow for NavigationSearch {
             params.project_ids.map(|ids| ids.into_iter().collect());
         let mut rows = Vec::new();
         for section in [TaskNavigationSection::Tasks, TaskNavigationSection::Archive] {
-            let groups = self
-                .navigation
-                .groups(section, project_ids.as_ref())
-                .map_err(|error| {
-                    finish_failed(
-                        started,
-                        error.code,
-                        "Failed to read Task Navigation.",
-                        error.recoverable,
-                    )
-                })?;
-            collect_rows(groups, section, &mut rows);
+            let shown = self
+                .dispatcher
+                .navigation_rows(section, project_ids.as_ref());
+            rows.extend(shown.into_iter().map(|entry| (entry, section)));
         }
         let considered = rows.len();
         let mut stats = ScanStats::default();
@@ -319,19 +311,6 @@ fn row_activity(row: &TaskNavigationEntry) -> Option<i128> {
             .as_deref()
             .and_then(crate::time::activity_millis),
     }
-}
-
-fn collect_rows(
-    groups: Vec<SourceGroup>,
-    section: TaskNavigationSection,
-    rows: &mut Vec<(TaskNavigationEntry, TaskNavigationSection)>,
-) {
-    rows.extend(
-        groups
-            .into_iter()
-            .flat_map(|group| group.entries)
-            .map(|entry| (entry, section)),
-    );
 }
 
 /// The searchable text parts of one Chat message.

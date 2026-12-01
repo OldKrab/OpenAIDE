@@ -72,14 +72,13 @@ fn a_task_subscribe_reply_reaches_the_wire_before_the_tasks_notifications() {
         AppServerTime(10),
     );
     // Published after the subscription exists but before the reply is written.
-    gateway.publish_committed_task_update(
-        &committed_task_status_update(
+    gateway
+        .dispatcher()
+        .task_updated(committed_task_status_update(
             "task-order",
             2,
             openaide_app_server_protocol::snapshot::TaskStatus::Waiting,
-        ),
-        AppServerTime(11),
-    );
+        ));
 
     let order = gateway.transfer_outbound(&connection_id, |messages| {
         messages
@@ -110,10 +109,9 @@ fn a_deleted_task_ends_its_subscriptions_with_a_final_removed_notification() {
     let scope = SubscriptionScope::Task {
         task_id: TaskId::from("task-removed"),
     };
-    assert_eq!(gateway.state_stream.subscribers_for_scope(&scope).len(), 1);
+    assert_eq!(gateway.dispatcher.subscribers_for_scope(&scope).len(), 1);
 
-    let removal =
-        gateway.publish_task_update(&removed_update("task-removed", 2), AppServerTime(11));
+    let removal = gateway.publish_task_update(removed_update("task-removed", 2));
 
     let removed_events = removal
         .iter()
@@ -125,18 +123,12 @@ fn a_deleted_task_ends_its_subscriptions_with_a_final_removed_notification() {
         })
         .count();
     assert_eq!(removed_events, 1);
-    assert!(gateway
-        .state_stream
-        .subscribers_for_scope(&scope)
-        .is_empty());
-    let later = gateway.publish_task_update(
-        &committed_task_status_update(
-            "task-removed",
-            3,
-            openaide_app_server_protocol::snapshot::TaskStatus::Idle,
-        ),
-        AppServerTime(12),
-    );
+    assert!(gateway.dispatcher.subscribers_for_scope(&scope).is_empty());
+    let later = gateway.publish_task_update(committed_task_status_update(
+        "task-removed",
+        3,
+        openaide_app_server_protocol::snapshot::TaskStatus::Idle,
+    ));
     assert!(later.is_empty(), "no notification follows the final one");
 }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use openaide_app_server_protocol::ids::{ClientInstanceId, RequestId, TaskId};
 use openaide_app_server_protocol::snapshot::PendingRequestScope;
@@ -13,6 +14,7 @@ mod waitable;
 use crate::agent::events::{AgentPermissionOutcome, AgentPermissionRequest};
 use crate::agent::TurnCancellation;
 use crate::client_lifecycle::{AppServerTime, Delivery};
+use crate::dispatcher::Dispatcher;
 use crate::logging;
 use crate::protocol::errors::RuntimeError;
 
@@ -29,6 +31,7 @@ use permissions::{
 pub struct ServerRequestRuntime {
     inner: Arc<Mutex<ServerRequestRuntimeInner>>,
     changed: Arc<Condvar>,
+    dispatcher: Arc<OnceLock<Dispatcher>>,
 }
 
 #[derive(Default)]
@@ -44,17 +47,26 @@ impl ServerRequestRuntime {
         Self::default()
     }
 
+    /// From here on, every change to a Task's pending requests is told to `dispatcher`, which
+    /// sends it to the clients that watch the Task.
+    pub(crate) fn announce_to(&self, dispatcher: Dispatcher) {
+        let _ = self.dispatcher.set(dispatcher);
+    }
+
+    fn lock(&self) -> RequestsGuard<'_> {
+        RequestsGuard {
+            inner: Some(self.inner.lock().expect("server request runtime poisoned")),
+            runtime: self,
+        }
+    }
+
     pub fn open(
         &self,
         draft: ServerRequestDraft,
         deliveries: Vec<Delivery>,
         now: AppServerTime,
     ) -> OpenRequestOutcome {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .open(draft, deliveries, now)
+        self.lock().broker.open(draft, deliveries, now)
     }
 
     pub fn open_permission_request(
@@ -64,40 +76,13 @@ impl ServerRequestRuntime {
         deliveries: Vec<Delivery>,
         now: AppServerTime,
     ) -> Result<Option<RequestId>, RuntimeError> {
-        let draft = ServerRequestDraft {
-            scope: PendingRequestScope::Task {
-                task_id: TaskId::from(task_id.to_string()),
-            },
-            method: super::PERMISSION_REQUEST_TAG.to_string(),
-            title: request.title.clone(),
-            params: permission_params(request),
-        };
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
-        let opened = inner.broker.open(draft, deliveries, now);
-        let OpenRequestOutcome::Opened {
-            snapshot,
+        Ok(open_permission(
+            &mut self.lock(),
+            task_id,
+            request,
             deliveries,
-        } = opened
-        else {
-            return Ok(None);
-        };
-        inner.broker.defer_deliveries(&deliveries);
-        let request_id = snapshot.request_id;
-        logging::info(
-            "server_permission_request_opened",
-            json!({
-                "task_id": task_id,
-                "agent_request_id": request.request_id.as_str(),
-                "server_request_id": request_id.as_str(),
-                "tool_call_id": request.tool_call.tool_call_id.as_str(),
-                "tool_kind": request.tool_call.kind.as_deref(),
-                "option_count": request.options.len(),
-            }),
-        );
-        inner
-            .permission_waiters
-            .insert(request_id.clone(), PermissionWaiter::new(request));
-        Ok(Some(request_id))
+            now,
+        ))
     }
 
     pub fn wait_permission_response(
@@ -105,7 +90,7 @@ impl ServerRequestRuntime {
         request_id: &RequestId,
         cancellation: &TurnCancellation,
     ) -> Result<PermissionResponse, RuntimeError> {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         loop {
             if cancellation.is_cancelled() {
                 inner.broker.interrupt_request(request_id, AppServerTime(0));
@@ -146,52 +131,48 @@ impl ServerRequestRuntime {
                     decision: None,
                 });
             }
-            let (next_inner, _) = self
-                .changed
-                .wait_timeout(inner, std::time::Duration::from_millis(50))
-                .expect("server request runtime poisoned");
-            inner = next_inner;
+            inner = inner.wait_timeout(std::time::Duration::from_millis(50));
         }
     }
 
-    /// Resolves a freshly opened permission request from an explicit Task policy.
+    /// Opens a permission request that an explicit Task policy already answers. Clients never
+    /// see it pending, because opening and answering are one change.
     ///
     /// The caller has already established that the selected option is ACP `allow_once`.
     /// Keeping this resolution inside the runtime prevents an auto policy from looking like a
     /// client response or acquiring Agent-owned persistent permission state.
-    pub fn auto_approve_permission(
+    pub fn open_auto_approved_permission(
         &self,
-        request_id: &RequestId,
+        task_id: &str,
+        request: &AgentPermissionRequest,
         option_id: &str,
         now: AppServerTime,
-    ) -> bool {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
-        if !waiter_allows_option(&inner, request_id, option_id) {
-            return false;
-        }
-        if inner
+    ) -> Option<RequestId> {
+        let mut inner = self.lock();
+        let request_id = open_permission(&mut inner, task_id, request, Vec::new(), now)?;
+        let resolved = inner
             .broker
-            .resolve_request_without_responder(request_id, now)
-            .is_none()
-        {
-            return false;
-        }
-        let accepted = set_permission_outcome(
-            &mut inner.permission_waiters,
-            request_id,
-            option_id.to_string(),
-        );
-        if accepted {
-            logging::info(
-                "server_permission_auto_approved",
-                json!({
-                    "server_request_id": request_id.as_str(),
-                    "option_kind": "allow_once",
-                }),
+            .resolve_request_without_responder(&request_id, now);
+        let accepted = resolved.is_some()
+            && set_permission_outcome(
+                &mut inner.permission_waiters,
+                &request_id,
+                option_id.to_string(),
             );
-            self.changed.notify_all();
+        if !accepted {
+            inner.broker.interrupt_request(&request_id, now);
+            remove_permission_waiter(&mut inner, &request_id);
+            return None;
         }
-        accepted
+        logging::info(
+            "server_permission_auto_approved",
+            json!({
+                "server_request_id": request_id.as_str(),
+                "option_kind": "allow_once",
+            }),
+        );
+        self.changed.notify_all();
+        Some(request_id)
     }
 
     pub fn handle_response(
@@ -201,7 +182,7 @@ impl ServerRequestRuntime {
         answer: ServerRequestAnswer,
         now: AppServerTime,
     ) -> ResponseOutcome {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let answer = normalized_answer_for_waiter(&inner, &request_id, answer);
         let answer = questions::normalize_question_answer(&inner, &request_id, answer);
         let outcome = inner
@@ -246,14 +227,103 @@ impl ServerRequestRuntime {
 
     /// Task waiting state is derived from the active request set, not from Chat history.
     pub fn has_pending_for_task(&self, task_id: &TaskId) -> bool {
-        !self
-            .inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .pending_for_task(task_id)
-            .is_empty()
+        !self.lock().broker.pending_for_task(task_id).is_empty()
     }
+}
+
+/// The runtime's lock. Releasing it tells the dispatcher about every Task whose pending requests
+/// changed, so no change can be made without its Task's watchers hearing of it.
+struct RequestsGuard<'a> {
+    inner: Option<MutexGuard<'a, ServerRequestRuntimeInner>>,
+    runtime: &'a ServerRequestRuntime,
+}
+
+impl RequestsGuard<'_> {
+    /// Releases the lock until something changes or the timeout passes.
+    fn wait_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.announce();
+        let inner = self.inner.take().expect("requests guard is held");
+        let (inner, _) = self
+            .runtime
+            .changed
+            .wait_timeout(inner, timeout)
+            .expect("server request runtime poisoned");
+        self.inner = Some(inner);
+        self
+    }
+
+    fn announce(&mut self) {
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
+        for task_id in inner.broker.take_changed_tasks() {
+            if let Some(dispatcher) = self.runtime.dispatcher.get() {
+                dispatcher.task_requests(&task_id, inner.broker.pending_for_task(&task_id));
+            }
+        }
+    }
+}
+
+impl Deref for RequestsGuard<'_> {
+    type Target = ServerRequestRuntimeInner;
+
+    fn deref(&self) -> &ServerRequestRuntimeInner {
+        self.inner.as_ref().expect("requests guard is held")
+    }
+}
+
+impl DerefMut for RequestsGuard<'_> {
+    fn deref_mut(&mut self) -> &mut ServerRequestRuntimeInner {
+        self.inner.as_mut().expect("requests guard is held")
+    }
+}
+
+impl Drop for RequestsGuard<'_> {
+    fn drop(&mut self) {
+        self.announce();
+    }
+}
+
+fn open_permission(
+    inner: &mut ServerRequestRuntimeInner,
+    task_id: &str,
+    request: &AgentPermissionRequest,
+    deliveries: Vec<Delivery>,
+    now: AppServerTime,
+) -> Option<RequestId> {
+    let draft = ServerRequestDraft {
+        scope: PendingRequestScope::Task {
+            task_id: TaskId::from(task_id.to_string()),
+        },
+        method: super::PERMISSION_REQUEST_TAG.to_string(),
+        title: request.title.clone(),
+        params: permission_params(request),
+    };
+    let opened = inner.broker.open(draft, deliveries, now);
+    let OpenRequestOutcome::Opened {
+        snapshot,
+        deliveries,
+    } = opened
+    else {
+        return None;
+    };
+    inner.broker.defer_deliveries(&deliveries);
+    let request_id = snapshot.request_id;
+    logging::info(
+        "server_permission_request_opened",
+        json!({
+            "task_id": task_id,
+            "agent_request_id": request.request_id.as_str(),
+            "server_request_id": request_id.as_str(),
+            "tool_call_id": request.tool_call.tool_call_id.as_str(),
+            "tool_kind": request.tool_call.kind.as_deref(),
+            "option_count": request.options.len(),
+        }),
+    );
+    inner
+        .permission_waiters
+        .insert(request_id.clone(), PermissionWaiter::new(request));
+    Some(request_id)
 }
 
 fn response_outcome_name(outcome: &ResponseOutcome) -> &'static str {

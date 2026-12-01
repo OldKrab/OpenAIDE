@@ -20,7 +20,7 @@ pub(crate) trait TaskHistoryWorkflow: Send + Sync {
         params: ComposerHistoryParams,
     ) -> Result<ComposerHistoryResult, ProtocolError>;
 
-    fn reset_task_history(&self) -> Result<Vec<crate::protocol_edge::RemovedTask>, ProtocolError> {
+    fn reset_task_history(&self) -> Result<(), ProtocolError> {
         Err(ProtocolError {
             code: openaide_app_server_protocol::errors::ProtocolErrorCode::CapabilityUnavailable,
             message: "Task history reset is unavailable".to_string(),
@@ -31,7 +31,7 @@ pub(crate) trait TaskHistoryWorkflow: Send + Sync {
 }
 
 impl TaskHistoryWorkflow for TaskProductApi {
-    fn reset_task_history(&self) -> Result<Vec<crate::protocol_edge::RemovedTask>, ProtocolError> {
+    fn reset_task_history(&self) -> Result<(), ProtocolError> {
         self.reset_local_task_history()
     }
 

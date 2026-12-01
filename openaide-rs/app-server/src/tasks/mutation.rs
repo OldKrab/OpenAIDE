@@ -429,7 +429,7 @@ impl TaskMutations {
             ));
         }
         drop(guard);
-        self.store.task_journal().purge_tombstoned_task(task_id)
+        commit::purge_files(self, task_id)
     }
 
     /// Durably appends terminal output without advancing Task revision.

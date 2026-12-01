@@ -43,7 +43,7 @@ fn metadata_commit_assigns_revision_once_and_returns_publication_facts() {
 }
 
 #[test]
-fn a_row_changing_commit_names_its_project_for_the_navigation_owner() {
+fn a_row_changing_commit_hands_over_the_new_row() {
     let (_dir, store, mutations, notifications) = test_mutations(0);
     store.write_task(&task_record("task_navigation")).unwrap();
 
@@ -61,7 +61,7 @@ fn a_row_changing_commit_names_its_project_for_the_navigation_owner() {
 }
 
 #[test]
-fn a_lifecycle_change_also_names_its_project_for_the_navigation_owner() {
+fn a_lifecycle_change_hands_over_the_new_row() {
     let (_dir, store, mutations, notifications) = test_mutations(0);
     store.write_task(&task_record("task_navigation")).unwrap();
 

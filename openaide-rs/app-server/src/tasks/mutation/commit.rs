@@ -46,7 +46,7 @@ pub(super) fn commit_existing_task(
     )
 }
 
-pub(super) use retention::purge_task_if_retention_expired;
+pub(super) use retention::{purge_files, purge_task_if_retention_expired};
 
 fn commit_existing_task_with_session_policy(
     target: &TaskMutations,
@@ -677,7 +677,7 @@ fn persist_changed_projection(
         has_messages,
     )
     .map_err(|error| RuntimeError::Internal(error.message))?;
-    let navigation = navigation_change(original, &projection.task, fields.summary, &projected.task);
+    let navigation = navigation_change(original, &projection.task, fields, &projected.task);
     let committed_task = projection.task.clone();
     let journal_operations = journal_operations(projection, &chat)?;
     // Build every fallible publication value before the durability barrier.

@@ -356,14 +356,12 @@ pub(crate) trait TaskArchiveWorkflow: Send + Sync {
 #[derive(Debug, Clone)]
 pub(crate) struct NativeSessionArchiveMutation {
     pub(crate) reference: openaide_app_server_protocol::snapshot::NativeSessionReference,
-    pub(crate) project_id: openaide_app_server_protocol::ids::ProjectId,
     pub(crate) archived: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct NativeSessionMetadataMutation {
     pub(crate) session: openaide_app_server_protocol::snapshot::NativeSessionSummary,
-    pub(crate) project_id: openaide_app_server_protocol::ids::ProjectId,
 }
 
 #[derive(Debug, Clone)]

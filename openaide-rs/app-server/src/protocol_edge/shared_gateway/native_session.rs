@@ -63,7 +63,7 @@ impl SharedRpcGateway {
                 .then(|| gateway.client_hub.context_for_connection(&connection_id))
                 .flatten()
             else {
-                let outcome = gateway.handle_inbound(connection_id, message, now);
+                let outcome = gateway.run_inbound(connection_id, message, now);
                 return (gateway, outcome);
             };
             gateway

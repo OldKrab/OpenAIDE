@@ -16,15 +16,16 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::client_lifecycle::{AppServerTime, ConnectionId};
-use crate::protocol_edge::outbox::{OutboundMessage, Outbox, ReplyRoute};
+use crate::dispatcher::Dispatcher;
+use crate::protocol_edge::outbox::{OutboundMessage, ReplyRoute};
 use crate::protocol_edge::{
     GatewayOutcome, GatewayResponse, InboundProtocolMessage, SharedRpcGateway,
 };
 
-/// A stand-in App Server: `respond` decides each message's outcome, which joins the fake's own
-/// outbox through the same `push_outcome` the gateway uses.
+/// A stand-in App Server: `respond` decides each message's outcome, which the fake's own
+/// dispatcher queues the way the gateway's does.
 struct FakeExchange<F> {
-    outbox: Outbox,
+    dispatcher: Dispatcher,
     respond: RefCell<F>,
     live: bool,
     observed: Cell<bool>,
@@ -37,7 +38,7 @@ where
     fn dispatch(&self, connection_id: ConnectionId, message: InboundProtocolMessage) -> bool {
         let route = ReplyRoute::for_message(&message);
         let outcome = (self.respond.borrow_mut())(connection_id, message);
-        self.outbox.push_outcome(outcome, route)
+        self.dispatcher.reply(outcome, route)
     }
 
     fn observe_link(&self, _connection_id: &ConnectionId) -> bool {
@@ -50,7 +51,7 @@ where
         connection_id: &ConnectionId,
         write: impl FnOnce(Vec<OutboundMessage>) -> R,
     ) -> R {
-        self.outbox.transfer(connection_id, write)
+        self.dispatcher.transfer(connection_id, write)
     }
 }
 
@@ -59,7 +60,7 @@ where
     F: FnMut(ConnectionId, InboundProtocolMessage) -> GatewayOutcome,
 {
     FakeExchange {
-        outbox: Outbox::default(),
+        dispatcher: Dispatcher::new(),
         respond: RefCell::new(respond),
         live: true,
         observed: Cell::new(false),
@@ -132,7 +133,7 @@ fn product_request_dispatches_with_stable_local_http_connection_id() {
                 ))
                 .unwrap(),
             ),
-            events: Vec::new(),
+            opening: None,
             server_requests: Vec::new(),
         }
     });
@@ -164,13 +165,18 @@ fn product_request_dispatches_a_notification_without_a_reply() {
             InboundProtocolMessage::ClientNotification { method, .. } if method == "client/example"
         ));
         GatewayOutcome::Respond {
-            connection_id: connection_id.clone(),
+            connection_id,
             id: String::new(),
             response: GatewayResponse::Result(Value::Null),
-            events: vec![event_delivery(&connection_id, app_event("event-2"))],
+            opening: None,
             server_requests: Vec::new(),
         }
     });
+
+    exchange.dispatcher.push(
+        &ConnectionId::new("local-http:client-1"),
+        OutboundMessage::Event(Box::new(app_event("event-2"))),
+    );
 
     let (status, body) = http(
         &json!({ "jsonrpc": "2.0", "method": "client/example", "params": {} }).to_string(),
@@ -216,7 +222,7 @@ fn product_transport_returns_error_when_client_response_is_rejected() {
             },
             ResponseMeta::default(),
         ))),
-        events: Vec::new(),
+        opening: None,
         server_requests: Vec::new(),
     });
 
@@ -233,12 +239,17 @@ fn product_transport_returns_error_when_client_response_is_rejected() {
 #[test]
 fn product_transport_answers_an_accepted_client_response_with_its_events_only() {
     let exchange = exchange(|connection_id, _message| GatewayOutcome::Respond {
-        connection_id: connection_id.clone(),
+        connection_id,
         id: String::new(),
         response: GatewayResponse::Result(Value::Null),
-        events: vec![event_delivery(&connection_id, app_event("event-3"))],
+        opening: None,
         server_requests: Vec::new(),
     });
+
+    exchange.dispatcher.push(
+        &ConnectionId::new("local-http:client-1"),
+        OutboundMessage::Event(Box::new(app_event("event-3"))),
+    );
 
     let (status, body) = http(&client_response_body(), &exchange);
 
@@ -254,10 +265,10 @@ fn product_transport_returns_everything_queued_for_the_connection_in_order() {
         connection_id,
         id: "1".to_string(),
         response: GatewayResponse::Result(json!({ "result": {} })),
-        events: Vec::new(),
+        opening: None,
         server_requests: Vec::new(),
     });
-    exchange.outbox.push(
+    exchange.dispatcher.push(
         &connection_id,
         OutboundMessage::Event(Box::new(app_event("event-2"))),
     );
@@ -397,7 +408,7 @@ fn reliable_upload_returns_no_rpc_messages_and_poll_delivers_the_response() {
             connection_id,
             id: "request-1".to_string(),
             response: GatewayResponse::Result(json!({"result": {"tasks": []}})),
-            events: Vec::new(),
+            opening: None,
             server_requests: Vec::new(),
         }
     });
@@ -465,10 +476,10 @@ fn reliable_session_carries_a_connections_messages_in_queue_order() {
         connection_id,
         id: "request-1".to_string(),
         response: GatewayResponse::Result(json!({ "result": {} })),
-        events: Vec::new(),
+        opening: None,
         server_requests: Vec::new(),
     });
-    exchange.outbox.push(
+    exchange.dispatcher.push(
         &connection_id,
         OutboundMessage::Event(Box::new(app_event("event-2"))),
     );
@@ -480,7 +491,7 @@ fn reliable_session_carries_a_connections_messages_in_queue_order() {
         json!({ "jsonrpc": "2.0", "id": "request-1", "method": "task/list", "params": {} }),
         &exchange,
     );
-    exchange.outbox.push(
+    exchange.dispatcher.push(
         &connection_id,
         OutboundMessage::Event(Box::new(app_event("event-3"))),
     );
@@ -945,18 +956,5 @@ fn app_event(marker: &str) -> AppServerEvent {
         payload: AppServerEventPayload::TaskContentRemoved {
             task_id: marker.into(),
         },
-    }
-}
-
-fn event_delivery(
-    connection_id: &ConnectionId,
-    event: AppServerEvent,
-) -> crate::protocol_edge::GatewayEventDelivery {
-    crate::protocol_edge::GatewayEventDelivery {
-        delivery: crate::client_lifecycle::Delivery {
-            client_instance_id: "client-1".into(),
-            connection_id: connection_id.clone(),
-        },
-        event,
     }
 }

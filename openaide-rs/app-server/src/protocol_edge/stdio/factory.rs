@@ -9,6 +9,7 @@ use crate::agent::{
 use crate::app_lifecycle::AppLifecycle;
 use crate::client_lifecycle::{ClientHub, ClientLivenessPolicy};
 use crate::diagnostics::RuntimeDiagnosticsService;
+use crate::dispatcher::Dispatcher;
 use crate::projects::{ConfiguredProjectRoots, StorageProjectResolver};
 use crate::protocol_edge::{AppServerProbeFacts, RpcGateway};
 use crate::server_requests::ServerRequestRuntime;
@@ -19,12 +20,11 @@ use crate::settings::{
 use crate::shell_file_handles::ShellFileRevealRegistry;
 use crate::snapshots::{
     AgentRegistrySnapshotSource, ProjectCollectionStore, SnapshotBuilder, SnapshotSources,
-    TaskNavigationStore, TaskSnapshotStore,
+    TaskSnapshotStore,
 };
-use crate::state_sync::StateStream;
 use crate::storage::Store;
 use crate::storage_runtime::StateRoot;
-use crate::task_events::{TaskUpdateNotifier, TaskUpdateReceiver};
+use crate::task_events::TaskUpdateNotifier;
 use crate::tasks::product_api::TaskProductApi;
 use crate::worktree_events::{WorktreeUpdateNotifier, WorktreeUpdateReceiver};
 
@@ -32,7 +32,6 @@ use super::ProtocolEdgeStdioStartError;
 
 pub(super) struct GatewayFactoryOutput {
     pub gateway: RpcGateway,
-    pub task_updates: TaskUpdateReceiver,
     pub worktree_updates: WorktreeUpdateReceiver,
     pub agent_status_updates: crate::agent::status_cache::AgentStatusUpdateReceiver,
     pub storage_fatal_events:
@@ -56,7 +55,11 @@ pub(super) fn gateway(
 ) -> Result<GatewayFactoryOutput, ProtocolEdgeStdioStartError> {
     let storage_fatal_events = store.take_task_storage_fatal_events();
     configured_projects.enable_persistence(store.clone())?;
-    let (task_notifier, task_updates) = TaskUpdateNotifier::channel();
+    let dispatcher = Dispatcher::new();
+    configured_projects.announce_to(dispatcher.clone());
+    agent_registry.announce_to(dispatcher.clone());
+    dispatcher.load_task_rows(&store)?;
+    let task_notifier = TaskUpdateNotifier::to_dispatcher(dispatcher.clone());
     let projects = ProjectCollectionStore::new_with_configured_roots(
         store.clone(),
         configured_projects.clone(),
@@ -88,8 +91,6 @@ pub(super) fn gateway(
         agent_runtime.clone(),
         agent_statuses.clone(),
     );
-    let task_navigation_agents = agent_registry.clone();
-    let navigation_dirty = task_notifier.navigation_dirty();
     let task_product_api = Arc::new(TaskProductApi::new_with_server_requests_and_projects(
         store.clone(),
         Arc::new(project_resolver),
@@ -100,19 +101,8 @@ pub(super) fn gateway(
         configured_projects.clone(),
         agent_statuses.clone(),
     )?);
-    let task_navigation = TaskNavigationStore::with_native_sessions_and_agents(
-        store.clone(),
-        task_product_api.native_session_catalog(),
-        task_navigation_agents,
-        configured_projects.clone(),
-    );
-    let navigation_discovery = task_product_api
-        .native_session_catalog()
-        .discovery()
-        .clone();
-    let task_navigation = Arc::new(task_navigation);
     let navigation_search = Arc::new(crate::navigation_search::NavigationSearch::new(
-        task_navigation.clone(),
+        dispatcher.clone(),
         store.clone(),
     ));
     let task_snapshots = Arc::new(TaskSnapshotStore::with_history_sync(
@@ -137,7 +127,7 @@ pub(super) fn gateway(
     let gateway = RpcGateway::new(
         ClientHub::new(ClientLivenessPolicy::new(10_000, 30_000)),
         AppLifecycle::new(),
-        StateStream::new(),
+        dispatcher,
         server_requests,
         shell_file_reveals,
         SnapshotBuilder::with_sources(
@@ -184,11 +174,6 @@ pub(super) fn gateway(
         worktrees,
         task_product_api.clone(),
     )
-    .with_navigation(crate::navigation::NavigationOwner::new(
-        task_navigation,
-        navigation_dirty,
-        navigation_discovery,
-    ))
     .with_navigation_search(navigation_search)
     .with_task_storage_maintenance(task_product_api)
     .with_new_task_defaults(new_task_defaults)
@@ -197,7 +182,6 @@ pub(super) fn gateway(
     ));
     Ok(GatewayFactoryOutput {
         gateway,
-        task_updates,
         worktree_updates,
         agent_status_updates,
         storage_fatal_events,

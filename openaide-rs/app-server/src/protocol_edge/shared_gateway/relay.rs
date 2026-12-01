@@ -28,7 +28,7 @@ impl SharedRpcGateway {
                 .context_for_connection(&connection_id)
                 .map(|client| client.client_instance_id);
             let Some(owner) = owner.filter(|_| gateway.update_shutdown.is_none()) else {
-                let outcome = gateway.handle_inbound(connection_id, message, now);
+                let outcome = gateway.run_inbound(connection_id, message, now);
                 return (gateway, outcome);
             };
             if let Some(client) = gateway

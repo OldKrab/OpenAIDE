@@ -60,14 +60,8 @@ impl RpcGateway {
             .global_state
             .refresh(&self.snapshots, areas, repository, &audiences);
         for (client_instance_id, changes) in deliveries {
-            if let Some(delivery) = self.client_hub.delivery_for(&client_instance_id) {
-                self.outbox
-                    .push_sync(&delivery.connection_id, SyncNotification { changes });
-            }
-        }
-        if areas.has_projects_or_agents() {
-            // Project membership, labels and enabled Agents are part of every Navigation view.
-            self.navigation.mark_all();
+            self.dispatcher
+                .sync(&client_instance_id, SyncNotification { changes });
         }
     }
 }

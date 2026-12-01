@@ -12,7 +12,7 @@ impl ServerRequestRuntime {
         request_id: &RequestId,
         now: AppServerTime,
     ) -> Option<PendingRequestScope> {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let scope = inner.broker.interrupt_request(request_id, now);
         super::remove_permission_waiter(&mut inner, request_id);
         inner.question_waiters.remove(request_id);
@@ -23,7 +23,7 @@ impl ServerRequestRuntime {
 
     /// Cancels every transient request owned by one Task and releases its Agent waiters.
     pub fn interrupt_task_requests(&self, task_id: &TaskId, now: AppServerTime) -> usize {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let outcomes = inner.broker.interrupt_scope(
             &PendingRequestScope::Task {
                 task_id: task_id.clone(),
@@ -47,9 +47,7 @@ impl ServerRequestRuntime {
         delivery: Delivery,
         now: AppServerTime,
     ) -> Vec<ServerRequestDelivery> {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
+        self.lock()
             .broker
             .observe_client_initialized_or_reattached(delivery, now)
     }
@@ -81,9 +79,7 @@ impl ServerRequestRuntime {
         delivery: Delivery,
         now: AppServerTime,
     ) -> Vec<ServerRequestDelivery> {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
+        self.lock()
             .broker
             .observe_responder_available(delivery, now)
     }
@@ -92,43 +88,27 @@ impl ServerRequestRuntime {
         &self,
         client_instance_id: &ClientInstanceId,
     ) -> Vec<PendingRequestSnapshot> {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .pending_for_client(client_instance_id)
+        self.lock().broker.pending_for_client(client_instance_id)
     }
 
     pub fn pending_for_task(&self, task_id: &TaskId) -> Vec<PendingRequestSnapshot> {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .pending_for_task(task_id)
+        self.lock().broker.pending_for_task(task_id)
     }
 
     /// The Task a pending request belongs to, if it is a Task-scoped request.
     pub fn task_of_pending_request(&self, request_id: &RequestId) -> Option<TaskId> {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .task_of_request(request_id)
+        self.lock().broker.task_of_request(request_id)
     }
 
     pub fn pending_count(&self) -> usize {
-        self.inner
-            .lock()
-            .expect("server request runtime poisoned")
-            .broker
-            .pending_count()
+        self.lock().broker.pending_count()
     }
 
     fn observe_responder_loss(
         &self,
         observe: impl FnOnce(&mut super::ServerRequestRuntimeInner) -> Vec<RequestLifecycleOutcome>,
     ) -> Vec<RequestLifecycleOutcome> {
-        let mut inner = self.inner.lock().expect("server request runtime poisoned");
+        let mut inner = self.lock();
         let outcomes = observe(&mut inner);
         for outcome in &outcomes {
             let RequestLifecycleOutcome::Interrupted { request_id, .. } = outcome;

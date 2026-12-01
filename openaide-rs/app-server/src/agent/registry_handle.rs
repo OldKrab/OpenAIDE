@@ -1,12 +1,15 @@
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::agent::acp_agent_config::AcpAgentConfig;
 use crate::agent::registry::{AgentDefinitionSummary, AgentRegistry};
+use crate::dispatcher::Dispatcher;
+use crate::navigation::NavigationChange;
 use crate::protocol::errors::RuntimeError;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AgentRegistryHandle {
     inner: Arc<RwLock<RegistryState>>,
+    dispatcher: Arc<OnceLock<Dispatcher>>,
 }
 
 #[derive(Debug)]
@@ -22,6 +25,7 @@ impl AgentRegistryHandle {
                 registry,
                 revision: 0,
             })),
+            dispatcher: Default::default(),
         }
     }
 
@@ -29,6 +33,24 @@ impl AgentRegistryHandle {
         let mut state = self.inner.write().expect("Agent registry handle poisoned");
         state.registry = registry;
         state.revision += 1;
+        self.announce(&state);
+    }
+
+    /// From here on, every change to the enabled Agents is told to `dispatcher`, which shows and
+    /// hides their rows.
+    pub(crate) fn announce_to(&self, dispatcher: Dispatcher) {
+        let state = self.inner.write().expect("Agent registry handle poisoned");
+        let _ = self.dispatcher.set(dispatcher);
+        self.announce(&state);
+    }
+
+    fn announce(&self, state: &RegistryState) {
+        if let Some(dispatcher) = self.dispatcher.get() {
+            let enabled = state.registry.summaries();
+            dispatcher.navigation_changed(NavigationChange::EnabledAgents(
+                enabled.into_iter().map(|agent| agent.id).collect(),
+            ));
+        }
     }
 
     pub(crate) fn revision(&self) -> u64 {

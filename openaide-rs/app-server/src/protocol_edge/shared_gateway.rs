@@ -19,18 +19,17 @@ use serde_json::{json, Value};
 
 use crate::app_lifecycle::{LifecycleState, ShutdownCause, ShutdownCompletion};
 use crate::client_lifecycle::{AppServerTime, ClientExpiryOutcome, ConnectionId};
+use crate::dispatcher::Dispatcher;
 use crate::protocol::errors::RuntimeError;
 #[cfg(test)]
 use crate::server_requests::{OpenRequestOutcome, ServerRequestDraft};
 use crate::shell_file_handles::ShellFileRevealTarget;
-use crate::task_events::TaskUpdate;
 #[cfg(test)]
 use crate::tasks::product_api::NativeCatalogRefreshRequester;
 use openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot;
 
-use super::outbox::{OutboundMessage, Outbox, ProtocolExchange, ReplyRoute};
+use super::outbox::{OutboundMessage, ProtocolExchange, ReplyRoute};
 use super::stdio::wire::InboundRejection;
-use super::task_update_publisher::TaskUpdatePublication;
 use super::{
     AppServerProbeFacts, DeliverySignal, GatewayOutcome, InboundProtocolMessage, RpcGateway,
 };
@@ -52,9 +51,8 @@ type ReadHook = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone)]
 pub struct SharedRpcGateway {
     gateway: Arc<Mutex<RpcGateway>>,
-    /// The gateway's outbox, reachable without the protocol lock so transports can drain it.
-    outbox: Outbox,
-    deliveries: DeliverySignal,
+    /// The gateway's dispatcher, reachable without the protocol lock.
+    dispatcher: Dispatcher,
     slow_lock_wait: Duration,
     /// Lets a test hold a concurrent read where its slow work would run.
     #[cfg(test)]
@@ -62,14 +60,14 @@ pub struct SharedRpcGateway {
 }
 
 /// A handled inbound message: the outcome, and the protocol lock it was produced under. The
-/// outcome joins the outbox before this guard is released.
+/// reply joins the outbox before this guard is released.
 type Handled<'a> = (SignallingGateway<'a>, GatewayOutcome);
 
-/// Gateway access that may have queued client deliveries. Releasing it wakes
-/// transport links, so no publication site has to remember to signal.
+/// Gateway access that may have made server requests deliverable, which only a link asking for
+/// them queues. Releasing it wakes the links, so no such site has to remember to.
 struct SignallingGateway<'a> {
     gateway: Option<MutexGuard<'a, RpcGateway>>,
-    deliveries: &'a DeliverySignal,
+    deliveries: DeliverySignal,
 }
 
 impl Deref for SignallingGateway<'_> {
@@ -88,13 +86,6 @@ impl DerefMut for SignallingGateway<'_> {
 
 impl Drop for SignallingGateway<'_> {
     fn drop(&mut self) {
-        // Whatever this holder changed reaches the views before the lock is released, so no
-        // later publication can overtake the frames it owes.
-        if let Some(gateway) = self.gateway.as_mut() {
-            if gateway.navigation.is_dirty() {
-                gateway.flush_navigation(crate::client_lifecycle::AppServerTime::now());
-            }
-        }
         // Unlock first: a woken link drains through the same mutex.
         self.gateway.take();
         self.deliveries.notify();
@@ -128,9 +119,8 @@ impl SharedRpcGateway {
     }
     pub fn new(gateway: RpcGateway) -> Self {
         Self {
-            outbox: gateway.outbox.clone(),
+            dispatcher: gateway.dispatcher.clone(),
             gateway: Arc::new(Mutex::new(gateway)),
-            deliveries: DeliverySignal::default(),
             slow_lock_wait: SLOW_LOCK_WAIT,
             #[cfg(test)]
             read_hook: None,
@@ -151,6 +141,11 @@ impl SharedRpcGateway {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn dispatcher(&self) -> &Dispatcher {
+        &self.dispatcher
+    }
+
     /// Lets a test observe from inside a read whether the protocol lock is held.
     #[cfg(test)]
     pub(crate) fn try_lock_for_test(&self) -> Option<MutexGuard<'_, RpcGateway>> {
@@ -159,13 +154,13 @@ impl SharedRpcGateway {
 
     /// Wake source for transport links waiting on this gateway's deliveries.
     pub fn delivery_signal(&self) -> DeliverySignal {
-        self.deliveries.clone()
+        self.dispatcher.delivery_signal()
     }
 
     fn lock(&self) -> SignallingGateway<'_> {
         SignallingGateway {
             gateway: Some(self.lock_quiet()),
-            deliveries: &self.deliveries,
+            deliveries: self.dispatcher.delivery_signal(),
         }
     }
 
@@ -206,12 +201,11 @@ impl SharedRpcGateway {
 
     /// Asked every second and only reads, so it stays silent.
     pub fn has_task_navigation_subscribers(&self) -> bool {
-        self.lock_quiet().navigation.has_tasks_view()
+        self.dispatcher.has_tasks_view()
     }
 
-    /// Runs one inbound message and appends everything it produced to the outbound sequences
-    /// before the protocol lock is released, so no later publication can overtake it. Returns
-    /// whether a reply was queued.
+    /// Runs one inbound message and queues its reply. What the message changed is queued already,
+    /// by whoever changed it. Returns whether a reply was queued.
     pub fn dispatch_inbound(
         &self,
         connection_id: ConnectionId,
@@ -245,15 +239,10 @@ impl SharedRpcGateway {
         inspect: impl FnOnce(&GatewayOutcome) -> R,
     ) -> (R, bool) {
         let route = ReplyRoute::for_message(&message);
-        let (mut gateway, outcome) =
+        let (gateway, outcome) =
             self.handle_with_completion_clock(connection_id, message, now, completion_clock);
-        // Frames for what this request changed go out ahead of its reply, but after the frames its
-        // handler already stamped (those are in the outcome): the client drops a frame whose
-        // revision is not above the held one, and a later frame carries no bodies the earlier
-        // one introduced, so the two must reach the outbox in revision order.
-        let outcome = gateway.append_navigation_flush(outcome, now);
         let inspected = inspect(&outcome);
-        let replied = gateway.outbox.push_outcome(outcome, route);
+        let replied = self.dispatcher.reply(outcome, route);
         drop(gateway);
         (inspected, replied)
     }
@@ -351,7 +340,7 @@ impl SharedRpcGateway {
         let wait_started_at = Instant::now();
         let mut gateway = self.lock();
         self.log_slow_client_lock_wait(&connection_id, &message, wait_started_at.elapsed());
-        let outcome = gateway.handle_inbound(connection_id.clone(), message, now);
+        let outcome = gateway.run_inbound(connection_id.clone(), message, now);
         // An authenticated request that completes after a long Agent operation is fresh
         // client-liveness evidence. Renew before releasing the protocol lock so the expiry
         // worker cannot invalidate the client between completion and the next heartbeat.
@@ -434,7 +423,7 @@ impl SharedRpcGateway {
             return false;
         }
         let requests = gateway.drain_server_requests_for_connection(connection_id, now);
-        gateway.outbox.push_server_requests(requests);
+        self.dispatcher.queue_server_requests(requests);
         true
     }
 
@@ -447,7 +436,7 @@ impl SharedRpcGateway {
     ) {
         let mut gateway = self.lock_quiet();
         let requests = gateway.drain_server_requests_for_connection(connection_id, now);
-        gateway.outbox.push_server_requests(requests);
+        self.dispatcher.queue_server_requests(requests);
     }
 
     /// Answers a message the transport refused before dispatch, in sequence with everything
@@ -457,16 +446,16 @@ impl SharedRpcGateway {
         connection_id: &ConnectionId,
         rejection: InboundRejection,
     ) {
-        self.outbox.push(connection_id, rejection.into_outbound());
+        self.dispatcher.queue_rejection(connection_id, rejection);
     }
 
-    /// Moves the connection's outbound sequence to `write`. See [`Outbox::transfer`].
+    /// Moves the connection's outbound sequence to `write`. See [`Dispatcher::transfer`].
     pub(crate) fn transfer_outbound<R>(
         &self,
         connection_id: &ConnectionId,
         write: impl FnOnce(Vec<OutboundMessage>) -> R,
     ) -> R {
-        self.outbox.transfer(connection_id, write)
+        self.dispatcher.transfer(connection_id, write)
     }
 
     /// The Task attention cursor this connection would be answered with now.
@@ -491,23 +480,6 @@ impl SharedRpcGateway {
         super::task_attention_handlers::current_task_attention(snapshots.as_ref())
             .ok()
             .map(|result| result.cursor)
-    }
-
-    /// Publishes one committed Task update. Deliveries reach links through the delivery
-    /// signal; the caller receives only lock timing for its batch diagnostics.
-    pub fn publish_committed_task_update(
-        &self,
-        update: &TaskUpdate,
-        now: AppServerTime,
-    ) -> TaskUpdatePublication {
-        let wait_started_at = Instant::now();
-        let mut gateway = self.lock();
-        let held_since = Instant::now();
-        gateway.publish_task_update(update, now);
-        TaskUpdatePublication {
-            lock_wait: held_since.duration_since(wait_started_at),
-            lock_held: held_since.elapsed(),
-        }
     }
 
     fn log_slow_client_lock_wait(
@@ -607,15 +579,6 @@ impl SharedRpcGateway {
             "id": request.id,
             "result": { "opened": opened },
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn drain_event_deliveries_for_connection(
-        &self,
-        connection_id: &ConnectionId,
-    ) -> Vec<openaide_app_server_protocol::events::AppServerEvent> {
-        self.lock_quiet()
-            .drain_event_deliveries_for_connection(connection_id)
     }
 
     /// Queues the connection's deliverable server requests and takes them, dropping anything

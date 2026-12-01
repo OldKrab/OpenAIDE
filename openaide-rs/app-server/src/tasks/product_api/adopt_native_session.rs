@@ -189,10 +189,7 @@ impl TaskProductApi {
             Ok(loaded) => loaded,
             Err(error @ RuntimeError::NativeSessionMissing(_)) => {
                 let _gate = self.lock_native_adoption()?;
-                if self.native_catalog.remove(&plan.reference).unwrap_or(false) {
-                    self.task_notifier
-                        .navigation_project_changed(plan.catalog_entry.project_id.clone());
-                }
+                let _ = self.native_catalog.remove(&plan.reference);
                 return Err(protocol_error_from_runtime(error));
             }
             Err(error) => return Err(protocol_error_from_runtime(error)),

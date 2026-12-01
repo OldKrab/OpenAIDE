@@ -1,5 +1,4 @@
 use openaide_app_server_protocol::envelopes::RequestMeta;
-use openaide_app_server_protocol::events::{AppServerEventPayload, TaskChanges};
 use openaide_app_server_protocol::settings::{
     AppPreferencesParams, AppPreferencesResult, AppPreferencesUpdateParams, McpCreateServerParams,
     McpDeleteServerParams, McpGetServerDetailsParams, McpGetServerDetailsResult, McpMutationResult,
@@ -24,39 +23,14 @@ impl RpcGateway {
         id: String,
         params: Value,
         meta: RequestMeta,
-        now: crate::client_lifecycle::AppServerTime,
     ) -> GatewayOutcome {
         if let Err(error) = serde_json::from_value::<ResetTaskHistoryParams>(params) {
             return self.error(connection_id, id, meta, responses::invalid_params(error));
         }
-        let removed_tasks = match self.task_history.reset_task_history() {
-            Ok(tasks) => tasks,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let events = removed_tasks
-            .into_iter()
-            .flat_map(|task| {
-                self.publish_task_payload(
-                    AppServerEventPayload::TaskChanged {
-                        task_id: task.task_id.clone(),
-                        revision: task.next_revision,
-                        changes: TaskChanges {
-                            removed: true,
-                            ..TaskChanges::default()
-                        },
-                    },
-                    now,
-                )
-            })
-            .collect::<Vec<_>>();
-        self.navigation.mark_all();
-        responses::result_with_events(
-            connection_id,
-            id,
-            meta,
-            ResetTaskHistoryResult::default(),
-            events,
-        )
+        if let Err(error) = self.task_history.reset_task_history() {
+            return self.error(connection_id, id, meta, error);
+        }
+        self.result(connection_id, id, meta, ResetTaskHistoryResult::default())
     }
 
     pub(super) fn handle_settings_get_mcp_servers(

@@ -2,6 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dispatcher::Dispatcher;
+use crate::navigation::{NavigationChange, SessionRow};
 use crate::protocol::errors::RuntimeError;
 use crate::storage::{atomic, Store};
 
@@ -53,15 +55,25 @@ pub(crate) struct NativeSessionCatalogEntry {
 }
 
 /// Durable Native Session listing observations. ACP cursors and refresh generations stay in memory.
+///
+/// Navigation shows these sessions from its own memory, so every change made here ends with
+/// [`NativeSessionCatalog::announce`], under the catalog lock.
 #[derive(Clone)]
 pub(crate) struct NativeSessionCatalog {
     store: Store,
     state: Arc<Mutex<StoredNativeSessionCatalog>>,
+    dispatcher: Dispatcher,
     discovery: super::discovery_state::DiscoveryState,
 }
 
 impl NativeSessionCatalog {
+    #[cfg(test)]
     pub(crate) fn open(store: Store) -> Result<Self, RuntimeError> {
+        Self::open_for(store, Dispatcher::new())
+    }
+
+    /// Reads the catalog and tells Navigation everything it holds.
+    pub(crate) fn open_for(store: Store, dispatcher: Dispatcher) -> Result<Self, RuntimeError> {
         let path = catalog_path(&store);
         let state = if path.exists() {
             let text = std::fs::read_to_string(path)?;
@@ -69,11 +81,41 @@ impl NativeSessionCatalog {
         } else {
             StoredNativeSessionCatalog::default()
         };
+        dispatcher.navigation_changed(NavigationChange::Sessions {
+            changed: state
+                .entries
+                .iter()
+                .map(|entry| state.session_row(entry))
+                .collect(),
+            removed: Vec::new(),
+        });
         Ok(Self {
             store,
             state: Arc::new(Mutex::new(state)),
-            discovery: super::discovery_state::DiscoveryState::default(),
+            discovery: super::discovery_state::DiscoveryState::new(dispatcher.clone()),
+            dispatcher,
         })
+    }
+
+    /// Tells Navigation what these sessions are now. Runs under the catalog lock, so changes to
+    /// one session arrive in the order they were made.
+    fn announce<'a>(
+        &self,
+        state: &StoredNativeSessionCatalog,
+        references: impl IntoIterator<Item = &'a NativeSessionRef>,
+    ) {
+        let mut changed = Vec::new();
+        let mut removed = Vec::new();
+        for reference in references {
+            match state.entry(reference) {
+                Some(entry) => changed.push(state.session_row(entry)),
+                None => removed.push(reference.clone()),
+            }
+        }
+        if !changed.is_empty() || !removed.is_empty() {
+            self.dispatcher
+                .navigation_changed(NavigationChange::Sessions { changed, removed });
+        }
     }
 
     /// Discovery progress and demand, shared with every clone of the catalog.
@@ -101,7 +143,7 @@ impl NativeSessionCatalog {
         scan_generation: Option<u64>,
     ) -> Result<(), RuntimeError> {
         let mut state = self.state.lock().expect("native session catalog poisoned");
-        let mut changed = false;
+        let mut changed = Vec::new();
         for observation in observations {
             if scan_generation
                 .is_some_and(|generation| state.newer_than(&observation.reference, generation))
@@ -126,9 +168,9 @@ impl NativeSessionCatalog {
                 }
                 // Project ownership can become more specific when a parent or
                 // child Project is added after this session was first observed.
-                if existing.project_id != project_id {
+                let mut entry_changed = existing.project_id != project_id;
+                if entry_changed {
                     existing.project_id = project_id.to_string();
-                    changed = true;
                 }
                 let advances_activity = observation
                     .last_activity
@@ -151,14 +193,17 @@ impl NativeSessionCatalog {
                     if observation.title.is_some() {
                         existing.observation.title = observation.title;
                     }
-                    changed = true;
+                    entry_changed = true;
                 } else if existing.observation.title.is_none() && observation.title.is_some() {
                     existing.observation.title = observation.title;
-                    changed = true;
+                    entry_changed = true;
+                }
+                if entry_changed {
+                    changed.push(observation.reference);
                 }
                 continue;
             }
-            changed = true;
+            changed.push(observation.reference.clone());
             state.entries.push(NativeSessionCatalogEntry {
                 project_id: project_id.to_string(),
                 workspace_root: workspace_root.to_string(),
@@ -169,9 +214,12 @@ impl NativeSessionCatalog {
             });
         }
         // A refresh re-lists sessions that rarely change, and this write holds the catalog
-        // lock across a whole-file fsync that Navigation projections would queue behind.
-        if changed {
-            atomic::write_json(&catalog_path(&self.store), &*state)?;
+        // lock across a whole-file fsync that other catalog users would queue behind.
+        if !changed.is_empty() {
+            let written = atomic::write_json(&catalog_path(&self.store), &*state);
+            // The memory already changed, whether or not the write succeeded.
+            self.announce(&state, &changed);
+            written?;
         }
         Ok(())
     }
@@ -201,7 +249,7 @@ impl NativeSessionCatalog {
             project_id: project_id.to_string(),
             workspace_root: workspace_root.to_string(),
             observation: NativeSessionObservation {
-                reference,
+                reference: reference.clone(),
                 title: None,
                 last_activity: Some(crate::time::now_string()),
             },
@@ -212,6 +260,7 @@ impl NativeSessionCatalog {
         candidate.version = CATALOG_VERSION;
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, [&reference]);
         Ok(())
     }
 
@@ -256,7 +305,10 @@ impl NativeSessionCatalog {
             }
         }
         if changed {
-            atomic::write_json(&catalog_path(&self.store), &*state)?;
+            let written = atomic::write_json(&catalog_path(&self.store), &*state);
+            // The memory already changed, whether or not the write succeeded.
+            self.announce(&state, [reference]);
+            written?;
         }
         Ok(changed)
     }
@@ -297,18 +349,6 @@ impl NativeSessionCatalog {
             .iter()
             .find(|entry| &entry.observation.reference == reference)
             .cloned()
-    }
-
-    /// Reads one Navigation section's rows under a single catalog lock. A projection runs
-    /// under the protocol lock, so locking per row would let page commits stall every client.
-    pub(crate) fn section_entries(&self, archived: bool) -> Vec<NativeSessionCatalogEntry> {
-        let state = self.state.lock().expect("native session catalog poisoned");
-        state
-            .entries
-            .iter()
-            .filter(|entry| state.archived.contains(&entry.observation.reference) == archived)
-            .cloned()
-            .collect()
     }
 
     /// Returns whether OpenAIDE locally hides this Agent-owned session.
@@ -371,6 +411,7 @@ impl NativeSessionCatalog {
         }
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, references);
         Ok(results)
     }
 
@@ -389,6 +430,7 @@ impl NativeSessionCatalog {
         candidate.archived.insert(reference.clone());
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, [reference]);
         Ok(())
     }
 
@@ -423,6 +465,7 @@ impl NativeSessionCatalog {
         }
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, [reference]);
         Ok(true)
     }
 
@@ -462,6 +505,7 @@ impl NativeSessionCatalog {
         }
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, [reference]);
         Ok(true)
     }
 
@@ -499,6 +543,7 @@ impl NativeSessionCatalog {
         candidate.version = CATALOG_VERSION;
         atomic::write_json(&catalog_path(&self.store), &candidate)?;
         *state = candidate;
+        self.announce(&state, [reference]);
         Ok(true)
     }
 }
@@ -535,6 +580,19 @@ fn catalog_path(store: &Store) -> std::path::PathBuf {
 }
 
 impl StoredNativeSessionCatalog {
+    fn entry(&self, reference: &NativeSessionRef) -> Option<&NativeSessionCatalogEntry> {
+        self.entries
+            .iter()
+            .find(|entry| &entry.observation.reference == reference)
+    }
+
+    fn session_row(&self, entry: &NativeSessionCatalogEntry) -> SessionRow {
+        SessionRow {
+            archived: self.archived.contains(&entry.observation.reference),
+            entry: entry.clone(),
+        }
+    }
+
     fn observe(&mut self, reference: &NativeSessionRef) {
         self.generation += 1;
         self.observed.insert(reference.clone(), self.generation);

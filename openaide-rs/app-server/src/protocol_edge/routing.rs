@@ -43,7 +43,7 @@ use serde_json::json;
 use std::time::Instant;
 
 impl RpcGateway {
-    pub fn handle_inbound(
+    pub(crate) fn run_inbound(
         &mut self,
         connection_id: ConnectionId,
         message: InboundProtocolMessage,
@@ -78,14 +78,8 @@ impl RpcGateway {
             );
         }
         let outcome = self.handle_inbound_inner(connection_id, message, now);
-        let (
-            outcome_kind,
-            response_kind,
-            error_code,
-            error_recoverable,
-            event_count,
-            server_request_count,
-        ) = gateway_outcome_diagnostic_fields(&outcome);
+        let (outcome_kind, response_kind, error_code, error_recoverable, server_request_count) =
+            gateway_outcome_diagnostic_fields(&outcome);
         if should_log && (!quiet_unless_failed || error_code.is_some()) {
             logging::info(
                 "rpc_request_completed",
@@ -101,7 +95,6 @@ impl RpcGateway {
                     "response_kind": response_kind,
                     "error_code": error_code,
                     "error_recoverable": error_recoverable,
-                    "event_count": event_count,
                     "server_request_count": server_request_count,
                     "duration_ms": started_at.elapsed().as_millis(),
                 }),
@@ -191,8 +184,8 @@ impl RpcGateway {
             PENDING_REQUEST_RESOLVE => {
                 self.handle_pending_request_resolve(connection_id, id, params, meta, now)
             }
-            STATE_SUBSCRIBE => self.handle_subscribe(connection_id, id, params, meta, now),
-            STATE_UNSUBSCRIBE => self.handle_unsubscribe(connection_id, id, params, meta, now),
+            STATE_SUBSCRIBE => self.handle_subscribe(connection_id, id, params, meta),
+            STATE_UNSUBSCRIBE => self.handle_unsubscribe(connection_id, id, params, meta),
             DIAGNOSTICS_GET_RUNTIME => {
                 self.handle_diagnostics_get_runtime(connection_id, id, params, meta)
             }
@@ -224,13 +217,11 @@ impl RpcGateway {
                 self.handle_task_navigation_refresh(connection_id, id, params, meta)
             }
             NAVIGATION_SUBSCRIBE => {
-                self.handle_navigation_subscribe(connection_id, id, params, meta, now)
+                self.handle_navigation_subscribe(connection_id, id, params, meta)
             }
-            NAVIGATION_UPDATE => {
-                self.handle_navigation_update(connection_id, id, params, meta, now)
-            }
+            NAVIGATION_UPDATE => self.handle_navigation_update(connection_id, id, params, meta),
             NAVIGATION_UNSUBSCRIBE => {
-                self.handle_navigation_unsubscribe(connection_id, id, params, meta, now)
+                self.handle_navigation_unsubscribe(connection_id, id, params, meta)
             }
             TASK_NAVIGATION_SEARCH => {
                 self.handle_task_navigation_search(connection_id, id, params, meta)
@@ -295,7 +286,7 @@ impl RpcGateway {
                 self.handle_settings_update_runtime(connection_id, id, params, meta)
             }
             SETTINGS_RESET_TASK_HISTORY => {
-                self.handle_settings_reset_task_history(connection_id, id, params, meta, now)
+                self.handle_settings_reset_task_history(connection_id, id, params, meta)
             }
             openaide_app_server_protocol::methods::DEVICES_CREATE_INVITE => {
                 self.handle_devices_create_invite(connection_id, id, params, meta, now)
@@ -541,30 +532,22 @@ fn gateway_outcome_diagnostic_fields(
     Option<String>,
     Option<bool>,
     usize,
-    usize,
 ) {
     match outcome {
-        GatewayOutcome::Noop => ("noop", None, None, None, 0, 0),
+        GatewayOutcome::Noop => ("noop", None, None, None, 0),
         GatewayOutcome::Respond {
             response,
-            events,
             server_requests,
             ..
         } => match response {
-            crate::protocol_edge::GatewayResponse::Result(_) => (
-                "respond",
-                Some("result"),
-                None,
-                None,
-                events.len(),
-                server_requests.len(),
-            ),
+            crate::protocol_edge::GatewayResponse::Result(_) => {
+                ("respond", Some("result"), None, None, server_requests.len())
+            }
             crate::protocol_edge::GatewayResponse::Error(error) => (
                 "respond",
                 Some("error"),
                 Some(format!("{:?}", error.error.code)),
                 Some(error.error.recoverable),
-                events.len(),
                 server_requests.len(),
             ),
         },

@@ -1744,8 +1744,7 @@ fn mixed_tool_update_publishes_one_atomic_detail_delta() {
                 TaskUpdateKind::ToolDetailChanged { .. } => None,
                 TaskUpdateKind::HistorySync(_)
                 | TaskUpdateKind::SubagentCatalogChanged { .. }
-                | TaskUpdateKind::SubagentHistoryChanged { .. }
-                | TaskUpdateKind::NavigationDirty => None,
+                | TaskUpdateKind::SubagentHistoryChanged { .. } => None,
             }
         })
         .expect("Task change publication");

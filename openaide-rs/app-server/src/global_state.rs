@@ -37,10 +37,6 @@ impl GlobalAreas {
     /// Every repository the owner tracks is read again.
     pub(crate) const WORKTREES: Self = Self(1 << 6);
 
-    pub(crate) fn has_projects_or_agents(self) -> bool {
-        self.has(Self::PROJECTS) || self.has(Self::AGENTS)
-    }
-
     fn has(self, area: Self) -> bool {
         self.0 & area.0 != 0
     }

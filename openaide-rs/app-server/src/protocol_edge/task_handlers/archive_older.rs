@@ -21,7 +21,6 @@ impl RpcGateway {
                 return self.error(connection_id, id, meta, responses::invalid_params(error))
             }
         };
-        let preview = params.preview;
         let client = self
             .client_hub
             .context_for_connection(&connection_id)
@@ -33,9 +32,6 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        if !preview {
-            self.navigation.mark_project(result.project_id.clone());
-        }
         self.result::<TaskArchiveOlderResult>(connection_id, id, meta, result)
     }
 }

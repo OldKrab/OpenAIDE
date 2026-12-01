@@ -210,14 +210,9 @@ impl TaskProductApi {
         // Failure is per Project, so one broken workspace does not mark every group failed.
         for project_id in &selected_project_ids {
             let failed = failed_projects.contains(project_id);
-            if self
-                .native_catalog
+            self.native_catalog
                 .discovery()
-                .set_failed(project_id, failed)
-            {
-                self.task_notifier
-                    .navigation_project_changed(project_id.clone());
-            }
+                .set_failed(project_id, failed);
         }
         if let Some(error) = first_error {
             return Err(error);
@@ -241,14 +236,9 @@ impl TaskProductApi {
         );
         for project_id in selected_project_ids {
             let has_more = projects_with_more.contains(&project_id);
-            if self
-                .native_catalog
+            self.native_catalog
                 .discovery()
-                .set_undiscovered(&project_id, has_more)
-            {
-                self.task_notifier
-                    .navigation_project_changed(project_id.clone());
-            }
+                .set_undiscovered(&project_id, has_more);
             crate::logging::info(
                 "native_session_project_tree_refreshed",
                 serde_json::json!({

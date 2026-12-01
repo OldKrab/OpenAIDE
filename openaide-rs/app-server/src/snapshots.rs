@@ -25,7 +25,6 @@ mod worktree_repository;
 
 pub use agent_collection::{AgentCollectionSnapshotSource, AgentRegistrySnapshotSource};
 pub use project_collection::{ProjectCollectionSnapshotSource, ProjectCollectionStore};
-pub use task_navigation::TaskNavigationStore;
 pub(crate) use task_navigation::{
     native_session_summary, project_task_lifecycle, project_task_summary,
 };

@@ -1,6 +1,5 @@
 use super::*;
 
-use std::sync::mpsc;
 use std::time::Instant;
 
 use crate::protocol_edge::{GatewayOutcome, InboundProtocolMessage};
@@ -31,7 +30,6 @@ use crate::protocol::model::{
 };
 use crate::storage::records::{TaskPreparationRecord, TaskRecord};
 use crate::storage::Store;
-use crate::task_events::TaskUpdate;
 
 fn dispatcher() -> (tempfile::TempDir, ProtocolEdgeStdioDispatcher) {
     let temp = tempfile::TempDir::new().expect("temp dir");
@@ -773,8 +771,8 @@ fn task_navigation_subscription_returns_the_only_storage_backed_baseline() {
         "subscribe-navigation",
         openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
     ));
-    // Discovery may queue a frame ahead of the reply; the reply carries the baseline.
-    let response = response(responses.last().unwrap());
+    // Discovery may queue frames around the reply; only the reply carries the baseline.
+    let response = reply_to(&responses, "subscribe-navigation");
     assert_eq!(
         response["result"]["result"]["frame"]["groups"][0]["rows"]["task:task-1"]["entry"]["task"]
             ["taskId"],
@@ -828,7 +826,11 @@ fn native_session_archive_updates_both_navigation_section_subscriptions() {
         })
         .to_string(),
     );
-    let (reply, events) = archived.split_last().unwrap();
+    let reply = archived
+        .iter()
+        .position(|line| response(line)["id"] == "archive-native")
+        .unwrap();
+    let (events, reply) = (&archived[..reply], &archived[reply]);
     assert!(response(reply)["result"]["result"]["archived"]
         .as_bool()
         .unwrap());
@@ -916,15 +918,20 @@ fn native_session_title_override_publishes_and_survives_restart() {
         })
         .to_string(),
     );
+    let reply = renamed
+        .iter()
+        .position(|line| response(line)["id"] == "rename-native")
+        .unwrap();
     assert_eq!(
-        response(&renamed[1])["result"]["result"]["session"]["title"],
+        response(&renamed[reply])["result"]["result"]["session"]["title"],
         "My session"
     );
-    assert_eq!(
-        response(&renamed[0])["params"]["payload"]["frame"]["groups"][0]["rows"]
-            ["session:codex:native-session"]["entry"]["session"]["title"],
-        "My session"
-    );
+    // Discovery may queue frames too; the renamed row comes before the reply.
+    assert!(renamed[..reply].iter().any(|line| {
+        response(line)["params"]["payload"]["frame"]["groups"][0]["rows"]
+            ["session:codex:native-session"]["entry"]["session"]["title"]
+            == "My session"
+    }));
     let pinned = dispatcher.handle_line(
         &json!({
             "jsonrpc": "2.0",
@@ -939,14 +946,14 @@ fn native_session_title_override_publishes_and_survives_restart() {
         .to_string(),
     );
     assert_eq!(
-        response(&pinned[1])["result"]["result"]["session"]["pinned"],
+        reply_to(&pinned, "pin-native")["result"]["result"]["session"]["pinned"],
         true
     );
-    assert_eq!(
-        response(&pinned[0])["params"]["payload"]["frame"]["groups"][0]["rows"]
-            ["session:codex:native-session"]["entry"]["session"]["pinned"],
-        true
-    );
+    assert!(pinned.iter().any(|line| {
+        response(line)["params"]["payload"]["frame"]["groups"][0]["rows"]
+            ["session:codex:native-session"]["entry"]["session"]["pinned"]
+            == true
+    }));
     let cleanup = dispatcher.handle_line(
         &json!({
             "jsonrpc": "2.0",
@@ -964,7 +971,8 @@ fn native_session_title_override_publishes_and_survives_restart() {
         .to_string(),
     );
     assert_eq!(
-        response(&cleanup[0])["result"]["result"]["eligibleNativeSessions"][0]["sessionId"],
+        reply_to(&cleanup, "preview-native-cutoff")["result"]["result"]["eligibleNativeSessions"]
+            [0]["sessionId"],
         "older-native-session"
     );
     drop(dispatcher);
@@ -976,13 +984,13 @@ fn native_session_title_override_publishes_and_survives_restart() {
         openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
     ));
     assert_eq!(
-        response(baseline.last().unwrap())["result"]["result"]["frame"]["groups"][0]["rows"]
-            ["session:codex:native-session"]["entry"]["session"]["title"],
+        reply_to(&baseline, "subscribe-after-restart")["result"]["result"]["frame"]["groups"][0]
+            ["rows"]["session:codex:native-session"]["entry"]["session"]["title"],
         "My session"
     );
     assert_eq!(
-        response(baseline.last().unwrap())["result"]["result"]["frame"]["groups"][0]["rows"]
-            ["session:codex:native-session"]["entry"]["session"]["pinned"],
+        reply_to(&baseline, "subscribe-after-restart")["result"]["result"]["frame"]["groups"][0]
+            ["rows"]["session:codex:native-session"]["entry"]["session"]["pinned"],
         true
     );
 }
@@ -1871,6 +1879,8 @@ fn stdio_error_response_is_refused_and_does_not_resolve_pending_server_request()
             ..
         } if deliveries.len() == 1
     ));
+    // Opening it published the Task's pending requests.
+    dispatcher.outbound().flush(|_| ());
 
     let responses = dispatcher.handle_line(
         &json!({
@@ -1983,7 +1993,6 @@ fn task_create_does_not_publish_private_new_task_to_project_subscribers() {
     }
     let state_root = StateRoot::resolve(temp.path()).expect("state root");
     let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     dispatcher.handle_line(&init_request("1", "client-1"));
 
     let responses = dispatcher.handle_line(
@@ -2000,11 +2009,6 @@ fn task_create_does_not_publish_private_new_task_to_project_subscribers() {
     );
 
     assert_eq!(responses.len(), 1);
-    let committed = notifications
-        .recv_timeout(crate::test_sync::WATCHDOG)
-        .expect("task create notification");
-    let events = dispatcher.handle_task_update(committed);
-    assert!(events.is_empty());
 }
 
 #[test]
@@ -2108,7 +2112,6 @@ fn task_send_commits_user_message_and_active_turn_after_initialize() {
     };
     let state_root = StateRoot::resolve(temp.path()).expect("state root");
     let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     dispatcher.handle_line(&init_request("1", "client-1"));
     dispatcher.handle_line(&navigation_subscribe_line(
         "subscribe",
@@ -2128,13 +2131,15 @@ fn task_send_commits_user_message_and_active_turn_after_initialize() {
         .to_string(),
     );
 
-    assert_eq!(
-        responses.len(),
-        2,
-        "the mutation queues one navigation frame before its reply and nothing else"
+    assert!(
+        event_payload_kind(&responses[0], "navigationFrame"),
+        "the mutation queues its navigation frame before its reply"
     );
-    assert!(event_payload_kind(&responses[0], "navigationFrame"));
-    let response = response(&responses[1]);
+    let reply = responses
+        .iter()
+        .position(|line| response(line)["id"] == "2")
+        .expect("send reply");
+    let response = response(&responses[reply]);
     assert_eq!(
         response["result"]["result"]["task"]["task"]["status"],
         "starting"
@@ -2147,25 +2152,10 @@ fn task_send_commits_user_message_and_active_turn_after_initialize() {
         .as_str()
         .unwrap()
         .starts_with("turn_"));
-    let deadline = Instant::now() + crate::test_sync::WATCHDOG;
-    let mut navigation_updated = false;
-    while Instant::now() < deadline {
-        let committed = match notifications.recv_timeout(crate::test_sync::WATCHDOG) {
-            Ok(committed) => committed,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                panic!("committed send notification channel disconnected")
-            }
-        };
-        navigation_updated = dispatcher
-            .handle_task_update(committed)
-            .iter()
-            .any(|line| event_payload_kind(line, "navigationFrame"));
-        if navigation_updated {
-            break;
-        }
-    }
-    assert!(navigation_updated);
+    let earlier = responses[reply + 1..].to_vec();
+    wait_for_line(&dispatcher, earlier, "a later navigation frame", |line| {
+        event_payload_kind(line, "navigationFrame").then_some(())
+    });
     drop(dispatcher);
     let store = open_store_after_dispatcher_drop(temp.path());
     let record = store.read_task("task-existing").unwrap();
@@ -2187,7 +2177,6 @@ fn runtime_task_update_notification_emits_app_event_after_agent_completion() {
     };
     let state_root = StateRoot::resolve(temp.path()).expect("state root");
     let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     dispatcher.handle_line(&init_request("1", "client-1"));
     dispatcher.handle_line(
         &json!({
@@ -2203,7 +2192,7 @@ fn runtime_task_update_notification_emits_app_event_after_agent_completion() {
         })
         .to_string(),
     );
-    dispatcher.handle_line(
+    let sent = dispatcher.handle_line(
         &json!({
             "jsonrpc": "2.0",
             "id": "2",
@@ -2216,7 +2205,7 @@ fn runtime_task_update_notification_emits_app_event_after_agent_completion() {
         .to_string(),
     );
 
-    wait_for_protocol_task_status(&mut dispatcher, &notifications, "task-existing", "idle");
+    wait_for_protocol_task_status(&dispatcher, sent, "task-existing", "idle");
 }
 
 #[test]
@@ -2282,7 +2271,6 @@ fn runtime_permission_request_round_trips_over_server_request_stdio() {
     }
     let state_root = StateRoot::resolve(temp.path()).expect("state root");
     let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     dispatcher.handle_line(&init_request("1", "client-1"));
     dispatcher.handle_line(
         &json!({
@@ -2298,7 +2286,7 @@ fn runtime_permission_request_round_trips_over_server_request_stdio() {
         })
         .to_string(),
     );
-    dispatcher.handle_line(
+    let sent = dispatcher.handle_line(
         &json!({
             "jsonrpc": "2.0",
             "id": "2",
@@ -2311,7 +2299,7 @@ fn runtime_permission_request_round_trips_over_server_request_stdio() {
         .to_string(),
     );
 
-    let request = wait_for_pending_permission(&mut dispatcher, &notifications);
+    let request = wait_for_pending_permission(&dispatcher, sent);
     assert_eq!(request["requestId"], "server-request-1");
     assert!(!request["permission"]["options"]
         .as_array()
@@ -2329,7 +2317,7 @@ fn runtime_permission_request_round_trips_over_server_request_stdio() {
             && value["params"]["payload"]["kind"] == "taskRequestsUpdated"
     }));
 
-    wait_for_protocol_task_status(&mut dispatcher, &notifications, "task-existing", "idle");
+    wait_for_protocol_task_status(&dispatcher, updates, "task-existing", "idle");
     drop(dispatcher);
     let store = open_store_after_dispatcher_drop(temp.path());
     let permission = store
@@ -2364,7 +2352,6 @@ fn runtime_permission_request_reject_option_persists_denied_decision() {
     }
     let state_root = StateRoot::resolve(temp.path()).expect("state root");
     let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     dispatcher.handle_line(&init_request("1", "client-1"));
     dispatcher.handle_line(
         &json!({
@@ -2380,7 +2367,7 @@ fn runtime_permission_request_reject_option_persists_denied_decision() {
         })
         .to_string(),
     );
-    dispatcher.handle_line(
+    let sent = dispatcher.handle_line(
         &json!({
             "jsonrpc": "2.0",
             "id": "2",
@@ -2393,14 +2380,14 @@ fn runtime_permission_request_reject_option_persists_denied_decision() {
         .to_string(),
     );
 
-    let request = wait_for_pending_permission(&mut dispatcher, &notifications);
+    let request = wait_for_pending_permission(&dispatcher, sent);
     let option_id = request["permission"]["options"][1]["optionId"]
         .as_str()
         .expect("reject option id")
         .to_string();
-    resolve_pending_permission(&mut dispatcher, &request, &option_id);
+    let updates = resolve_pending_permission(&mut dispatcher, &request, &option_id);
 
-    wait_for_protocol_task_status(&mut dispatcher, &notifications, "task-existing", "idle");
+    wait_for_protocol_task_status(&dispatcher, updates, "task-existing", "idle");
     drop(dispatcher);
     let store = open_store_after_dispatcher_drop(temp.path());
     let permission = store
@@ -3024,7 +3011,6 @@ fn task_discard_keeps_the_configured_project_after_its_last_task() {
         state_root,
         configured_projects,
     );
-    let notifications = dispatcher.take_task_updates().expect("task updates");
     let initialized = dispatcher.handle_line(&init_request("1", "client-1"));
     let project_snapshot = response(&initialized[0]);
     assert_eq!(
@@ -3048,10 +3034,7 @@ fn task_discard_keeps_the_configured_project_after_its_last_task() {
     );
 
     assert_eq!(responses.len(), 1);
-    let committed = notifications
-        .recv_timeout(crate::test_sync::WATCHDOG)
-        .expect("task discard notification");
-    assert!(dispatcher.handle_task_update(committed).is_empty());
+    assert_eq!(response(&responses[0])["id"], "2");
 }
 
 #[test]
@@ -3301,31 +3284,53 @@ fn event_payload_kind(line: &str, kind: &str) -> bool {
 /// Waits for the pending Permission to arrive as Task state. It never arrives as a server
 /// request (ADR-0086).
 fn wait_for_pending_permission(
-    dispatcher: &mut ProtocolEdgeStdioDispatcher,
-    notifications: &mpsc::Receiver<TaskUpdate>,
+    dispatcher: &ProtocolEdgeStdioDispatcher,
+    earlier: Vec<String>,
 ) -> Value {
+    wait_for_line(dispatcher, earlier, "a pending Permission", |line| {
+        let value = response(line);
+        assert_ne!(
+            value["method"], "permission/request",
+            "a Permission must not be sent as a server request"
+        );
+        let payload = &value["params"]["payload"];
+        if value["method"] != "app/event" || payload["kind"] != "taskRequestsUpdated" {
+            return None;
+        }
+        payload["requests"].as_array()?.first().cloned()
+    })
+}
+
+/// The reply to one request: discovery may queue frames on either side of it.
+fn reply_to(lines: &[String], id: &str) -> Value {
+    lines
+        .iter()
+        .map(|line| response(line))
+        .find(|line| line["id"] == id)
+        .unwrap()
+}
+
+/// Looks for a line in what was already flushed, and then in what is sent from here on.
+fn wait_for_line<T>(
+    dispatcher: &ProtocolEdgeStdioDispatcher,
+    earlier: Vec<String>,
+    what: &str,
+    mut find: impl FnMut(&String) -> Option<T>,
+) -> T {
     let deadline = Instant::now() + crate::test_sync::WATCHDOG;
-    while Instant::now() < deadline {
-        let notification = match notifications.recv_timeout(crate::test_sync::WATCHDOG) {
-            Ok(notification) => notification,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(error) => panic!("task update channel closed: {error}"),
-        };
-        for line in dispatcher.handle_task_update(notification) {
-            let value = response(&line);
-            assert_ne!(
-                value["method"], "permission/request",
-                "a Permission must not be sent as a server request"
-            );
-            let payload = &value["params"]["payload"];
-            if value["method"] == "app/event" && payload["kind"] == "taskRequestsUpdated" {
-                if let Some(request) = payload["requests"].as_array().and_then(|r| r.first()) {
-                    return request.clone();
-                }
-            }
+    let deliveries = dispatcher.gateway.delivery_signal();
+    let mut lines = earlier;
+    loop {
+        if let Some(found) = lines.iter().find_map(&mut find) {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{what} was not sent");
+        let seen = deliveries.generation();
+        lines = dispatcher.outbound().flush(|lines| lines);
+        if lines.is_empty() {
+            deliveries.wait_changed(seen, crate::test_sync::WATCHDOG);
         }
     }
-    panic!("no pending Permission reached the Task state");
 }
 
 fn resolve_pending_permission(
@@ -3348,31 +3353,20 @@ fn resolve_pending_permission(
 }
 
 fn wait_for_protocol_task_status(
-    dispatcher: &mut ProtocolEdgeStdioDispatcher,
-    notifications: &mpsc::Receiver<TaskUpdate>,
+    dispatcher: &ProtocolEdgeStdioDispatcher,
+    earlier: Vec<String>,
     task_id: &str,
     status: &str,
 ) {
-    let deadline = Instant::now() + crate::test_sync::WATCHDOG;
-    while Instant::now() < deadline {
-        let notification = match notifications.recv_timeout(crate::test_sync::WATCHDOG) {
-            Ok(notification) => notification,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(error) => panic!("task update channel closed: {error}"),
-        };
-        for line in dispatcher.handle_task_update(notification) {
-            let value = response(&line);
-            let payload = &value["params"]["payload"];
-            if value["method"] == "app/event"
-                && payload["kind"] == "taskChanged"
-                && payload["taskId"] == task_id
-                && payload["changes"]["task"]["status"] == status
-            {
-                return;
-            }
-        }
-    }
-    panic!("task {task_id} did not reach {status}");
+    wait_for_line(dispatcher, earlier, "the Task status", |line| {
+        let value = response(line);
+        let payload = &value["params"]["payload"];
+        let reached = value["method"] == "app/event"
+            && payload["kind"] == "taskChanged"
+            && payload["taskId"] == task_id
+            && payload["changes"]["task"]["status"] == status;
+        reached.then_some(())
+    });
 }
 
 #[test]

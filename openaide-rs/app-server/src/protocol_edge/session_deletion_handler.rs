@@ -36,9 +36,6 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        if let NativeSessionDeleteResult::Deleted { project_id, .. } = &result {
-            self.navigation.mark_project(project_id.clone());
-        }
-        self.result(connection_id, id, meta, result)
+        self.result::<NativeSessionDeleteResult>(connection_id, id, meta, result)
     }
 }

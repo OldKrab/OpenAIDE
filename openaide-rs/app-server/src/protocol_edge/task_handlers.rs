@@ -18,12 +18,11 @@ use serde_json::Value;
 
 use crate::client_lifecycle::{AppServerTime, ConnectionId};
 
-use super::{responses, GatewayEventDelivery, GatewayOutcome, GatewayResponse, RpcGateway};
+use super::{responses, GatewayOutcome, RpcGateway};
 
 mod archive_older;
 mod chat_image;
 mod navigation_search;
-pub(super) mod publication;
 
 impl RpcGateway {
     pub(super) fn handle_task_acquire_in_worktree(
@@ -686,7 +685,7 @@ impl RpcGateway {
         id: String,
         params: Value,
         meta: RequestMeta,
-        now: AppServerTime,
+        _now: AppServerTime,
     ) -> GatewayOutcome {
         let params = match serde_json::from_value::<TaskReleaseParams>(params) {
             Ok(params) => params,
@@ -708,7 +707,8 @@ impl RpcGateway {
         let scope = openaide_app_server_protocol::state::SubscriptionScope::Task {
             task_id: task_id.clone(),
         };
-        self.state_stream.unsubscribe(&client, scope, now);
+        self.dispatcher
+            .unsubscribe(&client.client_instance_id, &scope);
         self.result::<TaskReleaseResult>(connection_id, id, meta, TaskReleaseResult { task_id })
     }
 
@@ -765,32 +765,5 @@ impl RpcGateway {
             Err(error) => return self.error(connection_id, id, meta, error),
         };
         self.result::<TaskRestoreResult>(connection_id, id, meta, TaskRestoreResult { change })
-    }
-
-    pub(super) fn result_with_events<T: serde::Serialize>(
-        &self,
-        connection_id: ConnectionId,
-        id: String,
-        meta: RequestMeta,
-        result: T,
-        events: Vec<GatewayEventDelivery>,
-    ) -> GatewayOutcome {
-        GatewayOutcome::Respond {
-            connection_id,
-            id,
-            response: GatewayResponse::Result(
-                serde_json::to_value(
-                    openaide_app_server_protocol::envelopes::ResponseEnvelope::new(
-                        result,
-                        openaide_app_server_protocol::envelopes::ResponseMeta {
-                            client_request_id: meta.client_request_id,
-                        },
-                    ),
-                )
-                .expect("protocol response should serialize"),
-            ),
-            events,
-            server_requests: Vec::new(),
-        }
     }
 }

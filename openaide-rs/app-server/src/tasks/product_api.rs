@@ -215,8 +215,10 @@ impl TaskProductApi {
         let agent_gateway = AgentGateway::new(agent_runtime.clone());
         let attachments = AttachmentRuntime::new();
         let agent_registry = agent_registry.into();
-        let native_catalog =
-            crate::native_sessions::catalog::NativeSessionCatalog::open(store.clone())?;
+        let native_catalog = crate::native_sessions::catalog::NativeSessionCatalog::open_for(
+            store.clone(),
+            notifier.dispatcher(),
+        )?;
         let session_operations = crate::tasks::task_operation::TaskOperationCoordinator::default();
         let turn_runner = TurnRunner::new_with_server_requests(
             mutations.clone(),
@@ -305,6 +307,7 @@ impl TaskProductApi {
         Arc::new(self.history_sync.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn native_session_catalog(
         &self,
     ) -> crate::native_sessions::catalog::NativeSessionCatalog {
