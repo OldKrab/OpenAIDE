@@ -1,3 +1,4 @@
+use super::off_lock::{Request, Step};
 use super::{responses, RpcGateway};
 use crate::{client_lifecycle::ConnectionId, logging};
 use openaide_app_server_protocol::{
@@ -10,8 +11,8 @@ use openaide_app_server_protocol::{
 use serde_json::Value;
 use std::{path::PathBuf, time::Instant};
 
-pub(super) struct PreparedProjectFiles {
-    pub owner: ClientInstanceId,
+struct PreparedProjectFiles {
+    owner: ClientInstanceId,
     root: PathBuf,
     params: ProjectFilesParams,
     method: String,
@@ -19,7 +20,7 @@ pub(super) struct PreparedProjectFiles {
     workspace_kind: &'static str,
 }
 impl PreparedProjectFiles {
-    pub fn run(&self, id: &str, meta: &RequestMeta) -> ProjectFilesResult {
+    fn run(&self, id: &str, meta: &RequestMeta) -> ProjectFilesResult {
         let started = Instant::now();
         logging::info(
             "project_files_started",
@@ -40,7 +41,19 @@ impl PreparedProjectFiles {
     }
 }
 impl RpcGateway {
-    pub(super) fn prepare_project_files(
+    /// Authorizes the root, then reads the files without the protocol lock.
+    pub(super) fn handle_project_files(&self, request: Request, params: Value) -> Step {
+        match self.prepare_project_files(&request.connection_id, &request.method, params) {
+            Ok(read) => {
+                let (id, meta) = (request.id.clone(), request.meta.clone());
+                let work = move |_: &_| Ok(read.run(&id, &meta));
+                Step::Outside(self.outside_prepared(request, work, |_, _, _| ()))
+            }
+            Err(error) => Step::Done(request.reply::<()>(Err(error))),
+        }
+    }
+
+    fn prepare_project_files(
         &self,
         connection: &ConnectionId,
         method: &str,

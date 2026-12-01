@@ -77,6 +77,7 @@ mod global_state;
 mod native_session;
 mod navigation_publication;
 mod navigation_search;
+mod off_lock;
 mod outbound_order;
 mod replacement_impact;
 mod task_subscription;

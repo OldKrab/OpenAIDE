@@ -19,22 +19,22 @@ pub mod local_http;
 mod messages;
 mod navigation_handlers;
 mod notification_handlers;
+mod off_lock;
 pub(crate) mod outbox;
 mod project_handlers;
 pub(crate) mod reliable_session;
+mod request_log;
 pub(crate) mod responses;
 mod routing;
 mod server_request_handlers;
-mod session_deletion_handler;
 mod settings_handlers;
 mod shared_gateway;
 mod shell_handlers;
 pub mod stdio;
-mod support_handlers;
 mod task_attention_handlers;
-mod task_config_handlers;
 mod task_handlers;
 mod terminal_handlers;
+mod waiting_requests;
 mod worktree_handlers;
 
 pub use delivery_signal::DeliverySignal;
@@ -42,11 +42,10 @@ pub use messages::{GatewayOutcome, GatewayResponse, InboundProtocolMessage};
 pub use shared_gateway::SharedRpcGateway;
 
 use openaide_app_server_protocol::envelopes::RequestMeta;
-use openaide_app_server_protocol::methods::{
-    CLIENT_INITIALIZE, STATE_SUBSCRIBE, STATE_UNSUBSCRIBE,
-};
+use openaide_app_server_protocol::methods::{CLIENT_INITIALIZE, STATE_UNSUBSCRIBE};
 use openaide_app_server_protocol::state::{
     StateSubscribeParams, StateSubscribeResult, StateUnsubscribeParams, StateUnsubscribeResult,
+    SubscriptionSnapshot,
 };
 use serde_json::Value;
 
@@ -77,6 +76,8 @@ use crate::tasks::product_api::{
     TaskAcquireWorkflow, TaskAdoptNativeSessionWorkflow, TaskArchiveWorkflow, TaskCancelWorkflow,
     TaskHistoryWorkflow, TaskSendWorkflow,
 };
+
+use self::off_lock::{Request, Step};
 
 pub struct RpcGateway {
     pub(crate) client_hub: ClientHub,
@@ -430,45 +431,38 @@ impl RpcGateway {
         outcome.completing(opening)
     }
 
-    fn handle_subscribe(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
+    /// Opens a watch. The state is read without the protocol lock: from `open_watch` on, the
+    /// dispatcher puts this watch's changes aside until the reply is queued.
+    fn handle_subscribe(&mut self, request: Request, params: Value) -> Step {
         let params = match serde_json::from_value::<StateSubscribeParams>(params) {
             Ok(params) => params,
             Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
+                return Step::Done(request.reply::<()>(Err(responses::invalid_params(error))))
             }
         };
-        let Some(ctx) = self.client_hub.context_for_connection(&connection_id) else {
-            return self.error(
-                connection_id,
-                id,
-                meta,
-                responses::not_initialized(STATE_SUBSCRIBE.to_string()),
-            );
-        };
+        let client = self
+            .client_hub
+            .context_for_connection(&request.connection_id)
+            .expect("routing admits only initialized clients");
         let opening = self
             .dispatcher
-            .open_watch(&ctx.client_instance_id, &params.scope);
-        let snapshot = self
-            .snapshots
-            .snapshot(&ctx, &params.scope, params.known_version);
-        let outcome = match snapshot {
-            Ok(mut snapshot) => {
-                self.add_pending_to_subscription_snapshot(&mut snapshot);
-                let result = StateSubscribeResult {
-                    scope: params.scope,
-                    snapshot,
-                };
-                self.result::<StateSubscribeResult>(connection_id, id, meta, result)
+            .open_watch(&client.client_instance_id, &params.scope);
+        let snapshots = self.snapshots.clone();
+        let server_requests = self.server_requests.clone();
+        let read = move |_: &_| {
+            let mut snapshot = snapshots.snapshot(&client, &params.scope, params.known_version)?;
+            if let SubscriptionSnapshot::Task { task, .. } = &mut snapshot {
+                task.pending_requests = server_requests.pending_for_task(&task.task.task_id);
             }
-            Err(error) => self.error(connection_id, id, meta, error),
+            Ok(StateSubscribeResult {
+                scope: params.scope,
+                snapshot,
+            })
         };
-        outcome.completing(opening)
+        Step::Outside(
+            self.outside_prepared(request, read, |_, _, _| ())
+                .completing(&self.dispatcher, opening),
+        )
     }
 
     fn handle_unsubscribe(

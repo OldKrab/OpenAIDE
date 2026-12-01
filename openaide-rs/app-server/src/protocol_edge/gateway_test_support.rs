@@ -6,6 +6,7 @@ use openaide_app_server_protocol::ids::ClientInstanceId;
 use crate::client_lifecycle::{AppServerTime, ConnectionId};
 use crate::task_events::TaskUpdate;
 
+use super::off_lock::Step;
 use super::{GatewayOutcome, InboundProtocolMessage, RpcGateway};
 
 /// One event in a client's outbox.
@@ -24,7 +25,10 @@ impl RpcGateway {
         message: InboundProtocolMessage,
         now: AppServerTime,
     ) -> GatewayOutcome {
-        let outcome = self.run_inbound(connection_id, message, now);
+        let outcome = match self.begin_inbound(connection_id, message, now) {
+            Step::Done(outcome) => outcome,
+            Step::Outside(outside) => self.finish(outside.run()).0,
+        };
         self.dispatcher.end_opening_without_reply(outcome)
     }
 

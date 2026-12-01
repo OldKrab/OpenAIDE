@@ -17,22 +17,21 @@ pub(super) fn run_stdio(mut dispatcher: ProtocolEdgeStdioDispatcher) {
     let agent_status_updates = dispatcher.take_agent_status_updates();
     let host_requests = dispatcher.take_host_requests();
     let outbound = dispatcher.outbound();
-    let dispatcher = Arc::new(Mutex::new(dispatcher));
     let stdin = io::stdin();
     let stdout = Arc::new(Mutex::new(io::stdout()));
     if let Some(worktree_updates) = worktree_updates {
-        let dispatcher = dispatcher.clone();
+        let gateway = dispatcher.shared_gateway();
         thread::spawn(move || {
             for repository in worktree_updates {
-                lock(&dispatcher).publish_worktree_update(repository);
+                gateway.publish_worktree_repository_update(repository);
             }
         });
     }
     if let Some(agent_status_updates) = agent_status_updates {
-        let dispatcher = dispatcher.clone();
+        let gateway = dispatcher.shared_gateway();
         thread::spawn(move || {
             for _ in agent_status_updates {
-                lock(&dispatcher).publish_agent_status_update();
+                gateway.publish_agent_status_update();
             }
         });
     }
@@ -72,7 +71,7 @@ pub(super) fn run_stdio(mut dispatcher: ProtocolEdgeStdioDispatcher) {
         }
         // Read-only requests run beside this loop so a slow one cannot hold up the lines
         // behind it; see `concurrent_reads` for why wire order still holds.
-        let claimed = lock(&dispatcher).claim_concurrent_read(&line);
+        let claimed = dispatcher.claim_concurrent_read(&line);
         if let Some(read) = claimed {
             let outbound = outbound.clone();
             let stdout = stdout.clone();
@@ -81,20 +80,12 @@ pub(super) fn run_stdio(mut dispatcher: ProtocolEdgeStdioDispatcher) {
             });
             continue;
         }
-        lock(&dispatcher).dispatch_line(&line);
+        dispatcher.dispatch_line(&line);
         if !outbound.flush(|lines| write_lines(&stdout, lines)) {
             return;
         }
     }
     openaide_app_server::logging::info("protocol_edge_app_server_stopped", serde_json::json!({}));
-}
-
-fn lock(
-    dispatcher: &Mutex<ProtocolEdgeStdioDispatcher>,
-) -> std::sync::MutexGuard<'_, ProtocolEdgeStdioDispatcher> {
-    dispatcher
-        .lock()
-        .expect("protocol edge dispatcher lock poisoned")
 }
 
 /// Writes lines to stdout. False once stdout is closed, which ends the writer.

@@ -2263,6 +2263,58 @@ fn a_mutation_queues_the_changed_rows_navigation_frame_before_its_reply() {
 }
 
 #[test]
+fn a_rename_sends_the_header_then_the_sidebar_row_then_the_reply() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    {
+        let store = Store::open(temp.path().to_path_buf()).unwrap();
+        store
+            .write_task(&navigable_task_record("task-existing"))
+            .unwrap();
+    }
+    let state_root = StateRoot::resolve(temp.path()).expect("state root");
+    let mut dispatcher = ProtocolEdgeStdioDispatcher::new_for_test(state_root);
+    dispatcher.handle_line(&init_request("1", "client-1"));
+    let send = |dispatcher: &mut ProtocolEdgeStdioDispatcher, id, method, params| {
+        let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        dispatcher.handle_line(&line.to_string())
+    };
+    send(
+        &mut dispatcher,
+        "subscribe-task",
+        STATE_SUBSCRIBE,
+        json!({ "scope": { "kind": "task", "taskId": "task-existing" } }),
+    );
+    dispatcher.handle_line(&navigation_subscribe_line(
+        "subscribe-navigation",
+        openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
+    ));
+    dispatcher.outbound().flush(|lines| lines);
+
+    let lines = send(
+        &mut dispatcher,
+        "rename",
+        openaide_app_server_protocol::methods::TASK_SET_TITLE,
+        json!({ "taskId": "task-existing", "title": { "kind": "user", "value": "Renamed" } }),
+    );
+
+    // Discovery may add frames of its own anywhere, so the three are found by what they carry.
+    let at = |what: &str, found: &dyn Fn(&String) -> bool| {
+        lines
+            .iter()
+            .position(found)
+            .unwrap_or_else(|| panic!("no {what} in {lines:#?}"))
+    };
+    let header = at("header", &|line| {
+        event_payload_kind(line, "taskChanged") && line.contains("Renamed")
+    });
+    let row = at("row", &|line| {
+        event_payload_kind(line, "navigationFrame") && line.contains("Renamed")
+    });
+    let reply = at("reply", &|line| response(line)["id"] == "rename");
+    assert!(header < row && row < reply, "{header} {row} {reply}");
+}
+
+#[test]
 fn runtime_permission_request_round_trips_over_server_request_stdio() {
     let temp = tempfile::TempDir::new().expect("temp dir");
     {
@@ -3392,14 +3444,16 @@ fn stdio_writes_a_reply_and_a_later_publication_in_publish_order() {
         &json!({ "jsonrpc": "2.0", "id": "3", "method": CLIENT_HEARTBEAT, "params": {} })
             .to_string(),
     );
-    dispatcher.publish_worktree_update(
-        serde_json::from_value(json!({
-            "repositoryId": "repo-new",
-            "revision": 1,
-            "worktrees": [],
-        }))
-        .unwrap(),
-    );
+    dispatcher
+        .shared_gateway()
+        .publish_worktree_repository_update(
+            serde_json::from_value(json!({
+                "repositoryId": "repo-new",
+                "revision": 1,
+                "worktrees": [],
+            }))
+            .unwrap(),
+        );
     let lines = dispatcher.outbound().flush(|lines| lines);
 
     assert_eq!(lines.len(), 2, "{lines:?}");

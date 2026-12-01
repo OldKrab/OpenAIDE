@@ -8,7 +8,6 @@ use openaide_app_server_protocol::server_requests::{
 };
 #[cfg(test)]
 use openaide_app_server_protocol::snapshot::PendingRequestScope;
-use openaide_app_server_protocol::snapshot::TaskSnapshot;
 
 use crate::app_lifecycle::{
     LifecycleState, ShutdownCause, ShutdownCompletion, ShutdownRequestOutcome,
@@ -351,22 +350,6 @@ impl RpcGateway {
             };
         }
         GatewayOutcome::Noop
-    }
-
-    pub(super) fn add_pending_to_subscription_snapshot(
-        &self,
-        snapshot: &mut openaide_app_server_protocol::state::SubscriptionSnapshot,
-    ) {
-        use openaide_app_server_protocol::state::SubscriptionSnapshot;
-        let SubscriptionSnapshot::Task { task, .. } = snapshot else {
-            return;
-        };
-        *task = self.task_with_pending_requests(task.clone());
-    }
-
-    pub(super) fn task_with_pending_requests(&self, mut task: TaskSnapshot) -> TaskSnapshot {
-        task.pending_requests = self.server_requests.pending_for_task(&task.task.task_id);
-        task
     }
 
     /// Answers a pending request for `context`'s client after the authorization rule

@@ -193,6 +193,87 @@ fn unknown_deletion_retains_history_and_blocks_work_until_explicit_retry() {
     );
 }
 
+#[test]
+fn other_sessions_work_while_the_agent_deletes_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().join("state")).unwrap();
+    for task_id in ["deleted", "renamed", "archived"] {
+        let mut task = task_record(task_id, temp.path().join(task_id).to_str().unwrap());
+        task.agent_session_id = Some(format!("native-{task_id}"));
+        store.write_task(&task).unwrap();
+    }
+    let agent = Arc::new(DeletionAgent::default());
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        agent.clone(),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    let client = ClientInstanceId::from("client-a");
+    let (others, other_client) = (api.clone(), client.clone());
+    *agent.while_deleting.lock().unwrap() = Some(Box::new(move || {
+        drop(
+            others
+                .native_adoption
+                .try_lock()
+                .expect("the lock of every session is free while the Agent answers"),
+        );
+        let passive = others.session_operations.begin_passive("deleted");
+        assert!(others
+            .session_operations
+            .try_serialize_passive(&passive, || ())
+            .is_none());
+        others
+            .set_title_for_client(
+                &other_client,
+                TaskSetTitleParams {
+                    task_id: TaskId::from("renamed"),
+                    title: TaskTitleSelection::User {
+                        value: "Renamed meanwhile".into(),
+                    },
+                },
+            )
+            .unwrap();
+        others
+            .archive_for_client(
+                &other_client,
+                TaskArchiveParams {
+                    task_id: TaskId::from("archived"),
+                },
+            )
+            .unwrap();
+        assert!(others
+            .require_session_not_deleting(&crate::native_sessions::catalog::NativeSessionRef::new(
+                "codex",
+                "native-deleted"
+            ))
+            .is_err());
+    }));
+
+    let result = api
+        .delete_native_session_for_test(&client, delete_params("deleted", Some(false)))
+        .unwrap();
+
+    assert!(matches!(result, NativeSessionDeleteResult::Deleted { .. }));
+    assert!(agent.while_deleting.lock().unwrap().is_none());
+    assert_eq!(
+        store.read_task("archived").unwrap().lifecycle,
+        TaskLifecycle::Archived
+    );
+    assert_eq!(
+        store
+            .read_task("renamed")
+            .unwrap()
+            .title
+            .effective()
+            .map(|title| title.value().to_string())
+            .as_deref(),
+        Some("Renamed meanwhile")
+    );
+}
+
 fn delete_params(task_id: &str, active: Option<bool>) -> NativeSessionDeleteParams {
     NativeSessionDeleteParams {
         target: NativeSessionDeleteTarget::Task {
@@ -213,6 +294,8 @@ struct DeletionAgent {
     failure: Mutex<Option<RuntimeError>>,
     unsupported: bool,
     probes: AtomicUsize,
+    /// Runs while the Agent has the Delete and hasn't answered it.
+    while_deleting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl AgentRuntime for DeletionAgent {
@@ -252,6 +335,10 @@ impl AgentRuntime for DeletionAgent {
             );
         }
         self.deleted.lock().unwrap().push(request.session_id);
+        let while_deleting = self.while_deleting.lock().unwrap().take();
+        if let Some(while_deleting) = while_deleting {
+            while_deleting();
+        }
         self.failure.lock().unwrap().clone().map_or(Ok(()), Err)
     }
     fn start_session(&self, _request: AgentSessionStart) -> Result<AgentSession, RuntimeError> {

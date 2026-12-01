@@ -79,6 +79,12 @@ impl Dispatcher {
         }
     }
 
+    /// Ends an opening that will get no reply, because the work that reads its state panicked.
+    pub(crate) fn abandon_opening(&self, opening: &Opening) {
+        self.end_opening(&mut self.state(), opening, false);
+        self.deliveries.notify();
+    }
+
     /// Sends one client what changed for it in the global state.
     pub(crate) fn sync(&self, client: &ClientInstanceId, sync: SyncNotification) {
         let state = self.state();

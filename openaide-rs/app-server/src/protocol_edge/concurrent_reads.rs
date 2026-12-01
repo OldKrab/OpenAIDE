@@ -31,8 +31,8 @@ use serde_json::json;
 
 use super::stdio::wire::{WireRequest, WireRequestId};
 
-/// Requests that are read-only and already run outside the protocol lock
-/// (`SharedRpcGateway::handle_with_completion_clock`), so running them beside the ordered
+/// Requests that are read-only and already run outside the protocol lock (`off_lock`), so
+/// running them beside the ordered
 /// dispatch cannot widen lock contention.
 pub(crate) fn is_concurrent_read(method: &str) -> bool {
     matches!(

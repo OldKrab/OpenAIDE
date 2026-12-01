@@ -8,12 +8,6 @@ use crate::protocol::host::HostRequest;
 use crate::tasks::product_api::ResolvedSentFile;
 use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
-use openaide_app_server_protocol::methods::{
-    AGENT_AUTHENTICATE, AGENT_LOGOUT, FILE_VIEWER_CHANGES, FILE_VIEWER_DIFF,
-    FILE_VIEWER_EXISTING_FILES, FILE_VIEWER_LIST_DIRECTORY, FILE_VIEWER_OPEN,
-    FILE_VIEWER_OPEN_FROM_HANDLE, FILE_VIEWER_REFRESH, FILE_VIEWER_SEARCH,
-    TASK_ADOPT_NATIVE_SESSION, TASK_IMAGE, TASK_NAVIGATION_SEARCH, TASK_RELOAD_NATIVE_SESSION,
-};
 use openaide_app_server_protocol::server_requests::SHELL_OPEN_EXTERNAL;
 use serde_json::{json, Value};
 
@@ -28,7 +22,9 @@ use crate::shell_file_handles::ShellFileRevealTarget;
 use crate::tasks::product_api::NativeCatalogRefreshRequester;
 use openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot;
 
+use super::off_lock::Step;
 use super::outbox::{OutboundMessage, ProtocolExchange, ReplyRoute};
+use super::request_log::{OffLock, RequestLog};
 use super::stdio::wire::InboundRejection;
 use super::{
     AppServerProbeFacts, DeliverySignal, GatewayOutcome, InboundProtocolMessage, RpcGateway,
@@ -38,11 +34,6 @@ use super::{
 /// every request and publication on this gateway is serialized behind one mutex.
 const SLOW_LOCK_WAIT: Duration = Duration::from_millis(100);
 
-mod lock_free;
-mod native_session;
-mod navigation_search;
-mod relay;
-mod task_image;
 mod uploads;
 
 #[cfg(test)]
@@ -262,93 +253,39 @@ impl SharedRpcGateway {
                 hook(method);
             }
         }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. }
-            if matches!(method.as_str(), FILE_VIEWER_LIST_DIRECTORY | FILE_VIEWER_SEARCH | FILE_VIEWER_EXISTING_FILES | FILE_VIEWER_CHANGES | FILE_VIEWER_DIFF))
-        {
-            return self.handle_project_files_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. }
-            if matches!(method.as_str(), FILE_VIEWER_OPEN | FILE_VIEWER_OPEN_FROM_HANDLE | FILE_VIEWER_REFRESH))
-        {
-            return self.handle_file_viewer_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if super::device_handlers::is_relay_method(method))
-        {
-            return self.handle_relay_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == TASK_IMAGE)
-        {
-            return self.handle_task_image_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. }
-            if matches!(method.as_str(), TASK_ADOPT_NATIVE_SESSION | TASK_RELOAD_NATIVE_SESSION))
-        {
-            return self.handle_native_session_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == TASK_NAVIGATION_SEARCH)
-        {
-            return self.handle_navigation_search_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == AGENT_AUTHENTICATE)
-        {
-            return self.handle_agent_authenticate_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == AGENT_LOGOUT)
-        {
-            return self.handle_agent_logout_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
         let wait_started_at = Instant::now();
         let mut gateway = self.lock();
         self.log_slow_client_lock_wait(&connection_id, &message, wait_started_at.elapsed());
-        let outcome = gateway.run_inbound(connection_id.clone(), message, now);
-        // An authenticated request that completes after a long Agent operation is fresh
-        // client-liveness evidence. Renew before releasing the protocol lock so the expiry
-        // worker cannot invalidate the client between completion and the next heartbeat.
-        // Attachment leases deliberately remain tied to request-start transport activity;
-        // completion must not revive handles already abandoned during the long request.
-        gateway
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
+        let log = RequestLog::start(&connection_id, &message);
+        let outside = match gateway.begin_inbound(connection_id.clone(), message, now) {
+            Step::Outside(outside) => outside,
+            Step::Done(outcome) => {
+                gateway.renew_after_completion(&connection_id, completion_clock());
+                if let Some(log) = log {
+                    log.complete(&outcome, None);
+                }
+                return (gateway, outcome);
+            }
+        };
+        drop(gateway);
+        let returned = outside.run();
+        let ran_for = returned.outside_for;
+        let wait_started_at = Instant::now();
+        let mut gateway = self.lock();
+        let lock_wait = wait_started_at.elapsed();
+        self.log_slow_lock_wait(&connection_id, "request_return", None, lock_wait);
+        let (outcome, client_still_connected) = gateway.finish(returned);
+        if client_still_connected {
+            gateway.renew_after_completion(&connection_id, completion_clock());
+        }
+        if let Some(log) = log {
+            let off_lock = OffLock {
+                ran_for,
+                lock_wait,
+                client_still_connected,
+            };
+            log.complete(&outcome, Some(off_lock));
+        }
         (gateway, outcome)
     }
 
@@ -653,6 +590,22 @@ impl SharedRpcGateway {
         task_id: &TaskId,
     ) -> Vec<openaide_app_server_protocol::snapshot::PendingRequestSnapshot> {
         self.lock().server_requests.pending_for_task(task_id)
+    }
+}
+
+impl RpcGateway {
+    /// An authenticated request that completes after a long Agent operation is fresh
+    /// client-liveness evidence. It is recorded before the protocol lock is released, so the
+    /// expiry worker cannot invalidate the client between completion and the next heartbeat.
+    /// Attachment leases deliberately remain tied to request-start transport activity;
+    /// completion must not revive handles already abandoned during the long request.
+    fn renew_after_completion(
+        &mut self,
+        connection_id: &ConnectionId,
+        completed_at: AppServerTime,
+    ) {
+        self.client_hub
+            .observe_connection_activity(connection_id, completed_at);
     }
 }
 

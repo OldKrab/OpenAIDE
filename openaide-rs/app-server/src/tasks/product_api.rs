@@ -673,12 +673,7 @@ impl TaskReleaseWorkflow for TaskProductApi {
                 )
             });
         if let Some(task) = leased {
-            self.release_task(
-                client_instance_id,
-                TaskReleaseParams {
-                    task_id: task.task_id.into(),
-                },
-            )?;
+            self.release_expired_lease(client_instance_id, &task.task_id.into())?;
         }
         Ok(())
     }

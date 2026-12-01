@@ -1,177 +1,159 @@
 use openaide_app_server_protocol::agent::{
-    AgentAuthenticateParams, AgentAuthenticateResult, AgentCancelAuthenticateParams,
-    AgentCancelAuthenticateResult, AgentCreateCustomParams, AgentCreateCustomResult,
-    AgentDeleteCustomParams, AgentDeleteCustomResult, AgentListSessionsParams,
-    AgentListSessionsResult, AgentLogoutParams, AgentLogoutResult, AgentProbeParams,
-    AgentProbeResult, AgentRefreshAccountLimitsParams, AgentRefreshAccountLimitsResult,
-    AgentReplaceCustomParams, AgentReplaceCustomResult, AgentSetEnabledParams,
-    AgentSetEnabledResult, AgentSettingsDetailsParams, AgentSettingsDetailsResult,
-    AgentUpdateCustomMetadataParams, AgentUpdateCustomMetadataResult,
+    AgentAuthenticateParams, AgentCancelAuthenticateParams, AgentCancelAuthenticateResult,
+    AgentCreateCustomParams, AgentCreateCustomResult, AgentDeleteCustomParams,
+    AgentDeleteCustomResult, AgentReplaceCustomParams, AgentReplaceCustomResult,
+    AgentSetEnabledParams, AgentSettingsDetailsParams, AgentSettingsDetailsResult,
+    AgentUpdateCustomMetadataParams,
 };
 use openaide_app_server_protocol::envelopes::RequestMeta;
+use openaide_app_server_protocol::errors::ProtocolError;
+use openaide_app_server_protocol::ids::ClientInstanceId;
+use openaide_app_server_protocol::methods::{
+    AGENT_AUTHENTICATE, AGENT_LIST_SESSIONS, AGENT_LOGOUT, AGENT_PROBE,
+    AGENT_REFRESH_ACCOUNT_LIMITS, AGENT_SET_ENABLED, AGENT_UPDATE_CUSTOM_METADATA,
+};
 use openaide_app_server_protocol::task::{
-    NativeSessionArchiveParams, NativeSessionArchiveResult, NativeSessionForkParams,
-    NativeSessionForkResult, NativeSessionRestoreParams, NativeSessionRestoreResult,
-    NativeSessionSetPinnedParams, NativeSessionSetPinnedResult, NativeSessionSetTitleParams,
-    NativeSessionSetTitleResult, TaskNavigationRefreshParams, TaskNavigationRefreshResult,
+    TaskNavigationRefreshParams, TaskNavigationRefreshResult,
 };
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::Instant;
 
-use crate::agent::product_api::AgentAuthenticateWorkflow;
-use crate::client_lifecycle::{AppServerTime, ConnectionId};
+use crate::client_lifecycle::{ConnectionId, Delivery};
 use crate::global_state::GlobalAreas;
-use openaide_app_server_protocol::errors::ProtocolError;
-use openaide_app_server_protocol::methods::{AGENT_AUTHENTICATE, AGENT_LOGOUT};
-use std::sync::Arc;
+use crate::tasks::product_api::TaskReleaseWorkflow;
 
+use super::off_lock::{Request, Step};
+use super::waiting_requests::Claim;
 use super::{responses, GatewayOutcome, RpcGateway};
 
 impl RpcGateway {
-    pub(super) fn handle_native_session_set_title(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<NativeSessionSetTitleParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
+    /// The Agent requests that wait for an Agent process, so they run without the protocol lock.
+    pub(super) fn waiting_agent_request(&mut self, request: Request, params: Value) -> Claim {
+        Claim::Break(match request.method.as_str() {
+            AGENT_PROBE => {
+                let probe = self.agent_probe.clone();
+                self.agent_change(request, params, move |params| probe.probe(params))
             }
-        };
-        let mutation = match self.task_archive.set_native_session_title(params) {
-            Ok(mutation) => mutation,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<NativeSessionSetTitleResult>(
-            connection_id,
-            id,
-            meta,
-            NativeSessionSetTitleResult {
-                session: mutation.session,
-            },
+            AGENT_AUTHENTICATE => {
+                // Both reach back to the client that asked, over the connection it asked on.
+                let secrets = self.client_secret_resolver(&request.connection_id);
+                let terminal = self.client_auth_terminal(&request.connection_id);
+                let authenticate = self.agent_authenticate.clone();
+                self.agent_change(request, params, move |params: AgentAuthenticateParams| {
+                    let secrets = secrets.filter(|_| !params.secret_env.is_empty());
+                    authenticate.authenticate_with_client(params, secrets, terminal)
+                })
+            }
+            AGENT_LOGOUT => {
+                let authenticate = self.agent_authenticate.clone();
+                self.agent_change(request, params, move |params| authenticate.logout(params))
+            }
+            AGENT_SET_ENABLED => {
+                let catalog = self.agent_catalog_mutations.clone();
+                let release = self.task_release.clone();
+                self.agent_change(request, params, move |params: AgentSetEnabledParams| {
+                    let disabled = (!params.enabled).then(|| params.agent_id.clone());
+                    let result = catalog.set_enabled(params)?;
+                    if let Some(agent_id) = disabled {
+                        dispose_prepared_tasks(release, agent_id.as_str(), AGENT_SET_ENABLED);
+                    }
+                    Ok(result)
+                })
+            }
+            AGENT_UPDATE_CUSTOM_METADATA => {
+                let catalog = self.agent_catalog_mutations.clone();
+                let release = self.task_release.clone();
+                self.agent_change(
+                    request,
+                    params,
+                    move |params: AgentUpdateCustomMetadataParams| {
+                        let disabled = (!params.enabled).then(|| params.agent_id.clone());
+                        let result = catalog.update_custom_metadata(params)?;
+                        if let Some(agent_id) = disabled {
+                            let operation = AGENT_UPDATE_CUSTOM_METADATA;
+                            dispose_prepared_tasks(release, agent_id.as_str(), operation);
+                        }
+                        Ok(result)
+                    },
+                )
+            }
+            AGENT_REFRESH_ACCOUNT_LIMITS => {
+                let authenticate = self.agent_authenticate.clone();
+                self.outside(request, params, move |_, params| {
+                    authenticate.refresh_account_limits(params)
+                })
+            }
+            AGENT_LIST_SESSIONS => {
+                let sessions = self.agent_list_sessions.clone();
+                self.outside(request, params, move |_, params| {
+                    sessions.list_agent_sessions(params)
+                })
+            }
+            _ => return Claim::Continue((request, params)),
+        })
+    }
+
+    /// A request that may have changed an Agent, which every client's Agent list shows.
+    fn agent_change<P, R>(
+        &self,
+        request: Request,
+        params: Value,
+        change: impl FnOnce(P) -> Result<R, ProtocolError> + 'static,
+    ) -> Step
+    where
+        P: serde::de::DeserializeOwned + 'static,
+        R: serde::Serialize + 'static,
+    {
+        self.outside_then(
+            request,
+            params,
+            move |_, params| change(params),
+            |gateway, _, _| gateway.publish_agent_collection_update(),
         )
     }
 
-    pub(super) fn handle_native_session_set_pinned(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<NativeSessionSetPinnedParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
-            }
-        };
-        let mutation = match self.task_archive.set_native_session_pinned(params) {
-            Ok(mutation) => mutation,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<NativeSessionSetPinnedResult>(
-            connection_id,
-            id,
-            meta,
-            NativeSessionSetPinnedResult {
-                session: mutation.session,
-            },
-        )
+    /// Asks the client for secrets an Agent needs to sign in. Only a Local HTTP client can answer.
+    fn client_secret_resolver(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Option<Arc<dyn crate::agent::AgentSecretResolver>> {
+        let (client, delivery) = self.local_http_client(connection_id)?;
+        Some(Arc::new(crate::agent::ClientSecretResolver::new(
+            self.server_requests.clone(),
+            client,
+            delivery,
+        )))
     }
 
-    pub(super) fn handle_native_session_archive(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<NativeSessionArchiveParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
-            }
-        };
-        let mutation = match self.task_archive.archive_native_session(params) {
-            Ok(mutation) => mutation,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<NativeSessionArchiveResult>(
-            connection_id,
-            id,
-            meta,
-            NativeSessionArchiveResult {
-                reference: mutation.reference,
-                archived: mutation.archived,
-            },
-        )
+    /// Runs an Agent's terminal sign-in in the client's terminal.
+    fn client_auth_terminal(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Option<Arc<dyn crate::agent::auth_terminal::AuthTerminalRunner>> {
+        let (client, delivery) = self.local_http_client(connection_id)?;
+        Some(Arc::new(
+            crate::agent::auth_terminal::ClientAuthTerminal::new(
+                self.server_requests.clone(),
+                client,
+                delivery,
+            ),
+        ))
     }
 
-    pub(super) fn handle_native_session_restore(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<NativeSessionRestoreParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
-            }
-        };
-        let mutation = match self.task_archive.restore_native_session(params) {
-            Ok(mutation) => mutation,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<NativeSessionRestoreResult>(
-            connection_id,
-            id,
-            meta,
-            NativeSessionRestoreResult {
-                reference: mutation.reference,
-                archived: mutation.archived,
-            },
-        )
-    }
-
-    pub(super) fn handle_native_session_fork(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<NativeSessionForkParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error))
-            }
-        };
+    fn local_http_client(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Option<(ClientInstanceId, Delivery)> {
+        if !connection_id.as_str().starts_with("local-http:") {
+            return None;
+        }
         let client = self
             .client_hub
-            .context_for_connection(&connection_id)
-            .expect("routing requires an initialized client for Native Session fork");
-        let mutation = match self
-            .task_archive
-            .fork_native_session_for_client(&client.client_instance_id, params)
-        {
-            Ok(mutation) => mutation,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<NativeSessionForkResult>(
-            connection_id,
-            id,
-            meta,
-            NativeSessionForkResult {
-                reference: mutation.reference,
-                project_id: mutation.project_id,
-                close_warning: mutation.close_warning,
-            },
-        )
+            .context_for_connection(connection_id)?
+            .client_instance_id;
+        let delivery = self.client_hub.delivery_for(&client)?;
+        Some((client, delivery))
     }
 
     pub(super) fn handle_task_navigation_refresh(
@@ -196,195 +178,6 @@ impl RpcGateway {
         )
     }
 
-    pub(super) fn handle_agent_probe(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<AgentProbeParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error));
-            }
-        };
-        let result = match self.agent_probe.probe(params) {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.publish_agent_collection_update();
-        self.result::<AgentProbeResult>(connection_id, id, meta, result)
-    }
-
-    pub(super) fn handle_agent_list_sessions(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<AgentListSessionsParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error));
-            }
-        };
-        let result = match self.agent_list_sessions.list_agent_sessions(params) {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.result::<AgentListSessionsResult>(connection_id, id, meta, result)
-    }
-
-    pub(super) fn handle_agent_authenticate(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        match self.prepare_agent_authenticate(
-            connection_id.clone(),
-            id.clone(),
-            params,
-            meta.clone(),
-            now,
-        ) {
-            Err(outcome) => *outcome,
-            Ok((params, workflow)) => self.finish_agent_authenticate(
-                connection_id,
-                id,
-                meta,
-                workflow.authenticate(params),
-            ),
-        }
-    }
-
-    /// Admission and parse only. The ChatGPT/device-code ACP call must run without
-    /// holding the protocol lock so heartbeats and host `shell/openExternal` can proceed.
-    pub(crate) fn prepare_agent_authenticate(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> Result<(AgentAuthenticateParams, Arc<dyn AgentAuthenticateWorkflow>), Box<GatewayOutcome>>
-    {
-        if self
-            .client_hub
-            .context_for_connection(&connection_id)
-            .is_none()
-        {
-            return Err(Box::new(self.error(
-                connection_id,
-                id,
-                meta,
-                responses::not_initialized(AGENT_AUTHENTICATE.to_string()),
-            )));
-        }
-        if let Some(client_instance_id) = self
-            .client_hub
-            .observe_connection_activity(&connection_id, now)
-        {
-            self.attachments.keep_alive_for_client(&client_instance_id);
-        }
-        if self.update_shutdown.is_some() {
-            return Err(Box::new(self.error(
-                connection_id,
-                id,
-                meta,
-                responses::update_shutdown_in_progress(AGENT_AUTHENTICATE.to_string()),
-            )));
-        }
-        let params = match serde_json::from_value::<AgentAuthenticateParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return Err(Box::new(self.error(
-                    connection_id,
-                    id,
-                    meta,
-                    responses::invalid_params(error),
-                )));
-            }
-        };
-        Ok((params, self.agent_authenticate.clone()))
-    }
-
-    pub(crate) fn finish_agent_authenticate(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        meta: RequestMeta,
-        result: Result<AgentAuthenticateResult, ProtocolError>,
-    ) -> GatewayOutcome {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.publish_agent_collection_update();
-        self.result::<AgentAuthenticateResult>(connection_id, id, meta, result)
-    }
-
-    /// Admission and parse only. ACP logout may wait on the Agent process, so it runs without
-    /// holding the shared protocol lock.
-    pub(crate) fn prepare_agent_logout(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> Result<(AgentLogoutParams, Arc<dyn AgentAuthenticateWorkflow>), Box<GatewayOutcome>> {
-        if self
-            .client_hub
-            .context_for_connection(&connection_id)
-            .is_none()
-        {
-            return Err(Box::new(self.error(
-                connection_id,
-                id,
-                meta,
-                responses::not_initialized(AGENT_LOGOUT.to_string()),
-            )));
-        }
-        if let Some(client_instance_id) = self
-            .client_hub
-            .observe_connection_activity(&connection_id, now)
-        {
-            self.attachments.keep_alive_for_client(&client_instance_id);
-        }
-        if self.update_shutdown.is_some() {
-            return Err(Box::new(self.error(
-                connection_id,
-                id,
-                meta,
-                responses::update_shutdown_in_progress(AGENT_LOGOUT.to_string()),
-            )));
-        }
-        let params = serde_json::from_value::<AgentLogoutParams>(params).map_err(|error| {
-            Box::new(self.error(connection_id, id, meta, responses::invalid_params(error)))
-        })?;
-        Ok((params, self.agent_authenticate.clone()))
-    }
-
-    pub(crate) fn finish_agent_logout(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        meta: RequestMeta,
-        result: Result<AgentLogoutResult, ProtocolError>,
-    ) -> GatewayOutcome {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        self.publish_agent_collection_update();
-        self.result::<AgentLogoutResult>(connection_id, id, meta, result)
-    }
-
     pub(super) fn handle_agent_cancel_authenticate(
         &mut self,
         connection_id: ConnectionId,
@@ -404,27 +197,6 @@ impl RpcGateway {
         };
         self.publish_agent_collection_update();
         self.result::<AgentCancelAuthenticateResult>(connection_id, id, meta, result)
-    }
-
-    pub(super) fn handle_agent_refresh_account_limits(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<AgentRefreshAccountLimitsParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error));
-            }
-        };
-        match self.agent_authenticate.refresh_account_limits(params) {
-            Ok(result) => {
-                self.result::<AgentRefreshAccountLimitsResult>(connection_id, id, meta, result)
-            }
-            Err(error) => self.error(connection_id, id, meta, error),
-        }
     }
 
     pub(super) fn handle_agent_create_custom(
@@ -448,34 +220,6 @@ impl RpcGateway {
         self.result::<AgentCreateCustomResult>(connection_id, id, meta, result)
     }
 
-    pub(super) fn handle_agent_update_custom_metadata(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<AgentUpdateCustomMetadataParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error));
-            }
-        };
-        let disabled_agent_id = (!params.enabled).then(|| params.agent_id.clone());
-        let result = match self.agent_catalog_mutations.update_custom_metadata(params) {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        if let Some(agent_id) = disabled_agent_id {
-            self.dispose_prepared_tasks_after_agent_mutation(
-                agent_id.as_str(),
-                "agent/updateCustomMetadata",
-            );
-        }
-        self.publish_agent_collection_update();
-        self.result::<AgentUpdateCustomMetadataResult>(connection_id, id, meta, result)
-    }
-
     pub(super) fn handle_agent_replace_custom(
         &mut self,
         connection_id: ConnectionId,
@@ -494,7 +238,8 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.dispose_prepared_tasks_after_agent_mutation(
+        dispose_prepared_tasks(
+            self.task_release.clone(),
             replaced_agent_id.as_str(),
             "agent/replaceCustom",
         );
@@ -520,37 +265,13 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
-        self.dispose_prepared_tasks_after_agent_mutation(
+        dispose_prepared_tasks(
+            self.task_release.clone(),
             deleted_agent_id.as_str(),
             "agent/deleteCustom",
         );
         self.publish_agent_collection_update();
         self.result::<AgentDeleteCustomResult>(connection_id, id, meta, result)
-    }
-
-    pub(super) fn handle_agent_set_enabled(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match serde_json::from_value::<AgentSetEnabledParams>(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return self.error(connection_id, id, meta, responses::invalid_params(error));
-            }
-        };
-        let disabled_agent_id = (!params.enabled).then(|| params.agent_id.clone());
-        let result = match self.agent_catalog_mutations.set_enabled(params) {
-            Ok(result) => result,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        if let Some(agent_id) = disabled_agent_id {
-            self.dispose_prepared_tasks_after_agent_mutation(agent_id.as_str(), "agent/setEnabled");
-        }
-        self.publish_agent_collection_update();
-        self.result::<AgentSetEnabledResult>(connection_id, id, meta, result)
     }
 
     pub(super) fn handle_settings_get_agent_details(
@@ -620,49 +341,52 @@ impl RpcGateway {
             );
         }
     }
+}
 
-    fn dispose_prepared_tasks_after_agent_mutation(&self, agent_id: &str, operation: &str) {
-        // The catalog mutation is already durable and authoritative. Cleanup
-        // failure must not turn that committed user action into an RPC error;
-        // stale Prepared Tasks contain no accepted user history and remain recoverable. The
-        // cleanup can close an unresponsive ACP process, so it must not hold up the mutation RPC.
-        let task_release = self.task_release.clone();
-        let agent_id = agent_id.to_string();
-        let operation = operation.to_string();
-        let log_agent_id = agent_id.clone();
-        let log_operation = operation.clone();
-        let spawn = std::thread::Builder::new()
-            .name("openaide-agent-cleanup".to_string())
-            .spawn(move || {
-                let started_at = Instant::now();
-                crate::logging::info(
-                    "prepared_task_cleanup_started",
-                    serde_json::json!({
-                        "operation": operation.clone(),
-                        "agent_id": agent_id.clone(),
-                    }),
-                );
-                let succeeded = task_release
-                    .dispose_prepared_tasks_for_agent(agent_id.as_str())
-                    .is_ok();
-                crate::logging::info(
-                    "prepared_task_cleanup_completed",
-                    serde_json::json!({
-                        "operation": operation.clone(),
-                        "agent_id": agent_id.clone(),
-                        "outcome": if succeeded { "succeeded" } else { "failed" },
-                        "duration_ms": started_at.elapsed().as_millis(),
-                    }),
-                );
-            });
-        if spawn.is_err() {
-            crate::logging::warn(
-                "prepared_task_cleanup_spawn_failed",
+fn dispose_prepared_tasks(
+    task_release: Arc<dyn TaskReleaseWorkflow>,
+    agent_id: &str,
+    operation: &str,
+) {
+    // The catalog mutation is already durable and authoritative. Cleanup
+    // failure must not turn that committed user action into an RPC error;
+    // stale Prepared Tasks contain no accepted user history and remain recoverable. The
+    // cleanup can close an unresponsive ACP process, so it must not hold up the mutation RPC.
+    let agent_id = agent_id.to_string();
+    let operation = operation.to_string();
+    let log_agent_id = agent_id.clone();
+    let log_operation = operation.clone();
+    let spawn = std::thread::Builder::new()
+        .name("openaide-agent-cleanup".to_string())
+        .spawn(move || {
+            let started_at = Instant::now();
+            crate::logging::info(
+                "prepared_task_cleanup_started",
                 serde_json::json!({
-                    "operation": log_operation,
-                    "agent_id": log_agent_id,
+                    "operation": operation.clone(),
+                    "agent_id": agent_id.clone(),
                 }),
             );
-        }
+            let succeeded = task_release
+                .dispose_prepared_tasks_for_agent(agent_id.as_str())
+                .is_ok();
+            crate::logging::info(
+                "prepared_task_cleanup_completed",
+                serde_json::json!({
+                    "operation": operation.clone(),
+                    "agent_id": agent_id.clone(),
+                    "outcome": if succeeded { "succeeded" } else { "failed" },
+                    "duration_ms": started_at.elapsed().as_millis(),
+                }),
+            );
+        });
+    if spawn.is_err() {
+        crate::logging::warn(
+            "prepared_task_cleanup_spawn_failed",
+            serde_json::json!({
+                "operation": log_operation,
+                "agent_id": log_agent_id,
+            }),
+        );
     }
 }

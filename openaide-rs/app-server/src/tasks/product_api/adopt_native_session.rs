@@ -139,7 +139,9 @@ impl TaskProductApi {
         result
     }
 
-    fn lock_native_adoption(&self) -> Result<std::sync::MutexGuard<'_, ()>, ProtocolError> {
+    pub(super) fn lock_native_adoption(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, ProtocolError> {
         self.native_adoption.lock().map_err(|_| {
             protocol_error_from_runtime(RuntimeError::Internal(
                 "Native Session adoption lock poisoned".to_string(),

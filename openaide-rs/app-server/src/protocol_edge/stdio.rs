@@ -200,19 +200,6 @@ impl ProtocolEdgeStdioDispatcher {
         self.agent_status_updates.take()
     }
 
-    /// Publishes a worktree change; the flush moves it to stdout.
-    pub fn publish_worktree_update(
-        &mut self,
-        repository: openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot,
-    ) {
-        self.gateway.publish_worktree_repository_update(repository);
-    }
-
-    /// Publishes an Agent status change; the flush moves it to stdout.
-    pub fn publish_agent_status_update(&mut self) {
-        self.gateway.publish_agent_status_update();
-    }
-
     pub fn take_host_requests(&mut self) -> Option<mpsc::Receiver<HostRequest>> {
         self.host_requests.take()
     }

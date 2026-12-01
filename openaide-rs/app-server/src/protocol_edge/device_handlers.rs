@@ -11,12 +11,15 @@ use openaide_app_server_protocol::methods::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::time::Instant;
 
 use crate::remote_devices::RemoteDevicesWorkflow;
 
 use crate::client_lifecycle::{AppServerTime, ConnectionId};
 use crate::global_state::GlobalAreas;
 
+use super::off_lock::{Request, Step};
+use super::waiting_requests::Claim;
 use super::{responses, GatewayOutcome, RpcGateway};
 
 impl RpcGateway {
@@ -85,39 +88,45 @@ impl RpcGateway {
         }
     }
 
-    /// An Own Relay call under the protocol lock. The shared gateway runs these
-    /// without it, because they wait on the relay; this path serves gateways with no
-    /// relay to wait on, such as the stdio protocol.
-    pub(super) fn handle_relay_request(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        method: &str,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let answer = relay_request(self.remote_devices.as_ref(), method, params);
-        self.relay_answer(connection_id, id, method, meta, answer)
-    }
-
-    /// Answers an Own Relay call. A relay change moves every client's device list.
-    pub(super) fn relay_answer(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        method: &str,
-        meta: RequestMeta,
-        answer: Result<Value, ProtocolError>,
-    ) -> GatewayOutcome {
-        match answer {
-            Ok(result) => {
-                if method == DEVICES_SET_RELAY {
-                    self.publish_global_state(GlobalAreas::DEVICES);
-                }
-                self.result(connection_id, id, meta, result)
-            }
-            Err(error) => self.error(connection_id, id, meta, error),
+    /// Own Relay calls (ADR-0085): each one asks the relay over the network and may wait
+    /// seconds, so it runs without the protocol lock.
+    pub(super) fn waiting_relay_request(&mut self, request: Request, params: Value) -> Claim {
+        if !matches!(
+            request.method.as_str(),
+            DEVICES_SET_RELAY
+                | DEVICES_RELAY_PEOPLE
+                | DEVICES_RELAY_ADD_PERSON
+                | DEVICES_RELAY_REVOKE_PERSON
+        ) {
+            return Claim::Continue((request, params));
         }
+        let devices = self.remote_devices.clone();
+        let (connection_id, method) = (request.connection_id.clone(), request.method.clone());
+        let changes_devices = method == DEVICES_SET_RELAY;
+        Claim::Break(Step::Outside(self.outside_prepared(
+            request,
+            move |_| {
+                let started = Instant::now();
+                let answer = relay_request(devices.as_ref(), &method, params);
+                crate::logging::info(
+                    "remote_relay_request_completed",
+                    serde_json::json!({
+                        "connection_id": connection_id.as_str(),
+                        "method": method,
+                        "outcome": if answer.is_ok() { "succeeded" } else { "failed" },
+                        "error_code": answer.as_ref().err().map(|error| error.code),
+                        "duration_ms": started.elapsed().as_millis(),
+                    }),
+                );
+                answer
+            },
+            move |gateway, _, _| {
+                // A relay change moves every client's device list.
+                if changes_devices {
+                    gateway.publish_global_state(GlobalAreas::DEVICES);
+                }
+            },
+        )))
     }
 
     /// Republishes after a change the network edge made, such as a device connecting.
@@ -134,19 +143,8 @@ impl RpcGateway {
     }
 }
 
-/// Whether `method` is an Own Relay call, which may wait on the relay.
-pub(super) fn is_relay_method(method: &str) -> bool {
-    matches!(
-        method,
-        DEVICES_SET_RELAY
-            | DEVICES_RELAY_PEOPLE
-            | DEVICES_RELAY_ADD_PERSON
-            | DEVICES_RELAY_REVOKE_PERSON
-    )
-}
-
 /// Runs an Own Relay call. It needs no protocol state, only the devices workflow.
-pub(super) fn relay_request(
+fn relay_request(
     devices: &dyn RemoteDevicesWorkflow,
     method: &str,
     params: Value,

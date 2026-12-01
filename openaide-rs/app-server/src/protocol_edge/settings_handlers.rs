@@ -3,10 +3,9 @@ use openaide_app_server_protocol::settings::{
     AppPreferencesParams, AppPreferencesResult, AppPreferencesUpdateParams, McpCreateServerParams,
     McpDeleteServerParams, McpGetServerDetailsParams, McpGetServerDetailsResult, McpMutationResult,
     McpSetServerEnabledParams, McpUpdateServerParams, NewTaskDefaultsUpdateParams,
-    ResetTaskHistoryParams, ResetTaskHistoryResult, RuntimeSettingsParams, RuntimeSettingsResult,
-    RuntimeSettingsUpdateParams, SettingsMcpServersParams, SettingsMcpServersResult,
-    SettingsSkillDetailsParams, SettingsSkillDetailsResult, SettingsSkillsParams,
-    SettingsSkillsResult,
+    RuntimeSettingsParams, RuntimeSettingsResult, RuntimeSettingsUpdateParams,
+    SettingsMcpServersParams, SettingsMcpServersResult, SettingsSkillDetailsParams,
+    SettingsSkillDetailsResult, SettingsSkillsParams, SettingsSkillsResult,
 };
 use openaide_app_server_protocol::snapshot::NewTaskDefaultsSnapshot;
 use serde_json::Value;
@@ -17,22 +16,6 @@ use crate::global_state::GlobalAreas;
 use super::{responses, GatewayOutcome, RpcGateway};
 
 impl RpcGateway {
-    pub(super) fn handle_settings_reset_task_history(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        if let Err(error) = serde_json::from_value::<ResetTaskHistoryParams>(params) {
-            return self.error(connection_id, id, meta, responses::invalid_params(error));
-        }
-        if let Err(error) = self.task_history.reset_task_history() {
-            return self.error(connection_id, id, meta, error);
-        }
-        self.result(connection_id, id, meta, ResetTaskHistoryResult::default())
-    }
-
     pub(super) fn handle_settings_get_mcp_servers(
         &mut self,
         connection_id: ConnectionId,

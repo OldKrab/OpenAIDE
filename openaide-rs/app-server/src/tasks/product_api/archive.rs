@@ -9,7 +9,7 @@ use openaide_app_server_protocol::task::{
 
 use crate::protocol::model::TaskStatus;
 use crate::snapshots::project_task_summary;
-use crate::storage::records::TaskLifecycle;
+use crate::storage::records::{TaskLifecycle, TaskRecord};
 use crate::tasks::mutation::{TaskCommitOptions, TaskCommitOutcome, TaskMutationResult};
 use crate::time::now_string;
 
@@ -21,11 +21,7 @@ impl TaskProductApi {
         client_instance_id: &ClientInstanceId,
         params: TaskArchiveOlderParams,
     ) -> Result<TaskArchiveOlderResult, ProtocolError> {
-        let _native_mutation = self.native_adoption.lock().map_err(|_| {
-            protocol_error_from_runtime(crate::protocol::errors::RuntimeError::Internal(
-                "Native Session mutation lock poisoned".to_string(),
-            ))
-        })?;
+        let native_mutation = self.lock_native_adoption()?;
         let preview = params.preview;
         let cutoff = params.cutoff;
         let (project_id, cutoff_activity, cutoff_task_id, cutoff_native_ref) = match &cutoff {
@@ -123,28 +119,7 @@ impl TaskProductApi {
         let mut eligible_task_ids = Vec::new();
         let mut protected = Vec::new();
         for (_, task) in candidates {
-            let reason = if task.pinned {
-                Some(TaskArchiveOlderProtectedReason::Pinned)
-            } else if task.active_turn_id.is_some()
-                || matches!(
-                    task.status,
-                    TaskStatus::Starting
-                        | TaskStatus::Active
-                        | TaskStatus::Stopping
-                        | TaskStatus::Waiting
-                )
-            {
-                Some(TaskArchiveOlderProtectedReason::Active)
-            } else if !task.message_queue.items.is_empty() {
-                Some(TaskArchiveOlderProtectedReason::Queued)
-            } else if self
-                .server_requests
-                .has_pending_for_task(&TaskId::from(task.task_id.clone()))
-            {
-                Some(TaskArchiveOlderProtectedReason::PendingRequest)
-            } else {
-                None
-            };
+            let reason = self.bulk_archive_protection(&task);
             if let Some(reason) = reason {
                 protected.push(TaskArchiveOlderProtectedTask {
                     task_id: TaskId::from(task.task_id),
@@ -220,26 +195,6 @@ impl TaskProductApi {
         let mut archived_task_ids = Vec::new();
         let mut archived_native_sessions = Vec::new();
         if !preview {
-            for task_id in eligible_task_ids.clone() {
-                match self.archive_task(
-                    client_instance_id,
-                    TaskArchiveParams {
-                        task_id: task_id.clone(),
-                    },
-                ) {
-                    Ok(_) => archived_task_ids.push(task_id),
-                    Err(error)
-                        if error.code
-                            == openaide_app_server_protocol::errors::ProtocolErrorCode::Conflict =>
-                    {
-                        protected.push(TaskArchiveOlderProtectedTask {
-                            task_id,
-                            reason: TaskArchiveOlderProtectedReason::Changed,
-                        });
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
             let archived_native_results = self
                 .native_catalog
                 .archive_many(&eligible_native_refs)
@@ -250,6 +205,26 @@ impl TaskProductApi {
             {
                 if archived {
                     archived_native_sessions.push(protocol_reference.clone());
+                }
+            }
+        }
+        // A Task's gate may be held until its Agent answers, so nothing shared is held while
+        // waiting for it. Each Task is checked again once it is ours.
+        drop(native_mutation);
+        if !preview {
+            for task_id in eligible_task_ids.clone() {
+                match self.archive_older_task(client_instance_id, &task_id) {
+                    Ok(()) => archived_task_ids.push(task_id),
+                    Err(error)
+                        if error.code
+                            == openaide_app_server_protocol::errors::ProtocolErrorCode::Conflict =>
+                    {
+                        protected.push(TaskArchiveOlderProtectedTask {
+                            task_id,
+                            reason: TaskArchiveOlderProtectedReason::Changed,
+                        });
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -274,6 +249,55 @@ impl TaskProductApi {
             }),
         );
         Ok(result)
+    }
+
+    fn archive_older_task(
+        &self,
+        client_instance_id: &ClientInstanceId,
+        task_id: &TaskId,
+    ) -> Result<(), ProtocolError> {
+        self.session_operations.serialize(task_id.as_str(), || {
+            let task = self.read_task_for_client(task_id.as_str(), client_instance_id)?;
+            if self.bulk_archive_protection(&task).is_some() {
+                return Err(conflict_error(
+                    "The Task changed and is no longer archived in bulk",
+                ));
+            }
+            let params = TaskArchiveParams {
+                task_id: task_id.clone(),
+            };
+            self.archive_task_serialized(client_instance_id, params)
+                .map(|_| ())
+        })
+    }
+
+    /// Why archiving a whole Project's older Tasks leaves this one alone.
+    fn bulk_archive_protection(
+        &self,
+        task: &TaskRecord,
+    ) -> Option<TaskArchiveOlderProtectedReason> {
+        if task.pinned {
+            Some(TaskArchiveOlderProtectedReason::Pinned)
+        } else if task.active_turn_id.is_some()
+            || matches!(
+                task.status,
+                TaskStatus::Starting
+                    | TaskStatus::Active
+                    | TaskStatus::Stopping
+                    | TaskStatus::Waiting
+            )
+        {
+            Some(TaskArchiveOlderProtectedReason::Active)
+        } else if !task.message_queue.items.is_empty() {
+            Some(TaskArchiveOlderProtectedReason::Queued)
+        } else if self
+            .server_requests
+            .has_pending_for_task(&TaskId::from(task.task_id.clone()))
+        {
+            Some(TaskArchiveOlderProtectedReason::PendingRequest)
+        } else {
+            None
+        }
     }
 
     pub(super) fn archive_task(

@@ -8,7 +8,6 @@ use openaide_app_server_protocol::task::{NativeSessionForkParams, NativeSessionF
 use crate::agent::{AgentSecretResolver, AgentSessionFork};
 use crate::native_sessions::catalog::NativeSessionRef;
 use crate::projects::ProjectIdentity;
-use crate::protocol::errors::RuntimeError;
 
 use super::{protocol_error_from_runtime, NativeSessionForkMutation, TaskProductApi};
 
@@ -27,13 +26,12 @@ impl TaskProductApi {
         client_instance_id: &ClientInstanceId,
         params: NativeSessionForkParams,
     ) -> Result<NativeSessionForkMutation, ProtocolError> {
-        // One lock keeps archive, adoption, and fork source ownership decisions consistent.
-        let _native_session_mutation = self.native_adoption.lock().map_err(|_| {
-            protocol_error_from_runtime(RuntimeError::Internal(
-                "Native Session mutation lock poisoned".to_string(),
-            ))
-        })?;
-        let source = self.resolve_fork_source(client_instance_id, params.source)?;
+        // One lock keeps archive, adoption, and fork source ownership decisions consistent. It
+        // guards every session, so it is not held while the Agent forks this one.
+        let source = {
+            let _adoption = self.lock_native_adoption()?;
+            self.resolve_fork_source(client_instance_id, params.source)?
+        };
         let started_at = std::time::Instant::now();
         crate::logging::info(
             "native_session_fork_started",
@@ -53,6 +51,7 @@ impl TaskProductApi {
             })
             .map_err(protocol_error_from_runtime)?;
         let reference = NativeSessionRef::new(&source.agent_id, &forked.session_id);
+        let _adoption = self.lock_native_adoption()?;
         self.native_catalog
             .record_fork(
                 source.project_id.as_str(),
