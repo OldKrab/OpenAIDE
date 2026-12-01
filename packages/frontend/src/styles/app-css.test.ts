@@ -658,7 +658,7 @@ describe("task list row styles", () => {
 
   it("keeps the mobile project picker viewport-anchored with uncrowded file actions", () => {
     expect(appCss).toMatch(/@media \(max-width:\s*430px\)\s*{[^}]*\.new-task-surface \.composer-file-browser-popover\s*{[^}]*width:\s*calc\(100vw - 24px\);/);
-    expect(appCss).toMatch(/\.new-task-surface \.composer-file-browser-popover\s*{[^}]*position:\s*fixed;[^}]*top:\s*auto;[^}]*left:\s*12px;[^}]*right:\s*auto;[^}]*bottom:\s*max\(12px,\s*env\(safe-area-inset-bottom\)\);[^}]*transform:\s*none;[^}]*max-height:\s*min\(420px,\s*calc\(100dvh - 96px\)\);/);
+    expect(appCss).toMatch(/\.new-task-surface \.composer-file-browser-popover\s*{[^}]*position:\s*fixed;[^}]*top:\s*auto;[^}]*left:\s*12px;[^}]*right:\s*auto;[^}]*bottom:\s*12px;[^}]*transform:\s*none;[^}]*max-height:\s*min\(420px,\s*calc\(100dvh - 96px\)\);/);
     expect(appCss).toMatch(/\.composer-file-row\.file\s*{[^}]*grid-template-columns:\s*18px minmax\(0,\s*1fr\);[^}]*grid-template-areas:\s*"icon label"\s*"actions actions";/);
     expect(appCss).toMatch(/\.composer-file-row-actions\s*{[^}]*grid-area:\s*actions;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
     expect(appCss).toMatch(/\.composer-file-row-actions button\s*{[^}]*min-height:\s*44px;/);

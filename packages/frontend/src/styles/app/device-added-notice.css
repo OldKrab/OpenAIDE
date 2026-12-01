@@ -49,6 +49,6 @@
     right: 12px;
     left: 12px;
     width: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: 12px;
   }
 }
