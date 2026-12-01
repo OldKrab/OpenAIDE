@@ -10,11 +10,20 @@ use crate::storage::records::TaskAttentionReason;
 use crate::tasks::attention::{current_request_attention, request_attention};
 use crate::tasks::mutation::{TaskCommitOptions, TaskCommitOutcome, TaskMutationResult};
 use crate::time::now_string;
-use openaide_app_server_protocol::ids::TaskId;
+use openaide_app_server_protocol::ids::{RequestId, TaskId};
 use openaide_app_server_protocol::snapshot::TaskPermissionPolicy;
 use serde_json::json;
 
 use super::TaskEventSink;
+
+/// What one Task commit decided about a request the Agent made.
+enum PermissionAdmission {
+    /// A client has to answer, and the Task waits for it.
+    Waiting(RequestId),
+    AutoApproved(RequestId),
+    /// The turn is over, so nobody is asked.
+    Cancelled,
+}
 
 impl TaskEventSink {
     pub(super) fn handle_permission_request(
@@ -31,92 +40,13 @@ impl TaskEventSink {
             .expect("event sink lock poisoned");
         self.session_sink.finish_anonymous_text_routes();
         let request_id = request.request_id.clone();
-        let Some(server_request_id) = self.server_requests.open_permission_request(
-            &self.task_id,
-            &request,
-            Vec::new(),
-            crate::client_lifecycle::AppServerTime(0),
-        )?
-        else {
-            return Ok(AgentPermissionOutcome::Cancelled);
+        let server_request_id = match self.admit_permission_request(&request)? {
+            PermissionAdmission::Cancelled => return Ok(AgentPermissionOutcome::Cancelled),
+            PermissionAdmission::AutoApproved(server_request_id) => {
+                return self.complete_auto_approval(request, &server_request_id);
+            }
+            PermissionAdmission::Waiting(server_request_id) => server_request_id,
         };
-        logging::info(
-            "task_permission_request_opened",
-            json!({
-                "task_id": self.task_id.as_str(),
-                "turn_id": self.turn_id.as_str(),
-                "agent_request_id": request_id.as_str(),
-                "server_request_id": server_request_id.as_str(),
-                "tool_call_id": request.tool_call.tool_call_id.as_str(),
-                "tool_kind": request.tool_call.kind.as_deref(),
-                "option_count": request.options.len(),
-            }),
-        );
-
-        if let Some(option_id) = allow_once_option_id(&request) {
-            let auto_approved =
-                match self.auto_approve_permission_if_enabled(&server_request_id, option_id) {
-                    Ok(auto_approved) => auto_approved,
-                    Err(error) => {
-                        self.server_requests.interrupt_request(
-                            &server_request_id,
-                            crate::client_lifecycle::AppServerTime(0),
-                        );
-                        return Err(error);
-                    }
-                };
-            if auto_approved {
-                logging::info(
-                    "task_permission_auto_approval_started",
-                    json!({
-                        "task_id": self.task_id.as_str(),
-                        "turn_id": self.turn_id.as_str(),
-                        "agent_request_id": request_id.as_str(),
-                        "server_request_id": server_request_id.as_str(),
-                        "option_kind": "allow_once",
-                    }),
-                );
-                let response = self
-                    .server_requests
-                    .wait_permission_response(&server_request_id, &self.cancellation)?;
-                self.persist_permission_resolution(
-                    request,
-                    server_request_id.as_str(),
-                    request_id.as_str(),
-                    &response.outcome,
-                    response.decision,
-                )?;
-                logging::info(
-                    "task_permission_auto_approval_completed",
-                    json!({
-                        "task_id": self.task_id.as_str(),
-                        "turn_id": self.turn_id.as_str(),
-                        "agent_request_id": request_id.as_str(),
-                        "server_request_id": server_request_id.as_str(),
-                        "outcome": agent_permission_outcome_name(&response.outcome),
-                    }),
-                );
-                return Ok(response.outcome);
-            }
-        }
-
-        match self.mark_permission_waiting(server_request_id.as_str()) {
-            Ok(true) => {}
-            Ok(false) => {
-                self.server_requests.interrupt_request(
-                    &server_request_id,
-                    crate::client_lifecycle::AppServerTime(0),
-                );
-                return Ok(AgentPermissionOutcome::Cancelled);
-            }
-            Err(error) => {
-                self.server_requests.interrupt_request(
-                    &server_request_id,
-                    crate::client_lifecycle::AppServerTime(0),
-                );
-                return Err(error);
-            }
-        }
         drop(emission_guard);
 
         logging::info(
@@ -157,39 +87,20 @@ impl TaskEventSink {
         Ok(response.outcome)
     }
 
+    /// Opens the request and either answers it or marks the Task waiting, in one Task commit.
+    ///
     /// The Task mutation lock is the ordering point between a user policy change and an Agent
-    /// request. Requests that reach this point after Auto-approve is saved resolve immediately;
-    /// earlier or unsupported requests continue through the normal human decision path.
-    fn auto_approve_permission_if_enabled(
+    /// request. Requests that reach this point after Auto-approve is saved resolve immediately,
+    /// without ever being pending; earlier or unsupported requests continue through the normal
+    /// human decision path.
+    fn admit_permission_request(
         &self,
-        server_request_id: &openaide_app_server_protocol::ids::RequestId,
-        option_id: &str,
-    ) -> Result<bool, RuntimeError> {
-        let mut auto_approved = false;
-        self.mutations.commit_existing_task(
-            &self.task_id,
-            TaskCommitOptions::metadata(),
-            |ctx| {
-                let task = ctx.task();
-                if task.active_turn_id.as_deref() == Some(self.turn_id.as_str())
-                    && !self.cancellation.is_cancelled()
-                    && task.permission_policy == TaskPermissionPolicy::AutoApprove
-                {
-                    auto_approved = self.server_requests.auto_approve_permission(
-                        server_request_id,
-                        option_id,
-                        crate::client_lifecycle::AppServerTime(0),
-                    );
-                }
-                Ok(TaskMutationResult::Unchanged)
-            },
-        )?;
-        Ok(auto_approved)
-    }
-
-    fn mark_permission_waiting(&self, server_request_id: &str) -> Result<bool, RuntimeError> {
+        request: &AgentPermissionRequest,
+    ) -> Result<PermissionAdmission, RuntimeError> {
         let now = now_string();
-        let result = self.mutations.commit_existing_task(
+        let at = crate::client_lifecycle::AppServerTime(0);
+        let mut admission = PermissionAdmission::Cancelled;
+        let committed = self.mutations.commit_existing_task(
             &self.task_id,
             TaskCommitOptions::metadata(),
             |ctx| {
@@ -198,19 +109,110 @@ impl TaskEventSink {
                 {
                     return Ok(TaskMutationResult::Unchanged);
                 }
+                if ctx.task().permission_policy == TaskPermissionPolicy::AutoApprove {
+                    let approved = allow_once_option_id(request).and_then(|option_id| {
+                        self.server_requests.open_auto_approved_permission(
+                            &self.task_id,
+                            request,
+                            option_id,
+                            at,
+                        )
+                    });
+                    if let Some(server_request_id) = approved {
+                        admission = PermissionAdmission::AutoApproved(server_request_id);
+                        return Ok(TaskMutationResult::Unchanged);
+                    }
+                }
+                let opened = self.server_requests.open_permission_request(
+                    &self.task_id,
+                    request,
+                    Vec::new(),
+                    at,
+                )?;
+                let Some(server_request_id) = opened else {
+                    return Ok(TaskMutationResult::Unchanged);
+                };
                 let task = ctx.task_mut();
                 task.status = TaskStatus::Waiting;
                 task.unread = true;
                 task.attention = Some(request_attention(
-                    server_request_id,
+                    server_request_id.as_str(),
                     TaskAttentionReason::NeedsPermission,
                     now.clone(),
                 ));
                 task.updated_at = now.clone();
+                admission = PermissionAdmission::Waiting(server_request_id);
                 Ok(TaskMutationResult::Changed)
             },
+        );
+        if let PermissionAdmission::Waiting(server_request_id) = &admission {
+            let waiting = matches!(
+                &committed,
+                Ok(result) if matches!(result.outcome, TaskCommitOutcome::Committed(_))
+            );
+            if !waiting {
+                self.server_requests
+                    .interrupt_request(server_request_id, at);
+                admission = PermissionAdmission::Cancelled;
+            }
+        }
+        committed?;
+        if let PermissionAdmission::Waiting(server_request_id)
+        | PermissionAdmission::AutoApproved(server_request_id) = &admission
+        {
+            logging::info(
+                "task_permission_request_opened",
+                json!({
+                    "task_id": self.task_id.as_str(),
+                    "turn_id": self.turn_id.as_str(),
+                    "agent_request_id": request.request_id.as_str(),
+                    "server_request_id": server_request_id.as_str(),
+                    "tool_call_id": request.tool_call.tool_call_id.as_str(),
+                    "tool_kind": request.tool_call.kind.as_deref(),
+                    "option_count": request.options.len(),
+                }),
+            );
+        }
+        Ok(admission)
+    }
+
+    fn complete_auto_approval(
+        &self,
+        request: AgentPermissionRequest,
+        server_request_id: &RequestId,
+    ) -> Result<AgentPermissionOutcome, RuntimeError> {
+        let request_id = request.request_id.clone();
+        logging::info(
+            "task_permission_auto_approval_started",
+            json!({
+                "task_id": self.task_id.as_str(),
+                "turn_id": self.turn_id.as_str(),
+                "agent_request_id": request_id.as_str(),
+                "server_request_id": server_request_id.as_str(),
+                "option_kind": "allow_once",
+            }),
+        );
+        let response = self
+            .server_requests
+            .wait_permission_response(server_request_id, &self.cancellation)?;
+        self.persist_permission_resolution(
+            request,
+            server_request_id.as_str(),
+            request_id.as_str(),
+            &response.outcome,
+            response.decision,
         )?;
-        Ok(matches!(result.outcome, TaskCommitOutcome::Committed(_)))
+        logging::info(
+            "task_permission_auto_approval_completed",
+            json!({
+                "task_id": self.task_id.as_str(),
+                "turn_id": self.turn_id.as_str(),
+                "agent_request_id": request_id.as_str(),
+                "server_request_id": server_request_id.as_str(),
+                "outcome": agent_permission_outcome_name(&response.outcome),
+            }),
+        );
+        Ok(response.outcome)
     }
 
     fn persist_permission_resolution(

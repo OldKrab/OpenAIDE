@@ -1,5 +1,5 @@
-//! Reads Subagent histories in the ADR-0046 format and migrates each to a Chat
-//! stream (ADR-0076) on its first access. Nothing here writes the old format.
+//! Reads Subagent histories in the ADR-0046 format for migration to a Chat log
+//! (ADR-0076). Nothing here writes the old format.
 
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader};
@@ -11,10 +11,8 @@ use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{AgentMessagePart, AgentMessageRole, AgentPlan, NormalizedMessage};
 use crate::storage::records::{MessageMeta, StoredMessage};
 
-use super::stream::{self, StreamFiles, SubagentChat};
-
 pub(super) const HISTORY_SNAPSHOT_FILE: &str = "history.snapshot";
-const HISTORY_JOURNAL_FILE: &str = "history.journal";
+pub(super) const HISTORY_JOURNAL_FILE: &str = "history.journal";
 /// Schema 1 journals hold full-history and text frames; schema 2 adds message
 /// and plan frames.
 const HISTORY_SCHEMA_VERSION: u16 = 2;
@@ -112,65 +110,18 @@ pub(super) fn exists(dir: &Path) -> bool {
     dir.join(HISTORY_SNAPSHOT_FILE).is_file()
 }
 
-/// Replays the old snapshot and journal once, publishes the result as a stream,
-/// reads it back, and only then removes the old files. A failure before the
-/// stream head is published leaves the old files authoritative.
-///
-/// The caller must first make the Task's Subagent catalog reject an older App
-/// Server, which would otherwise find the old files gone and mark the history lost.
-pub(super) fn migrate(
-    task_dir: &Path,
-    dir: &Path,
-) -> Result<(SubagentChat, StreamFiles), RuntimeError> {
-    let started_at = std::time::Instant::now();
+/// Replays the old snapshot and journal into the Chat it describes. Nothing is
+/// written or removed here; the migration publishes the new format first.
+pub(super) fn load(dir: &Path) -> Result<super::migration::OldChat, RuntimeError> {
     let (history, frame_count) = load_history(dir)?;
-    let mut chat = SubagentChat {
+    Ok(super::migration::OldChat {
+        format: "legacy",
         revision: history.revision,
         messages: history.messages,
         message_meta: history.message_meta,
         current_plan: history.current_plan,
-    };
-    // Histories written before ADR-0075 hold inline images; a stream holds only
-    // references to the Task's image files.
-    let moved = crate::storage::chat_images::externalize_messages(task_dir, &mut chat.messages)?;
-    let described =
-        crate::storage::chat_images::add_missing_dimensions(task_dir, &mut chat.messages);
-    stream::publish_generation(dir, &chat)?;
-    let (verified, files) = stream::load(dir)?;
-    if serde_json::to_value(&verified)? != serde_json::to_value(&chat)? {
-        return Err(RuntimeError::Storage(
-            "Migrated Subagent stream failed validation".to_string(),
-        ));
-    }
-    let removed = [HISTORY_JOURNAL_FILE, HISTORY_SNAPSHOT_FILE]
-        .into_iter()
-        .try_for_each(|name| match fs::remove_file(dir.join(name)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        });
-    if let Err(error) = removed {
-        // The stream head is authoritative; leftover old files only take space.
-        crate::logging::warn(
-            "subagent_legacy_history_cleanup_failed",
-            serde_json::json!({
-                "subagent_id": dir.file_name().map(|name| name.to_string_lossy()),
-                "error_kind": format!("{:?}", error.kind()),
-            }),
-        );
-    }
-    crate::logging::info(
-        "subagent_history_migrated",
-        serde_json::json!({
-            "task_id": task_dir.file_name().map(|name| name.to_string_lossy()),
-            "subagent_id": dir.file_name().map(|name| name.to_string_lossy()),
-            "journal_frame_count": frame_count,
-            "moved_image_count": moved,
-            "described_image_count": described,
-            "message_count": chat.messages.len(),
-            "duration_ms": started_at.elapsed().as_millis(),
-        }),
-    );
-    Ok((chat, files))
+        old_frame_count: frame_count,
+    })
 }
 
 /// Returns the history and how many journal frames its replay read.

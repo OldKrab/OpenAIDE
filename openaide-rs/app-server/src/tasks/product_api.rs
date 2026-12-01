@@ -29,7 +29,6 @@ use crate::server_requests::ServerRequestRuntime;
 use crate::snapshots::task_snapshot::{
     project_stored_task_snapshot_with_history_sync, TaskHistorySyncSnapshotSource,
 };
-use crate::state_sync::TaskSubscriptionPresence;
 use crate::storage::records::TaskRecord;
 use crate::storage::Store;
 use crate::task_events::TaskUpdateNotifier;
@@ -103,7 +102,6 @@ pub(crate) struct TaskProductApi {
     native_catalog_refresh: list_sessions::NativeCatalogRefreshCoordinator,
     storage_maintenance: retention::TaskStorageMaintenanceCoordinator,
     scheduled_queue: scheduled_queue::ScheduledQueueCoordinator,
-    task_subscription_presence: TaskSubscriptionPresence,
     native_adoption: Arc<Mutex<()>>,
     #[allow(dead_code)]
     server_requests: ServerRequestRuntime,
@@ -217,10 +215,11 @@ impl TaskProductApi {
         let agent_gateway = AgentGateway::new(agent_runtime.clone());
         let attachments = AttachmentRuntime::new();
         let agent_registry = agent_registry.into();
-        let native_catalog =
-            crate::native_sessions::catalog::NativeSessionCatalog::open(store.clone())?;
+        let native_catalog = crate::native_sessions::catalog::NativeSessionCatalog::open_for(
+            store.clone(),
+            notifier.dispatcher(),
+        )?;
         let session_operations = crate::tasks::task_operation::TaskOperationCoordinator::default();
-        let task_subscription_presence = TaskSubscriptionPresence::default();
         let turn_runner = TurnRunner::new_with_server_requests(
             mutations.clone(),
             agent_runtime,
@@ -266,7 +265,6 @@ impl TaskProductApi {
             native_catalog_refresh: Default::default(),
             storage_maintenance: Default::default(),
             scheduled_queue: Default::default(),
-            task_subscription_presence,
             native_adoption: Arc::new(Mutex::new(())),
             server_requests,
             task_notifier: notifier,
@@ -278,12 +276,6 @@ impl TaskProductApi {
         // directly from durable zero-message Tasks before accepting protocol requests.
         api.mutations.reconcile_prepared_task_pool(true)?;
         Ok(api)
-    }
-
-    /// The presence the protocol subscription owner reports into. Retention and
-    /// recovery read it.
-    pub(crate) fn task_subscription_presence(&self) -> TaskSubscriptionPresence {
-        self.task_subscription_presence.clone()
     }
 
     pub(super) fn publish_history_sync(
@@ -315,6 +307,7 @@ impl TaskProductApi {
         Arc::new(self.history_sync.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn native_session_catalog(
         &self,
     ) -> crate::native_sessions::catalog::NativeSessionCatalog {
@@ -680,12 +673,7 @@ impl TaskReleaseWorkflow for TaskProductApi {
                 )
             });
         if let Some(task) = leased {
-            self.release_task(
-                client_instance_id,
-                TaskReleaseParams {
-                    task_id: task.task_id.into(),
-                },
-            )?;
+            self.release_expired_lease(client_instance_id, &task.task_id.into())?;
         }
         Ok(())
     }

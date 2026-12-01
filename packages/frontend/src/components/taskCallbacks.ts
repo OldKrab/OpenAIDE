@@ -15,6 +15,7 @@ import {
   type FileBrowserEntryId,
   type MessageId,
   type StateRootId,
+  type SubagentId,
   type FileBrowserRootId,
   type TaskId,
 } from "@openaide/app-server-client";
@@ -50,6 +51,7 @@ import { uploadComposerFile } from "../services/composerUploads";
 import { mapProtocolConfigOptions } from "../state/appServerProtocolMapping";
 import { configOptionsMutable } from "../state/configOptionState";
 import { mapProtocolChatPage } from "../state/taskReadMapping";
+import { chatKey } from "../state/store";
 import type { AppCallbacksDependencies, TaskCallbacks } from "./appControllerCallbackTypes";
 import { currentFrontendShell } from "../services/frontendShell";
 
@@ -162,16 +164,18 @@ export function createTaskCallbacks({
         { kind: "task", taskId: taskId as TaskId },
       );
     },
-    loadChatPage: (beforeCursor) => {
+    loadChatPage: (beforeCursor, subagentId) => {
       if (!state.snapshot) return;
       const task = state.snapshot.task;
-      const operation = asyncOperations.claim(`chat-page:${task.task_id}`);
+      const key = chatKey(task.task_id, subagentId);
+      const operation = asyncOperations.claim(`chat-page:${key}`);
       const requestGeneration = operation.id;
-      dispatch({ type: "chatPage:start", taskId: task.task_id, requestGeneration });
+      dispatch({ type: "chatPage:start", taskId: task.task_id, subagentId, requestGeneration });
       if (!backendConnection?.request) {
         dispatch({
           type: "chatPage:error",
           taskId: task.task_id,
+          subagentId,
           requestGeneration,
           message: appServerRequiredMessage(),
         });
@@ -179,6 +183,7 @@ export function createTaskCallbacks({
       }
       void backendConnection.request(TASK_CHAT_PAGE, {
         taskId: task.task_id as TaskId,
+        ...(subagentId ? { subagentId: subagentId as SubagentId } : {}),
         beforeCursor: beforeCursor as MessageId,
         limit: 50,
       })
@@ -187,6 +192,7 @@ export function createTaskCallbacks({
           dispatch({
             type: "chatPage:result",
             taskId: task.task_id,
+            subagentId,
             requestGeneration,
             page: mapProtocolChatPage(page, task.updated_at),
           });
@@ -196,11 +202,67 @@ export function createTaskCallbacks({
           dispatch({
             type: "chatPage:error",
             taskId: task.task_id,
+            subagentId,
             requestGeneration,
             message: safeErrorMessage(error),
           });
         });
       return requestGeneration;
+    },
+    reportToolDetailUnavailable: ({ toolKind, scope }) => {
+      if (!state.snapshot) return;
+      // Metadata only: a Tool kind from a fixed set, the Chat scope and the Task id.
+      recordFrontendLifecycleEvent(
+        backendConnection as Pick<BackendConnection, "request"> | undefined,
+        "tool_detail_unavailable",
+        { task_id: state.snapshot.task.task_id, tool_kind: toolKind, scope },
+      );
+    },
+    subscribeSubagentChat: (subagentId) => {
+      if (!state.snapshot) return () => undefined;
+      const task = state.snapshot.task;
+      const fields = { task_id: task.task_id, subagent_id: subagentId };
+      const subscribeState = backendConnection?.subscribeState;
+      if (!subscribeState) {
+        dispatch({ type: "subagentChat:error", taskId: task.task_id, subagentId, message: appServerRequiredMessage() });
+        return () => undefined;
+      }
+      const diagnostics = backendConnection as Pick<BackendConnection, "request"> | undefined;
+      const startedAt = Date.now();
+      recordFrontendLifecycleEvent(diagnostics, "subagent_history_subscription_started", fields);
+      let settled = false;
+      const stop = startAppServerStateSubscription({
+        backendConnection: { subscribeState },
+        context: {},
+        dispatch,
+        onBaselineError: (error) => {
+          recordFrontendLifecycleEvent(diagnostics, "subagent_history_baseline_failed", {
+            ...fields,
+            duration_ms: Date.now() - startedAt,
+            error_name: error instanceof Error ? error.name : typeof error,
+          });
+          dispatch({
+            type: "subagentChat:error",
+            taskId: task.task_id,
+            subagentId,
+            message: "Unable to load this subagent's history.",
+          });
+        },
+        onBaselineReady: () => {
+          if (settled) return;
+          settled = true;
+          recordFrontendLifecycleEvent(diagnostics, "subagent_history_baseline_ready", {
+            ...fields,
+            duration_ms: Date.now() - startedAt,
+          });
+        },
+        scope: { kind: "subagentHistory", taskId: task.task_id as TaskId, subagentId: subagentId as SubagentId },
+        subagentCreatedAt: task.updated_at,
+      });
+      return () => {
+        stop();
+        dispatch({ type: "subagentChat:close", taskId: task.task_id, subagentId });
+      };
     },
     loadToolImagePreview: async (artifactId) => {
       if (!state.snapshot || !backendConnection?.request) return undefined;
@@ -234,10 +296,7 @@ export function createTaskCallbacks({
         backendConnection: {
           subscribeState: backendConnection.subscribeState,
         },
-        context: {
-          stateRootId: state.appServerStateRootId as StateRootId,
-          clientInstanceId: clientInstanceId as ClientInstanceId,
-        },
+        context: {},
         dispatch,
         onBaselineError: (error) => dispatch({
           type: "toolDetail:error",

@@ -1,6 +1,6 @@
 use std::{
     ops::{Deref, DerefMut},
-    sync::{atomic::AtomicU64, Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -8,57 +8,57 @@ use crate::protocol::host::HostRequest;
 use crate::tasks::product_api::ResolvedSentFile;
 use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
-use openaide_app_server_protocol::methods::{
-    AGENT_AUTHENTICATE, AGENT_LOGOUT, FILE_VIEWER_CHANGES, FILE_VIEWER_DIFF,
-    FILE_VIEWER_EXISTING_FILES, FILE_VIEWER_LIST_DIRECTORY, FILE_VIEWER_OPEN,
-    FILE_VIEWER_OPEN_FROM_HANDLE, FILE_VIEWER_REFRESH, FILE_VIEWER_SEARCH, TASK_IMAGE,
-};
 use openaide_app_server_protocol::server_requests::SHELL_OPEN_EXTERNAL;
 use serde_json::{json, Value};
 
 use crate::app_lifecycle::{LifecycleState, ShutdownCause, ShutdownCompletion};
 use crate::client_lifecycle::{AppServerTime, ClientExpiryOutcome, ConnectionId};
+use crate::dispatcher::Dispatcher;
 use crate::protocol::errors::RuntimeError;
-use crate::server_requests::ServerRequestDelivery;
 #[cfg(test)]
 use crate::server_requests::{OpenRequestOutcome, ServerRequestDraft};
 use crate::shell_file_handles::ShellFileRevealTarget;
-use crate::snapshots::TaskNavigationSnapshotSource;
-use crate::task_events::TaskUpdate;
 #[cfg(test)]
 use crate::tasks::product_api::NativeCatalogRefreshRequester;
 use openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot;
 
-use super::task_handlers::publication::PreparedProjectEntries;
-use super::task_update_publisher::TaskUpdatePublication;
+use super::off_lock::Step;
+use super::outbox::{OutboundMessage, ProtocolExchange, ReplyRoute};
+use super::request_log::{OffLock, RequestLog};
+use super::stdio::wire::InboundRejection;
 use super::{
-    AppServerProbeFacts, DeliverySignal, GatewayEventDelivery, GatewayOutcome,
-    InboundProtocolMessage, RpcGateway,
+    AppServerProbeFacts, DeliverySignal, GatewayOutcome, InboundProtocolMessage, RpcGateway,
 };
 
 /// A client request waiting this long for the protocol lock is user-visible latency:
-/// every request and publication on this gateway is serialized behind one mutex.
+/// every request takes it, if only to be admitted and answered.
 const SLOW_LOCK_WAIT: Duration = Duration::from_millis(100);
 
-mod relay;
-mod task_image;
 mod uploads;
+
+#[cfg(test)]
+type ReadHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct SharedRpcGateway {
     gateway: Arc<Mutex<RpcGateway>>,
-    deliveries: DeliverySignal,
+    /// The gateway's dispatcher, reachable without the protocol lock.
+    dispatcher: Dispatcher,
     slow_lock_wait: Duration,
-    /// Held here so publications can read navigation without the protocol lock.
-    task_navigation: Arc<dyn TaskNavigationSnapshotSource>,
-    project_entries_generation: Arc<AtomicU64>,
+    /// Lets a test hold a concurrent read where its slow work would run.
+    #[cfg(test)]
+    read_hook: Option<ReadHook>,
 }
 
-/// Gateway access that may have queued client deliveries. Releasing it wakes
-/// transport links, so no publication site has to remember to signal.
+/// A handled inbound message: the outcome, and the protocol lock it was produced under. The
+/// reply joins the outbox before this guard is released.
+type Handled<'a> = (SignallingGateway<'a>, GatewayOutcome);
+
+/// Gateway access that may have made server requests deliverable, which only a link asking for
+/// them queues. Releasing it wakes the links, so no such site has to remember to.
 struct SignallingGateway<'a> {
     gateway: Option<MutexGuard<'a, RpcGateway>>,
-    deliveries: &'a DeliverySignal,
+    deliveries: DeliverySignal,
 }
 
 impl Deref for SignallingGateway<'_> {
@@ -110,18 +110,31 @@ impl SharedRpcGateway {
     }
     pub fn new(gateway: RpcGateway) -> Self {
         Self {
-            task_navigation: gateway.snapshots.task_navigation_source(),
-            project_entries_generation: gateway.project_entries_generation.clone(),
+            dispatcher: gateway.dispatcher.clone(),
             gateway: Arc::new(Mutex::new(gateway)),
-            deliveries: DeliverySignal::default(),
             slow_lock_wait: SLOW_LOCK_WAIT,
+            #[cfg(test)]
+            read_hook: None,
         }
+    }
+
+    /// Runs `hook` with the method name at the start of each concurrent read, before it takes
+    /// any lock, so a test can park the read the way a slow disk or git call would.
+    #[cfg(test)]
+    pub(crate) fn with_read_hook(mut self, hook: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.read_hook = Some(Arc::new(hook));
+        self
     }
 
     #[cfg(test)]
     pub(crate) fn with_slow_lock_wait(mut self, threshold: Duration) -> Self {
         self.slow_lock_wait = threshold;
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dispatcher(&self) -> &Dispatcher {
+        &self.dispatcher
     }
 
     /// Lets a test observe from inside a read whether the protocol lock is held.
@@ -132,13 +145,13 @@ impl SharedRpcGateway {
 
     /// Wake source for transport links waiting on this gateway's deliveries.
     pub fn delivery_signal(&self) -> DeliverySignal {
-        self.deliveries.clone()
+        self.dispatcher.delivery_signal()
     }
 
     fn lock(&self) -> SignallingGateway<'_> {
         SignallingGateway {
             gateway: Some(self.lock_quiet()),
-            deliveries: &self.deliveries,
+            deliveries: self.dispatcher.delivery_signal(),
         }
     }
 
@@ -179,361 +192,101 @@ impl SharedRpcGateway {
 
     /// Asked every second and only reads, so it stays silent.
     pub fn has_task_navigation_subscribers(&self) -> bool {
-        self.lock_quiet()
-            .state_stream
-            .subscription_count_for_kind(|scope| {
-                matches!(
-                    scope,
-                    openaide_app_server_protocol::state::SubscriptionScope::TaskNavigation {
-                        section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-                        ..
-                    }
-                )
-            })
-            > 0
+        self.dispatcher.has_tasks_view()
     }
 
-    pub fn handle_inbound(
+    /// Runs one inbound message and queues its reply. What the message changed is queued already,
+    /// by whoever changed it. Returns whether a reply was queued.
+    pub fn dispatch_inbound(
+        &self,
+        connection_id: ConnectionId,
+        message: InboundProtocolMessage,
+        now: AppServerTime,
+    ) -> bool {
+        let clock = completion_clock(now);
+        self.handle_queued(connection_id, message, now, clock, |_| ())
+            .1
+    }
+
+    /// Like [`Self::dispatch_inbound`], and also returns a copy of the outcome to inspect.
+    #[cfg(test)]
+    pub(crate) fn handle_inbound(
         &self,
         connection_id: ConnectionId,
         message: InboundProtocolMessage,
         now: AppServerTime,
     ) -> GatewayOutcome {
-        let started_at = Instant::now();
-        self.handle_inbound_with_completion_clock(connection_id, message, now, || {
-            let elapsed_ms = started_at
-                .elapsed()
-                .as_millis()
-                .try_into()
-                .unwrap_or(u64::MAX);
-            AppServerTime(now.0.saturating_add(elapsed_ms))
-        })
+        let clock = completion_clock(now);
+        self.handle_queued(connection_id, message, now, clock, Clone::clone)
+            .0
     }
 
-    fn handle_inbound_with_completion_clock(
+    fn handle_queued<R>(
         &self,
         connection_id: ConnectionId,
         message: InboundProtocolMessage,
         now: AppServerTime,
         completion_clock: impl FnOnce() -> AppServerTime,
-    ) -> GatewayOutcome {
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. }
-            if matches!(method.as_str(), FILE_VIEWER_LIST_DIRECTORY | FILE_VIEWER_SEARCH | FILE_VIEWER_EXISTING_FILES | FILE_VIEWER_CHANGES | FILE_VIEWER_DIFF))
+        inspect: impl FnOnce(&GatewayOutcome) -> R,
+    ) -> (R, bool) {
+        let route = ReplyRoute::for_message(&message);
+        let (gateway, outcome) =
+            self.handle_with_completion_clock(connection_id, message, now, completion_clock);
+        let inspected = inspect(&outcome);
+        let replied = self.dispatcher.reply(outcome, route);
+        drop(gateway);
+        (inspected, replied)
+    }
+
+    fn handle_with_completion_clock(
+        &self,
+        connection_id: ConnectionId,
+        message: InboundProtocolMessage,
+        now: AppServerTime,
+        completion_clock: impl FnOnce() -> AppServerTime,
+    ) -> Handled<'_> {
+        #[cfg(test)]
+        if let (Some(hook), InboundProtocolMessage::ClientRequest { method, .. }) =
+            (&self.read_hook, &message)
         {
-            return self.handle_project_files_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. }
-            if matches!(method.as_str(), FILE_VIEWER_OPEN | FILE_VIEWER_OPEN_FROM_HANDLE | FILE_VIEWER_REFRESH))
-        {
-            return self.handle_file_viewer_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if super::device_handlers::is_relay_method(method))
-        {
-            return self.handle_relay_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == TASK_IMAGE)
-        {
-            return self.handle_task_image_without_protocol_lock(
-                connection_id,
-                message,
-                now,
-                completion_clock,
-            );
-        }
-        if matches!(
-            &message,
-            InboundProtocolMessage::ClientRequest { method, .. }
-                if method == AGENT_AUTHENTICATE || method == AGENT_LOGOUT
-        ) {
-            return if matches!(&message, InboundProtocolMessage::ClientRequest { method, .. } if method == AGENT_AUTHENTICATE)
-            {
-                self.handle_agent_authenticate_without_protocol_lock(
-                    connection_id,
-                    message,
-                    now,
-                    completion_clock,
-                )
-            } else {
-                self.handle_agent_logout_without_protocol_lock(
-                    connection_id,
-                    message,
-                    now,
-                    completion_clock,
-                )
-            };
+            if super::concurrent_reads::is_concurrent_read(method) {
+                hook(method);
+            }
         }
         let wait_started_at = Instant::now();
         let mut gateway = self.lock();
         self.log_slow_client_lock_wait(&connection_id, &message, wait_started_at.elapsed());
-        let outcome = gateway.handle_inbound(connection_id.clone(), message, now);
-        // An authenticated request that completes after a long Agent operation is fresh
-        // client-liveness evidence. Renew before releasing the protocol lock so the expiry
-        // worker cannot invalidate the client between completion and the next heartbeat.
-        // Attachment leases deliberately remain tied to request-start transport activity;
-        // completion must not revive handles already abandoned during the long request.
-        gateway
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
-        outcome
-    }
-
-    fn handle_project_files_without_protocol_lock(
-        &self,
-        connection_id: ConnectionId,
-        message: InboundProtocolMessage,
-        now: AppServerTime,
-        completion_clock: impl FnOnce() -> AppServerTime,
-    ) -> GatewayOutcome {
-        let read = {
-            let mut gateway = self.lock();
-            if gateway.update_shutdown.is_some()
-                || gateway
-                    .client_hub
-                    .context_for_connection(&connection_id)
-                    .is_none()
-            {
-                return gateway.handle_inbound(connection_id, message, now);
-            }
-            gateway
-                .client_hub
-                .observe_connection_activity(&connection_id, now);
-            let InboundProtocolMessage::ClientRequest {
-                id,
-                method,
-                params,
-                meta,
-            } = &message
-            else {
-                unreachable!()
-            };
-            match gateway.prepare_project_files(&connection_id, method, params.clone()) {
-                Ok(read) => read,
-                Err(error) => return gateway.error(connection_id, id.clone(), meta.clone(), error),
+        let log = RequestLog::start(&connection_id, &message);
+        let outside = match gateway.begin_inbound(connection_id.clone(), message, now) {
+            Step::Outside(outside) => outside,
+            Step::Done(outcome) => {
+                gateway.renew_after_completion(&connection_id, completion_clock());
+                if let Some(log) = log {
+                    log.complete(&outcome, None);
+                }
+                return (gateway, outcome);
             }
         };
-        let InboundProtocolMessage::ClientRequest {
-            id, method, meta, ..
-        } = message
-        else {
-            unreachable!()
-        };
-        let result = read.run(&id, &meta);
+        drop(gateway);
+        let returned = outside.run();
+        let ran_for = returned.outside_for;
+        let wait_started_at = Instant::now();
         let mut gateway = self.lock();
-        if !gateway
-            .client_hub
-            .context_for_connection(&connection_id)
-            .is_some_and(|client| client.client_instance_id == read.owner)
-        {
-            return gateway.error(
-                connection_id,
-                id,
-                meta,
-                super::responses::not_initialized(method),
-            );
+        let lock_wait = wait_started_at.elapsed();
+        self.log_slow_lock_wait(&connection_id, "request_return", None, lock_wait);
+        let (outcome, client_still_connected) = gateway.finish(returned);
+        if client_still_connected {
+            gateway.renew_after_completion(&connection_id, completion_clock());
         }
-        gateway
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
-        gateway.result(connection_id, id, meta, result)
-    }
-
-    fn handle_file_viewer_without_protocol_lock(
-        &self,
-        connection_id: ConnectionId,
-        message: InboundProtocolMessage,
-        now: AppServerTime,
-        completion_clock: impl FnOnce() -> AppServerTime,
-    ) -> GatewayOutcome {
-        let read = {
-            let mut gateway = self.lock();
-            // Keep routing's initialization/shutdown rejection and lease activity semantics.
-            if gateway.update_shutdown.is_some()
-                || gateway
-                    .client_hub
-                    .context_for_connection(&connection_id)
-                    .is_none()
-            {
-                return gateway.handle_inbound(connection_id, message, now);
-            }
-            if let Some(client) = gateway
-                .client_hub
-                .observe_connection_activity(&connection_id, now)
-            {
-                gateway.attachments.keep_alive_for_client(&client);
-            }
-            let InboundProtocolMessage::ClientRequest {
-                id,
-                method,
-                params,
-                meta,
-            } = &message
-            else {
-                unreachable!()
+        if let Some(log) = log {
+            let off_lock = OffLock {
+                ran_for,
+                lock_wait,
+                client_still_connected,
             };
-            match gateway.prepare_file_viewer_read(&connection_id, method, params.clone()) {
-                Ok(read) => read,
-                Err(error) => return gateway.error(connection_id, id.clone(), meta.clone(), error),
-            }
-        };
-        let InboundProtocolMessage::ClientRequest {
-            id, method, meta, ..
-        } = message
-        else {
-            unreachable!()
-        };
-        let snapshot = read.run(&id);
-        let mut gateway = self.lock();
-        // A reconnect or detach while decoding must not deliver old contents to a new owner.
-        if !gateway
-            .client_hub
-            .context_for_connection(&connection_id)
-            .is_some_and(|client| client.client_instance_id == read.owner)
-        {
-            gateway.file_viewer.release(&read.owner, &snapshot.handle);
-            return gateway.error(
-                connection_id,
-                id,
-                meta,
-                super::responses::not_initialized(method),
-            );
+            log.complete(&outcome, Some(off_lock));
         }
-        gateway
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
-        gateway.result(connection_id, id, meta, snapshot)
-    }
-
-    fn handle_agent_authenticate_without_protocol_lock(
-        &self,
-        connection_id: ConnectionId,
-        message: InboundProtocolMessage,
-        now: AppServerTime,
-        completion_clock: impl FnOnce() -> AppServerTime,
-    ) -> GatewayOutcome {
-        let InboundProtocolMessage::ClientRequest {
-            id, params, meta, ..
-        } = message
-        else {
-            unreachable!("authenticate path only handles client requests");
-        };
-        let prepared = {
-            let mut gateway = self.lock();
-            gateway.prepare_agent_authenticate(
-                connection_id.clone(),
-                id.clone(),
-                params,
-                meta.clone(),
-                now,
-            )
-        };
-        let outcome = match prepared {
-            Err(outcome) => *outcome,
-            Ok((params, workflow)) => {
-                let secret_resolver = if params.secret_env.is_empty()
-                    || !connection_id.as_str().starts_with("local-http:")
-                {
-                    None
-                } else {
-                    self.client_secret_resolver(&connection_id)
-                };
-                let terminal_runner = self.client_auth_terminal(&connection_id);
-                let result =
-                    workflow.authenticate_with_client(params, secret_resolver, terminal_runner);
-                let mut gateway = self.lock();
-                gateway.finish_agent_authenticate(connection_id.clone(), id, meta, now, result)
-            }
-        };
-        self.lock()
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
-        outcome
-    }
-
-    fn client_secret_resolver(
-        &self,
-        connection_id: &ConnectionId,
-    ) -> Option<Arc<dyn crate::agent::AgentSecretResolver>> {
-        let gateway = self.lock();
-        let client_instance_id = gateway
-            .client_hub
-            .context_for_connection(connection_id)?
-            .client_instance_id;
-        let delivery = gateway.client_hub.delivery_for(&client_instance_id)?;
-        Some(Arc::new(crate::agent::ClientSecretResolver::new(
-            gateway.server_requests.clone(),
-            client_instance_id,
-            delivery,
-        )))
-    }
-
-    fn client_auth_terminal(
-        &self,
-        connection_id: &ConnectionId,
-    ) -> Option<Arc<dyn crate::agent::auth_terminal::AuthTerminalRunner>> {
-        if !connection_id.as_str().starts_with("local-http:") {
-            return None;
-        }
-        let gateway = self.lock();
-        let context = gateway.client_hub.context_for_connection(connection_id)?;
-        let delivery = gateway
-            .client_hub
-            .delivery_for(&context.client_instance_id)?;
-        Some(Arc::new(
-            crate::agent::auth_terminal::ClientAuthTerminal::new(
-                gateway.server_requests.clone(),
-                context.client_instance_id,
-                delivery,
-            ),
-        ))
-    }
-
-    fn handle_agent_logout_without_protocol_lock(
-        &self,
-        connection_id: ConnectionId,
-        message: InboundProtocolMessage,
-        now: AppServerTime,
-        completion_clock: impl FnOnce() -> AppServerTime,
-    ) -> GatewayOutcome {
-        let InboundProtocolMessage::ClientRequest {
-            id, params, meta, ..
-        } = message
-        else {
-            unreachable!("logout path only handles client requests");
-        };
-        let prepared = self.lock().prepare_agent_logout(
-            connection_id.clone(),
-            id.clone(),
-            params,
-            meta.clone(),
-            now,
-        );
-        let outcome = match prepared {
-            Err(outcome) => *outcome,
-            Ok((params, workflow)) => {
-                let result = workflow.logout(params);
-                self.lock()
-                    .finish_agent_logout(connection_id.clone(), id, meta, now, result)
-            }
-        };
-        self.lock()
-            .client_hub
-            .observe_connection_activity(&connection_id, completion_clock());
-        outcome
+        (gateway, outcome)
     }
 
     #[cfg(test)]
@@ -544,7 +297,8 @@ impl SharedRpcGateway {
         now: AppServerTime,
         completed_at: AppServerTime,
     ) -> GatewayOutcome {
-        self.handle_inbound_with_completion_clock(connection_id, message, now, || completed_at)
+        self.handle_queued(connection_id, message, now, || completed_at, Clone::clone)
+            .0
     }
 
     pub fn probe_facts(&self) -> AppServerProbeFacts {
@@ -594,18 +348,51 @@ impl SharedRpcGateway {
         )
     }
 
-    /// Keeps an initialized client live while its authenticated transport is active.
-    pub fn observe_connection_activity(
-        &self,
-        connection_id: &ConnectionId,
-        now: AppServerTime,
-    ) -> bool {
+    /// Keeps an initialized client live while its link is active, and queues the server
+    /// requests it can now answer. Returns false when no initialized client owns the connection.
+    pub fn observe_link_activity(&self, connection_id: &ConnectionId, now: AppServerTime) -> bool {
         let wait_started_at = Instant::now();
         let mut gateway = self.lock_quiet();
         // Every link takes this before writing a frame, so a slow wait here is latency
         // on the server-to-client path that no request duration shows.
         self.log_slow_lock_wait(connection_id, "delivery", None, wait_started_at.elapsed());
-        gateway.observe_connection_activity(connection_id, now)
+        if !gateway.observe_connection_activity(connection_id, now) {
+            return false;
+        }
+        let requests = gateway.drain_server_requests_for_connection(connection_id, now);
+        self.dispatcher.queue_server_requests(requests);
+        true
+    }
+
+    /// Queues the server requests this connection can now answer, without counting as client
+    /// activity.
+    pub fn queue_deliverable_server_requests(
+        &self,
+        connection_id: &ConnectionId,
+        now: AppServerTime,
+    ) {
+        let mut gateway = self.lock_quiet();
+        let requests = gateway.drain_server_requests_for_connection(connection_id, now);
+        self.dispatcher.queue_server_requests(requests);
+    }
+
+    /// Answers a message the transport refused before dispatch, in sequence with everything
+    /// already queued for the connection.
+    pub(crate) fn queue_rejection(
+        &self,
+        connection_id: &ConnectionId,
+        rejection: InboundRejection,
+    ) {
+        self.dispatcher.queue_rejection(connection_id, rejection);
+    }
+
+    /// Moves the connection's outbound sequence to `write`. See [`Dispatcher::transfer`].
+    pub(crate) fn transfer_outbound<R>(
+        &self,
+        connection_id: &ConnectionId,
+        write: impl FnOnce(Vec<OutboundMessage>) -> R,
+    ) -> R {
+        self.dispatcher.transfer(connection_id, write)
     }
 
     /// The Task attention cursor this connection would be answered with now.
@@ -630,30 +417,6 @@ impl SharedRpcGateway {
         super::task_attention_handlers::current_task_attention(snapshots.as_ref())
             .ok()
             .map(|result| result.cursor)
-    }
-
-    /// Publishes one committed Task update. Deliveries reach links through the delivery
-    /// signal; the caller receives only lock timing for its batch diagnostics.
-    pub fn publish_committed_task_update(
-        &self,
-        update: &TaskUpdate,
-        now: AppServerTime,
-    ) -> TaskUpdatePublication {
-        let projection_started_at = Instant::now();
-        let prepared = PreparedProjectEntries::for_update(
-            update,
-            self.task_navigation.as_ref(),
-            &self.project_entries_generation,
-        );
-        let wait_started_at = Instant::now();
-        let mut gateway = self.lock();
-        let held_since = Instant::now();
-        gateway.publish_prepared_task_update(update, prepared, now);
-        TaskUpdatePublication {
-            lock_wait: held_since.duration_since(wait_started_at),
-            lock_held: held_since.elapsed(),
-            projection: wait_started_at.duration_since(projection_started_at),
-        }
     }
 
     fn log_slow_client_lock_wait(
@@ -694,50 +457,29 @@ impl SharedRpcGateway {
         );
     }
 
-    pub fn publish_worktree_repository_update(
-        &self,
-        repository: WorktreeRepositorySnapshot,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
+    pub fn publish_worktree_repository_update(&self, repository: WorktreeRepositorySnapshot) {
         self.lock()
-            .publish_background_worktree_repository_update(repository, now)
+            .publish_background_worktree_repository_update(repository);
     }
 
-    pub fn publish_agent_status_update(&self, now: AppServerTime) -> Vec<GatewayEventDelivery> {
-        self.lock().publish_background_agent_status_update(now)
+    pub fn publish_agent_status_update(&self) {
+        self.lock().publish_background_agent_status_update();
     }
 
     pub fn remote_devices(&self) -> Option<crate::remote_devices::RemoteDevices> {
         self.lock_quiet().remote_device_service()
     }
 
-    pub fn publish_device_collection_update(
-        &self,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        self.lock().publish_background_device_collection_update(now)
+    pub fn publish_device_collection_update(&self) {
+        self.lock().publish_background_device_collection_update();
     }
 
     pub fn terminals(&self) -> crate::terminals::Terminals {
         self.lock_quiet().terminals.clone()
     }
 
-    pub fn publish_terminal_collection_update(
-        &self,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        self.lock()
-            .publish_background_terminal_collection_update(now)
-    }
-
-    pub fn publish_committed_task_update_for_connection(
-        &self,
-        connection_id: &ConnectionId,
-        update: &TaskUpdate,
-        now: AppServerTime,
-    ) -> (Vec<GatewayEventDelivery>, Vec<ServerRequestDelivery>) {
-        self.lock()
-            .publish_committed_task_update_for_connection(connection_id, update, now)
+    pub fn publish_terminal_collection_update(&self) {
+        self.lock().publish_background_terminal_collection_update();
     }
 
     /// Records an Agent's sign-in URL as Sign-in Flow state that every client renders. The URL is
@@ -776,21 +518,25 @@ impl SharedRpcGateway {
         })
     }
 
-    pub fn drain_server_requests_for_connection(
+    /// Queues the connection's deliverable server requests and takes them, dropping anything
+    /// else queued for it.
+    #[cfg(test)]
+    pub(crate) fn drain_server_requests_for_connection(
         &self,
         connection_id: &ConnectionId,
         now: AppServerTime,
-    ) -> Vec<ServerRequestDelivery> {
-        self.lock_quiet()
-            .drain_server_requests_for_connection(connection_id, now)
-    }
-
-    pub fn drain_event_deliveries_for_connection(
-        &self,
-        connection_id: &ConnectionId,
-    ) -> Vec<GatewayEventDelivery> {
-        self.lock_quiet()
-            .drain_event_deliveries_for_connection(connection_id)
+    ) -> Vec<openaide_app_server_protocol::envelopes::ServerRequestEnvelope<serde_json::Value>>
+    {
+        self.queue_deliverable_server_requests(connection_id, now);
+        self.transfer_outbound(connection_id, |messages| {
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    OutboundMessage::ServerRequest(envelope) => Some(envelope),
+                    _ => None,
+                })
+                .collect()
+        })
     }
 
     pub fn expire_client_after_reconnect_grace(
@@ -844,5 +590,52 @@ impl SharedRpcGateway {
         task_id: &TaskId,
     ) -> Vec<openaide_app_server_protocol::snapshot::PendingRequestSnapshot> {
         self.lock().server_requests.pending_for_task(task_id)
+    }
+}
+
+impl RpcGateway {
+    /// An authenticated request that completes after a long Agent operation is fresh
+    /// client-liveness evidence. It is recorded before the protocol lock is released, so the
+    /// expiry worker cannot invalidate the client between completion and the next heartbeat.
+    /// Attachment leases deliberately remain tied to request-start transport activity;
+    /// completion must not revive handles already abandoned during the long request.
+    fn renew_after_completion(
+        &mut self,
+        connection_id: &ConnectionId,
+        completed_at: AppServerTime,
+    ) {
+        self.client_hub
+            .observe_connection_activity(connection_id, completed_at);
+    }
+}
+
+/// The request's start time advanced by its wall-clock duration, read when it completes.
+fn completion_clock(now: AppServerTime) -> impl FnOnce() -> AppServerTime {
+    let started_at = Instant::now();
+    move || {
+        let elapsed_ms = started_at
+            .elapsed()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX);
+        AppServerTime(now.0.saturating_add(elapsed_ms))
+    }
+}
+
+impl ProtocolExchange for SharedRpcGateway {
+    fn dispatch(&self, connection_id: ConnectionId, message: InboundProtocolMessage) -> bool {
+        self.dispatch_inbound(connection_id, message, AppServerTime::now())
+    }
+
+    fn observe_link(&self, connection_id: &ConnectionId) -> bool {
+        self.observe_link_activity(connection_id, AppServerTime::now())
+    }
+
+    fn transfer<R>(
+        &self,
+        connection_id: &ConnectionId,
+        write: impl FnOnce(Vec<OutboundMessage>) -> R,
+    ) -> R {
+        self.transfer_outbound(connection_id, write)
     }
 }

@@ -197,6 +197,7 @@ impl AgentRuntime for BlockingHistoryAgent {
 
 #[test]
 fn definitive_missing_session_on_open_removes_history_without_listing() {
+    let diagnostic_logs = crate::logging::capture_test_logs();
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().join("state")).unwrap();
     let mut task = task_record(
@@ -227,6 +228,22 @@ fn definitive_missing_session_on_open_removes_history_without_listing() {
             })
         )
     });
+    // The log follows the removal that made the Task disappear. A snapshot
+    // drains the capture, so matches accumulate across polls.
+    let reconciled = std::cell::RefCell::new(Vec::new());
+    wait_until(|| {
+        reconciled
+            .borrow_mut()
+            .extend(diagnostic_logs.snapshot().into_iter().filter(|entry| {
+                entry["event"] == "native_session_history_reconciled"
+                    && entry["fields"]["task_id"] == "missing-on-open"
+            }));
+        !reconciled.borrow().is_empty()
+    });
+    let reconciled = reconciled.into_inner();
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0]["fields"]["evidence"], "session_open");
+    assert_eq!(reconciled[0]["fields"]["removed_count"], 1);
 }
 
 struct MissingHistoryAgent;
@@ -322,10 +339,16 @@ fn incomplete_listing_never_removes_missing_history() {
                 }],
             )
             .unwrap();
-        let result = api.refresh_native_session_project_trees(
-            None,
-            Some(if scenario == "bounded" { 1 } else { 20 }),
+        api.native_session_catalog().discovery().replace_demand(
+            [(
+                project_id_for_workspace(workspace.to_str().unwrap())
+                    .as_str()
+                    .to_string(),
+                if scenario == "bounded" { 1 } else { 20 },
+            )]
+            .into(),
         );
+        let result = api.refresh_native_session_project_trees(None);
         assert_eq!(result.is_err(), scenario == "failed");
         assert!(
             !store.read_task("preserved-history").unwrap().tombstoned,

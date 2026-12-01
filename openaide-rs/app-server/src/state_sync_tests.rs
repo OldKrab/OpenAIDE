@@ -1,310 +1,223 @@
-use openaide_app_server_protocol::client::{
-    ClientCapabilities, RequestedSurface, ShellDescriptor, ShellKind,
-};
-use openaide_app_server_protocol::events::{AppServerEventPayload, EventScope, TaskChanges};
-use openaide_app_server_protocol::ids::{ClientInstanceId, StateRootId, TaskId};
-use openaide_app_server_protocol::snapshot::{
-    AgentCollectionSnapshot, ProjectCollectionSnapshot, TaskHistorySyncSnapshot,
-};
+use openaide_app_server_protocol::events::{AppServerEventPayload, TaskChanges};
+use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
+use openaide_app_server_protocol::snapshot::TaskHistorySyncSnapshot;
 use openaide_app_server_protocol::state::SubscriptionScope;
-
-use crate::client_lifecycle::{ClientContext, ConnectionId};
-use crate::snapshots::SnapshotBuilder;
 
 use super::*;
 
 #[test]
-fn subscribe_returns_scope_baseline_and_registers_subscription() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    let result = stream
-        .subscribe(
-            &ctx("client-1", "conn-1"),
-            SubscriptionScope::TaskNavigation {
-                section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-                project_ids: None,
-            },
-            &snapshots(),
-            AppServerTime(1),
-        )
-        .unwrap();
+fn subscribing_twice_keeps_one_subscription() {
+    let mut stream = StateStream::new();
 
-    assert_eq!(result.cursor.as_str(), "cursor-0");
-    assert_eq!(stream.subscription_count(), 1);
+    assert!(stream.subscribe(client("client-1"), task_scope("task-1")));
+    assert!(!stream.subscribe(client("client-1"), task_scope("task-1")));
+
+    assert_eq!(audience_of(&mut stream, task_changed("task-1")).len(), 1);
 }
 
 #[test]
-fn task_subscription_presence_follows_subscribe_unsubscribe_and_client_expiry() {
-    let presence = TaskSubscriptionPresence::default();
-    let mut stream =
-        StateStream::with_task_subscription_presence(StateRootId::from("root-1"), presence.clone());
-    let context = ctx("client-1", "conn-1");
-    let scope = SubscriptionScope::Task {
-        task_id: TaskId::from("task-1"),
-    };
+fn a_task_event_reaches_only_that_tasks_subscribers() {
+    let mut stream = stream_with(&[
+        ("client-1", nav_scope()),
+        ("client-1", task_scope("task-1")),
+        ("client-1", task_scope("task-2")),
+    ]);
 
-    stream
-        .subscribe(&context, scope.clone(), &snapshots(), AppServerTime(1))
-        .unwrap();
-    assert!(presence.has_subscribers("task-1"));
+    let audience = audience_of(&mut stream, task_changed("task-1"));
 
-    stream.unsubscribe(&context, scope.clone(), AppServerTime(2));
-    assert!(!presence.has_subscribers("task-1"));
-
-    stream
-        .subscribe(&context, scope, &snapshots(), AppServerTime(3))
-        .unwrap();
-    stream.drop_client_subscriptions(&context.client_instance_id);
-    assert!(!presence.has_subscribers("task-1"));
+    assert_eq!(audience, [record("client-1", task_scope("task-1"))]);
 }
 
 #[test]
-fn unrelated_subscription_event_does_not_advance_task_cursor() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    let context = ctx("client-1", "conn-1");
-    let task_scope = SubscriptionScope::Task {
-        task_id: TaskId::from("task-1"),
-    };
-    let task_baseline = stream
-        .subscribe(&context, task_scope.clone(), &snapshots(), AppServerTime(1))
-        .unwrap();
-    stream
-        .subscribe(
-            &context,
-            SubscriptionScope::Agents,
-            &snapshots(),
-            AppServerTime(1),
-        )
-        .unwrap();
+fn clients_sharing_one_scope_all_receive_the_event() {
+    let mut stream = stream_with(&[
+        ("client-1", task_scope("task-1")),
+        ("client-2", task_scope("task-1")),
+    ]);
 
-    let agent_event = stream.publish_committed(
-        state_root_scope(),
-        AppServerEventPayload::AgentCollectionUpdated {
-            agents: AgentCollectionSnapshot { agents: Vec::new() },
-        },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(2),
-    );
-    assert_eq!(agent_event.deliveries.len(), 1);
+    let audience = audience_of(&mut stream, task_changed("task-1"));
+
     assert_eq!(
-        agent_event.deliveries[0].event.subscription,
-        SubscriptionScope::Agents
-    );
-
-    let task_event = stream.publish_committed(
-        task_event_scope("task-1"),
-        AppServerEventPayload::TaskChanged {
-            task_id: TaskId::from("task-1"),
-            revision: 2,
-            changes: TaskChanges::default(),
-        },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(3),
-    );
-    assert_eq!(task_event.deliveries.len(), 1);
-    assert_eq!(
-        task_event.deliveries[0].event.previous_cursor,
-        task_baseline.cursor
-    );
-    assert_eq!(task_event.deliveries[0].event.cursor.as_str(), "cursor-1");
-    assert_eq!(task_event.deliveries[0].event.subscription, task_scope);
-}
-
-#[test]
-fn clients_sharing_one_scope_receive_the_same_cursor_link() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    for client in ["client-1", "client-2"] {
-        stream
-            .subscribe(
-                &ctx(client, &format!("conn-{client}")),
-                SubscriptionScope::Projects,
-                &snapshots(),
-                AppServerTime(1),
-            )
-            .unwrap();
-    }
-
-    let publish = stream.publish_committed(
-        state_root_scope(),
-        AppServerEventPayload::ProjectCollectionUpdated {
-            projects: ProjectCollectionSnapshot {
-                projects: Vec::new(),
-            },
-        },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(2),
-    );
-
-    assert_eq!(publish.deliveries.len(), 2);
-    assert!(publish
-        .deliveries
-        .iter()
-        .all(
-            |delivery| delivery.event.previous_cursor.as_str() == "cursor-0"
-                && delivery.event.cursor.as_str() == "cursor-1"
-                && delivery.event.subscription == SubscriptionScope::Projects
-        ));
-}
-
-#[test]
-fn project_updates_do_not_leak_into_navigation_or_task_subscriptions() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    let context = ctx("client-1", "conn-1");
-    for scope in [
-        SubscriptionScope::Projects,
-        SubscriptionScope::TaskNavigation {
-            section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-            project_ids: None,
-        },
-        SubscriptionScope::Task {
-            task_id: TaskId::from("task-1"),
-        },
-    ] {
-        stream
-            .subscribe(&context, scope, &snapshots(), AppServerTime(1))
-            .unwrap();
-    }
-
-    let publish = stream.publish_committed(
-        state_root_scope(),
-        AppServerEventPayload::ProjectCollectionUpdated {
-            projects: ProjectCollectionSnapshot {
-                projects: Vec::new(),
-            },
-        },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(2),
-    );
-
-    assert_eq!(publish.deliveries.len(), 1);
-    assert_eq!(
-        publish.deliveries[0].event.subscription,
-        SubscriptionScope::Projects
+        audience,
+        [
+            record("client-1", task_scope("task-1")),
+            record("client-2", task_scope("task-1")),
+        ]
     );
 }
 
 #[test]
-fn history_sync_uses_the_matching_task_stream() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    let scope = SubscriptionScope::Task {
-        task_id: TaskId::from("task-1"),
-    };
-    stream
-        .subscribe(
-            &ctx("client-1", "conn-1"),
-            scope.clone(),
-            &snapshots(),
-            AppServerTime(1),
-        )
-        .unwrap();
+fn history_sync_reaches_the_task_subscription() {
+    let mut stream = stream_with(&[("client-1", task_scope("task-1"))]);
 
-    let publish = stream.publish_committed(
-        task_event_scope("task-1"),
+    let audience = audience_of(
+        &mut stream,
         AppServerEventPayload::TaskHistorySyncUpdated {
             task_id: TaskId::from("task-1"),
             history_sync: TaskHistorySyncSnapshot::Syncing { generation: 1 },
         },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(2),
     );
 
-    assert_eq!(publish.deliveries.len(), 1);
-    assert_eq!(publish.deliveries[0].event.subscription, scope);
+    assert_eq!(audience, [record("client-1", task_scope("task-1"))]);
 }
 
 #[test]
-fn navigation_change_is_delivered_only_to_navigation_scope() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    stream
-        .subscribe(
-            &ctx("client-1", "conn-1"),
-            SubscriptionScope::TaskNavigation {
-                section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
-                project_ids: None,
-            },
-            &snapshots(),
-            AppServerTime(1),
-        )
-        .unwrap();
+fn a_navigation_frame_reaches_only_the_client_whose_view_it_is() {
+    let mut stream = stream_with(&[("client-1", nav_scope()), ("client-2", nav_scope())]);
 
-    let publish = stream.publish_committed(
-        state_root_scope(),
-        AppServerEventPayload::RefreshStateChanged {
-            refresh: openaide_app_server_protocol::snapshot::TaskNavigationRefreshState::Refreshing,
+    let audience = stream.audience(&EventAddress::Client {
+        client: client("client-1"),
+        scope: nav_scope(),
+    });
+
+    assert_eq!(audience, [record("client-1", nav_scope())]);
+}
+
+#[test]
+fn a_removed_task_ends_its_task_subscriptions_after_the_last_event() {
+    let mut stream = stream_with(&[
+        ("client-1", nav_scope()),
+        ("client-1", task_scope("task-1")),
+        ("client-1", task_scope("task-2")),
+    ]);
+
+    let removed = audience_of(
+        &mut stream,
+        AppServerEventPayload::TaskChanged {
+            task_id: TaskId::from("task-1"),
+            revision: 3,
+            changes: TaskChanges {
+                removed: true,
+                ..Default::default()
+            },
         },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(2),
+    );
+    let after = audience_of(&mut stream, task_changed("task-1"));
+
+    assert_eq!(removed.len(), 1);
+    assert!(after.is_empty());
+    // The Navigation view and the other Task are untouched.
+    assert_eq!(
+        stream.subscriptions_for_client(&client("client-1")),
+        [nav_scope(), task_scope("task-2")]
+    );
+}
+
+#[test]
+fn a_removed_tasks_content_removal_ends_only_its_entity_subscriptions() {
+    let history = |task: &str| SubscriptionScope::SubagentHistory {
+        task_id: TaskId::from(task),
+        subagent_id: "subagent-1".into(),
+    };
+    let tool = SubscriptionScope::ToolDetail {
+        task_id: TaskId::from("task-1"),
+        artifact_id: "artifact-1".to_string(),
+    };
+    let mut stream = stream_with(&[
+        ("client-1", task_scope("task-1")),
+        ("client-1", history("task-1")),
+        ("client-1", tool.clone()),
+        ("client-1", history("task-2")),
+    ]);
+
+    let audience = audience_of(
+        &mut stream,
+        AppServerEventPayload::TaskContentRemoved {
+            task_id: TaskId::from("task-1"),
+        },
     );
 
-    assert_eq!(publish.deliveries.len(), 1);
-    assert!(matches!(
-        publish.deliveries[0].event.subscription,
-        SubscriptionScope::TaskNavigation { .. }
-    ));
+    assert_eq!(
+        audience,
+        [
+            record("client-1", history("task-1")),
+            record("client-1", tool)
+        ]
+    );
+    // The Task's own subscription ends with its TaskChanged, not with this event.
+    assert_eq!(
+        stream.subscriptions_for_client(&client("client-1")),
+        [task_scope("task-1"), history("task-2")]
+    );
 }
 
 #[test]
 fn unsubscribe_removes_only_the_requested_scope() {
-    let mut stream = StateStream::new(StateRootId::from("root-1"));
-    let context = ctx("client-1", "conn-1");
-    stream
-        .subscribe(
-            &context,
-            SubscriptionScope::Projects,
-            &snapshots(),
-            AppServerTime(1),
-        )
-        .unwrap();
-    stream.unsubscribe(&context, SubscriptionScope::Projects, AppServerTime(2));
+    let mut stream = stream_with(&[
+        ("client-1", task_scope("task-1")),
+        ("client-1", task_scope("task-2")),
+        ("client-2", task_scope("task-1")),
+    ]);
 
-    let publish = stream.publish_committed(
-        state_root_scope(),
-        AppServerEventPayload::ProjectCollectionUpdated {
-            projects: ProjectCollectionSnapshot {
-                projects: Vec::new(),
-            },
-        },
-        |client_id| Some(delivery(client_id)),
-        AppServerTime(3),
+    stream.unsubscribe(&client("client-1"), &task_scope("task-1"));
+
+    assert_eq!(
+        stream.subscriptions_for_client(&client("client-1")),
+        [task_scope("task-2")]
     );
-    assert!(publish.deliveries.is_empty());
+    assert_eq!(
+        audience_of(&mut stream, task_changed("task-1")),
+        [record("client-2", task_scope("task-1"))]
+    );
 }
 
-fn snapshots() -> SnapshotBuilder {
-    SnapshotBuilder::new("server-1".into(), "root-1".into())
+#[test]
+fn a_client_that_left_watches_nothing() {
+    let mut stream = stream_with(&[
+        ("client-1", nav_scope()),
+        ("client-1", task_scope("task-1")),
+    ]);
+
+    stream.drop_client_subscriptions(&client("client-1"));
+
+    assert!(stream
+        .subscriptions_for_client(&client("client-1"))
+        .is_empty());
+    assert!(audience_of(&mut stream, task_changed("task-1")).is_empty());
 }
 
-fn state_root_scope() -> EventScope {
-    EventScope::StateRoot {
-        state_root_id: StateRootId::from("root-1"),
+fn stream_with(subscriptions: &[(&str, SubscriptionScope)]) -> StateStream {
+    let mut stream = StateStream::new();
+    for (client_id, scope) in subscriptions {
+        stream.subscribe(client(client_id), scope.clone());
+    }
+    stream
+}
+
+fn audience_of(
+    stream: &mut StateStream,
+    payload: AppServerEventPayload,
+) -> Vec<SubscriptionRecord> {
+    stream.audience(&EventAddress::of_task_payload(&payload).expect("a Task-owned payload"))
+}
+
+fn record(client_id: &str, scope: SubscriptionScope) -> SubscriptionRecord {
+    SubscriptionRecord {
+        client_instance_id: client(client_id),
+        scope,
     }
 }
 
-fn task_event_scope(task_id: &str) -> EventScope {
-    EventScope::Task {
-        state_root_id: StateRootId::from("root-1"),
+fn client(id: &str) -> ClientInstanceId {
+    ClientInstanceId::from(id)
+}
+
+fn task_changed(task_id: &str) -> AppServerEventPayload {
+    AppServerEventPayload::TaskChanged {
+        task_id: TaskId::from(task_id),
+        revision: 2,
+        changes: TaskChanges::default(),
+    }
+}
+
+fn task_scope(task_id: &str) -> SubscriptionScope {
+    SubscriptionScope::Task {
         task_id: TaskId::from(task_id),
     }
 }
 
-fn ctx(client_id: &str, connection_id: &str) -> ClientContext {
-    ClientContext {
-        client_instance_id: ClientInstanceId::from(client_id),
-        connection_id: ConnectionId::new(connection_id),
-        shell: ShellDescriptor {
-            kind: ShellKind::Web,
-            name: None,
-            version: None,
-        },
-        requested_surface: RequestedSurface::Home,
-        capabilities: ClientCapabilities::default(),
-        role: Default::default(),
-    }
-}
-
-fn delivery(client_id: &ClientInstanceId) -> Delivery {
-    Delivery {
-        client_instance_id: client_id.clone(),
-        connection_id: ConnectionId::new(format!("conn-for-{}", client_id.as_str())),
-        request_capabilities: Vec::new(),
+fn nav_scope() -> SubscriptionScope {
+    SubscriptionScope::TaskNavigation {
+        section: openaide_app_server_protocol::task::TaskNavigationSection::Tasks,
     }
 }

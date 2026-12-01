@@ -4,7 +4,7 @@ import { invalidateAppServerAttachments, localAttachment, moveAttachment, select
 import type { ComposerAttachment } from "./composerOptions";
 import type { AppAction } from "./appReducer";
 import { configOptionsCatalogKey } from "./configOptionState";
-import { toolDetailCacheKey, type AppState, type TaskOpenError } from "./store";
+import { chatKey, toolDetailCacheKey, type AppState, type TaskOpenError } from "./store";
 
 type TaskInteractionAction =
   | { type: "taskConfig:result"; taskId: string; catalog: import("@openaide/app-shell-contracts").ConfigOptionsCatalog }
@@ -47,9 +47,9 @@ type TaskInteractionAction =
   | { type: "taskOpen:start"; taskId: string }
   | { type: "taskOpen:accepted"; taskId: string }
   | { type: "taskOpen:error"; taskId: string; kind?: TaskOpenError["kind"]; message: string }
-  | { type: "chatPage:start"; taskId: string; requestGeneration: number }
-  | { type: "chatPage:result"; taskId: string; requestGeneration: number; page: MessagePage }
-  | { type: "chatPage:error"; taskId: string; requestGeneration: number; message: string }
+  | { type: "chatPage:start"; taskId: string; subagentId?: string; requestGeneration: number }
+  | { type: "chatPage:result"; taskId: string; subagentId?: string; requestGeneration: number; page: MessagePage }
+  | { type: "chatPage:error"; taskId: string; subagentId?: string; requestGeneration: number; message: string }
   | { type: "toolDetail:start"; taskId: string; artifactId: string }
   | { type: "toolDetail:result"; taskId: string; artifactId: string; details: ActivityToolDetails }
   | { type: "toolDetail:error"; taskId: string; artifactId: string; message: string }
@@ -431,13 +431,14 @@ export function reduceTaskInteractionState(state: AppState, action: AppAction): 
         },
       };
     case "chatPage:start": {
-      const current = state.chatPages[action.taskId] ?? { olderItems: [], hasBefore: true };
+      const key = chatKey(action.taskId, action.subagentId);
+      const current = state.chatPages[key] ?? { olderItems: [], hasBefore: true };
       if ((current.requestGeneration ?? 0) >= action.requestGeneration) return state;
       return {
         ...state,
         chatPages: {
           ...state.chatPages,
-          [action.taskId]: {
+          [key]: {
             ...current,
             requestGeneration: action.requestGeneration,
             pending: true,
@@ -447,24 +448,26 @@ export function reduceTaskInteractionState(state: AppState, action: AppAction): 
       };
     }
     case "chatPage:result": {
-      const current = state.chatPages[action.taskId];
+      const key = chatKey(action.taskId, action.subagentId);
+      const current = state.chatPages[key];
       if (!current?.pending || current.requestGeneration !== action.requestGeneration) return state;
       return {
         ...state,
         chatPages: {
           ...state.chatPages,
-          [action.taskId]: mergePageState(current, action.page),
+          [key]: mergePageState(current, action.page),
         },
       };
     }
     case "chatPage:error": {
-      const current = state.chatPages[action.taskId];
+      const key = chatKey(action.taskId, action.subagentId);
+      const current = state.chatPages[key];
       if (!current?.pending || current.requestGeneration !== action.requestGeneration) return state;
       return {
         ...state,
         chatPages: {
           ...state.chatPages,
-          [action.taskId]: { ...current, pending: false, error: action.message },
+          [key]: { ...current, pending: false, error: action.message },
         },
       };
     }

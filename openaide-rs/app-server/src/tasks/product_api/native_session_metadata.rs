@@ -75,8 +75,7 @@ impl TaskProductApi {
             .ok_or_else(not_found)?;
         let project_id = ProjectId::from(entry.project_id.clone());
         let mutation = NativeSessionMetadataMutation {
-            session: native_session_summary(entry, project_id.clone()),
-            project_id,
+            session: native_session_summary(entry, project_id),
         };
         crate::logging::info(
             "native_session_metadata_changed",

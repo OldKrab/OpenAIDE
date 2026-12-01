@@ -44,11 +44,11 @@ impl HistorySyncCoordinator {
         }
     }
 
-    pub(super) fn clear_task_state(&self) {
+    pub(super) fn clear_task_state(&self, task_id: &str) {
         self.tasks
             .lock()
             .expect("history sync registry poisoned")
-            .clear();
+            .remove(task_id);
     }
 
     /// Registers one passive history-check generation.

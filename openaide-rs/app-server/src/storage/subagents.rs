@@ -1,7 +1,7 @@
 //! Subagent catalogs and histories of a Task (ADR-0046). The Task journal worker
-//! writes them in the Task's queue order, each history as a Chat stream
-//! (ADR-0076): a streamed change is a write the caller does not wait for, and a
-//! lifecycle change is a barrier.
+//! writes them in the Task's queue order, each history as a Chat log of the same
+//! format and edit rules as the Task's own Chat (ADR-0076): a streamed change is
+//! a write the caller does not wait for, and a lifecycle change is a barrier.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,26 +9,29 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::errors::RuntimeError;
-use crate::protocol::model::{AgentPlan, ChatMessage, NormalizedMessage, ToolPermissionOutcome};
-use crate::storage::records::StoredMessage;
-use crate::storage::task_journal::{CommitReceipt, TaskWrite};
+use crate::protocol::model::{AgentPlan, NormalizedMessage, ToolPermissionOutcome};
+use crate::storage::records::{MessageMeta, StoredMessage};
+use crate::storage::task_journal::{CommitReceipt, TaskWrite, ToolTerminalAppend};
 
 use super::Store;
 
+mod history;
 mod legacy;
+mod legacy_stream;
+mod migration;
 mod state;
-mod stream;
 mod writes;
+use state::HistoryRead;
 pub(crate) use state::SubagentState;
 pub use state::{CommittedSubagentBatch, CommittedSubagentRevision};
-use stream::{HistoryChange, SubagentChat, STREAM_HEAD_FILE};
 pub(crate) use writes::{SubagentOperation, SubagentWrite};
 
 pub(crate) const SUBAGENTS_DIR: &str = "subagents";
 const CATALOG_FILE: &str = "catalog.json";
-/// Version 2 marks a Task whose histories may be Chat streams, so an App Server
-/// that reads only ADR-0046 histories rejects the catalog without changing it.
-pub(crate) const CATALOG_SCHEMA_VERSION: u16 = 2;
+/// Version 3 marks a Task whose histories may be Chat logs (version 2 marked Chat
+/// streams), so an App Server that reads only older histories rejects the
+/// catalog without changing it.
+pub(crate) const CATALOG_SCHEMA_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,8 +56,26 @@ pub struct SubagentRecord {
     pub spawned_order: u64,
     pub history_revision: u64,
     pub history_available: bool,
+    /// When the Subagent last started working; set only while it is `Running`, so a Client can
+    /// show its working time the way the Task shows the active turn's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_since: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<SubagentDetailRecord>,
+}
+
+impl SubagentRecord {
+    /// The one place a status changes, so `running_since` always matches it.
+    pub(crate) fn set_status(&mut self, status: SubagentStatusRecord) {
+        if status == SubagentStatusRecord::Running {
+            if self.status != SubagentStatusRecord::Running || self.running_since.is_none() {
+                self.running_since = Some(crate::time::now_string());
+            }
+        } else {
+            self.running_since = None;
+        }
+        self.status = status;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,21 +111,11 @@ pub struct SubagentCatalogProjection {
 
 #[derive(Debug, Clone)]
 pub struct SubagentHistoryProjection {
+    /// The Chat version: the number of the last frame of the history's log.
     pub revision: u64,
     pub messages: Vec<StoredMessage>,
+    pub message_meta: MessageMeta,
     pub current_plan: Option<AgentPlan>,
-}
-
-#[derive(Debug, Clone)]
-pub enum CommittedSubagentChange {
-    /// A message added after every existing message.
-    Append(ChatMessage),
-    /// A complete replacement of the message with the same identity.
-    Upsert(ChatMessage),
-    /// Text added to the last text part of the message.
-    AppendText { message_id: String, text: String },
-    /// The whole current plan; `None` clears it.
-    Plan(Option<AgentPlan>),
 }
 
 impl Store {
@@ -122,19 +133,44 @@ impl Store {
         task_id: &str,
         subagent_id: &str,
     ) -> Result<SubagentHistoryProjection, RuntimeError> {
+        let (version, state) = self.read_history(task_id, subagent_id, true)?;
+        Ok(SubagentHistoryProjection {
+            revision: version,
+            messages: state.messages,
+            message_meta: state.message_meta,
+            current_plan: state.plan.current_plan,
+        })
+    }
+
+    /// What changed in a Subagent's Chat after `known` up to `through`, the version of a
+    /// `subagent_history` read: the committed frames' operations, or why the client must take
+    /// the whole Chat (see `ChatChangesSince`). Works after a restart, since the frames are on
+    /// disk.
+    pub(crate) fn subagent_chat_changes_since(
+        &self,
+        task_id: &str,
+        subagent_id: &str,
+        known: u64,
+        through: u64,
+    ) -> Result<crate::storage::task_journal::ChatChangesSince, RuntimeError> {
         crate::storage::id::validate_task_id(task_id)?;
         validate_subagent_id(subagent_id)?;
-        let history = self.subagent_state().history(
-            &self.subagent_root(task_id),
-            task_id,
-            subagent_id,
-            true,
-        )?;
-        Ok(SubagentHistoryProjection {
-            revision: history.revision,
-            messages: history.messages,
-            current_plan: history.current_plan,
-        })
+        let dir = self.subagent_root(task_id).join(subagent_id);
+        crate::storage::task_journal::subagent_log::changes_since(&dir, known, through).inspect_err(
+            |error| {
+                crate::logging::warn(
+                    "chat_log_read_failed",
+                    serde_json::json!({
+                        "operation": "subagent_chat_changes_since",
+                        "task_id": task_id,
+                        "subagent_id": subagent_id,
+                        "known_version": known,
+                        "chat_version": through,
+                        "error_kind": error.reason(),
+                    }),
+                );
+            },
+        )
     }
 
     pub fn subagent_page_before(
@@ -144,37 +180,53 @@ impl Store {
         before_cursor: &str,
         limit: usize,
     ) -> Result<crate::protocol::model::MessagePage, RuntimeError> {
+        let (version, state) = self.read_history(task_id, subagent_id, false)?;
+        self.page_before_in_chat(
+            task_id,
+            &state.messages,
+            &state.message_meta,
+            version,
+            before_cursor,
+            limit,
+        )
+    }
+
+    /// Reads a committed history. A history in an older format is migrated by the
+    /// worker first, because only the worker may write it; the read then repeats.
+    fn read_history(
+        &self,
+        task_id: &str,
+        subagent_id: &str,
+        require_available: bool,
+    ) -> Result<
+        (
+            u64,
+            crate::storage::task_journal::subagent_log::SubagentChatState,
+        ),
+        RuntimeError,
+    > {
         crate::storage::id::validate_task_id(task_id)?;
         validate_subagent_id(subagent_id)?;
-        let history = self.subagent_state().history(
-            &self.subagent_root(task_id),
-            task_id,
-            subagent_id,
-            false,
-        )?;
-        let end = history
-            .messages
-            .iter()
-            .position(|message| message.chat.cursor == before_cursor)
-            .ok_or_else(|| RuntimeError::InvalidParams("before_cursor".to_string()))?;
-        let start = crate::storage::message_store::chat_page_start(
-            &history.messages,
-            end.saturating_sub(limit.clamp(1, 500)),
-            end,
-        );
-        let items = history.messages[start..end]
-            .iter()
-            .map(|stored| stored.chat.clone())
-            .collect::<Vec<_>>();
-        Ok(crate::protocol::model::MessagePage {
-            task_id: task_id.to_string(),
-            start_cursor: items.first().map(|message| message.cursor.clone()),
-            end_cursor: items.last().map(|message| message.cursor.clone()),
-            items,
-            has_before: start > 0,
-            total_count: history.messages.len() as u64,
-            version: history.revision,
-        })
+        let root = self.subagent_root(task_id);
+        for attempt in 0..2 {
+            match self
+                .subagent_state()
+                .history(&root, task_id, subagent_id, require_available)?
+            {
+                HistoryRead::Ready { version, state } => return Ok((version, *state)),
+                HistoryRead::NeedsMigration { native_session_id } if attempt == 0 => {
+                    self.commit_subagent_write(
+                        task_id,
+                        &native_session_id,
+                        SubagentOperation::OpenHistory,
+                    )?;
+                }
+                HistoryRead::NeedsMigration { .. } => break,
+            }
+        }
+        Err(RuntimeError::Storage(
+            "Subagent history is unavailable".to_string(),
+        ))
     }
 
     pub fn subagent_record_by_native(
@@ -277,10 +329,48 @@ impl Store {
         message: NormalizedMessage,
         upsert: bool,
     ) -> Result<CommitReceipt, RuntimeError> {
+        let operation = if upsert {
+            SubagentOperation::UpsertMessage {
+                message,
+                terminal_appends: Vec::new(),
+            }
+        } else {
+            SubagentOperation::AppendMessage(message)
+        };
+        self.stream_subagent_write(task_id, native_session_id, operation)
+    }
+
+    /// Queues a Tool row update with the terminal output that arrived with it.
+    /// The row's details and the output go to the Task's artifacts, as a Task
+    /// Tool's do.
+    pub fn upsert_subagent_tool(
+        &self,
+        task_id: &str,
+        native_session_id: &str,
+        message: NormalizedMessage,
+        terminal_appends: Vec<ToolTerminalAppend>,
+    ) -> Result<CommitReceipt, RuntimeError> {
         self.stream_subagent_write(
             task_id,
             native_session_id,
-            SubagentOperation::AppendMessage { message, upsert },
+            SubagentOperation::UpsertMessage {
+                message,
+                terminal_appends,
+            },
+        )
+    }
+
+    /// Queues terminal output of a Tool that changed no row.
+    pub fn append_subagent_terminals(
+        &self,
+        task_id: &str,
+        native_session_id: &str,
+        terminal_appends: Vec<ToolTerminalAppend>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.stream_subagent_write(
+            task_id,
+            native_session_id,
+            SubagentOperation::AppendTerminals(terminal_appends),
         )
     }
 
@@ -298,13 +388,15 @@ impl Store {
         )
     }
 
-    pub fn set_subagent_plan(
+    /// Queues an Agent plan update, which the Subagent's Chat reduces as the
+    /// Task's does: a completed plan becomes a Completed Plan row.
+    pub fn update_subagent_plan(
         &self,
         task_id: &str,
         native_session_id: &str,
         plan: AgentPlan,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.stream_subagent_write(task_id, native_session_id, SubagentOperation::SetPlan(plan))
+        self.stream_subagent_write(task_id, native_session_id, SubagentOperation::Plan(plan))
     }
 
     /// Records a permission decision as a barrier, so its caller learns whether
@@ -378,40 +470,9 @@ impl Store {
     }
 }
 
-/// Describes what `change` did to `history`, which held `message_count` messages
-/// before it.
-fn committed_change(
-    history: &SubagentChat,
-    change: &HistoryChange,
-    message_count: usize,
-) -> Option<CommittedSubagentChange> {
-    let find = |identity: &str| {
-        history
-            .messages
-            .iter()
-            .find(|stored| stored.chat.identity == identity)
-            .map(|stored| &stored.chat)
-    };
-    Some(match change {
-        HistoryChange::AppendText { identity, text } => CommittedSubagentChange::AppendText {
-            message_id: find(identity)?.message_id.clone(),
-            text: text.clone(),
-        },
-        HistoryChange::Upsert(identity) => {
-            let message = find(identity)?.clone();
-            if history.messages.len() > message_count {
-                CommittedSubagentChange::Append(message)
-            } else {
-                CommittedSubagentChange::Upsert(message)
-            }
-        }
-        HistoryChange::Plan => CommittedSubagentChange::Plan(history.current_plan.clone()),
-    })
-}
-
 /// Returns which of `image_ids` any Subagent history of the Task still names, so
 /// the Chat compaction sweep keeps those image files (ADR-0075). It scans the
-/// stored bytes of every history file, in either format, instead of parsing
+/// stored bytes of every history file, in any format, instead of parsing
 /// them, and runs only for old files Chat no longer references.
 pub(crate) fn subagent_image_references(
     task_dir: &Path,
@@ -430,7 +491,7 @@ pub(crate) fn subagent_image_references(
         }
         for file in fs::read_dir(entry.path())? {
             let file = file?;
-            if file.file_name() == STREAM_HEAD_FILE || !file.file_type()?.is_file() {
+            if !file.file_type()?.is_file() {
                 continue;
             }
             match fs::read(file.path()) {

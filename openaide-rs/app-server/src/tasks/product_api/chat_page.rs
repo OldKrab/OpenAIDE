@@ -1,8 +1,10 @@
 use openaide_app_server_protocol::errors::ProtocolError;
-use openaide_app_server_protocol::ids::ClientInstanceId;
+use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId};
 use openaide_app_server_protocol::task::{
     ComposerHistoryParams, ComposerHistoryResult, TaskChatPageParams, TaskChatPageResult,
 };
+
+use crate::projects::ConfiguredProjectRoots;
 
 use super::{protocol_error_from_runtime, TaskProductApi};
 
@@ -20,7 +22,14 @@ pub(crate) trait TaskHistoryWorkflow: Send + Sync {
         params: ComposerHistoryParams,
     ) -> Result<ComposerHistoryResult, ProtocolError>;
 
-    fn reset_task_history(&self) -> Result<Vec<crate::protocol_edge::RemovedTask>, ProtocolError> {
+    /// Forgets the Project and its Tasks, and returns how many Tasks that were.
+    fn remove_project(
+        &self,
+        projects: &ConfiguredProjectRoots,
+        project_id: &ProjectId,
+    ) -> Result<u64, ProtocolError>;
+
+    fn reset_task_history(&self) -> Result<(), ProtocolError> {
         Err(ProtocolError {
             code: openaide_app_server_protocol::errors::ProtocolErrorCode::CapabilityUnavailable,
             message: "Task history reset is unavailable".to_string(),
@@ -31,8 +40,19 @@ pub(crate) trait TaskHistoryWorkflow: Send + Sync {
 }
 
 impl TaskHistoryWorkflow for TaskProductApi {
-    fn reset_task_history(&self) -> Result<Vec<crate::protocol_edge::RemovedTask>, ProtocolError> {
+    fn reset_task_history(&self) -> Result<(), ProtocolError> {
         self.reset_local_task_history()
+    }
+
+    fn remove_project(
+        &self,
+        projects: &ConfiguredProjectRoots,
+        project_id: &ProjectId,
+    ) -> Result<u64, ProtocolError> {
+        // The Tasks are read, written and announced with no commit in between, so none of them
+        // comes back with what a commit still held.
+        let _store = self.mutations.lock();
+        projects.remove_project(project_id)
     }
 
     fn composer_history_for_client(

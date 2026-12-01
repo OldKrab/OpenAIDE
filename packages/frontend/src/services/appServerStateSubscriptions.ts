@@ -2,18 +2,19 @@ import {
   type AgentSummary,
   type AppServerEvent,
   type AppServerSession,
+  type ChatItem,
+  type TaskChatChange,
   type ClientSnapshot,
   type ProjectSummary,
-  type SubscriptionIngestionContext,
   type SubscriptionScope,
   type ReplicaSnapshot,
-  type TaskNavigationSnapshot,
+  type NavigationReplica,
+  type NavigationViewParams,
 } from "@openaide/app-server-client";
 import type { Dispatch } from "react";
 import type { AppAction } from "../state/appReducer";
-import { agentSettingsStatusFromProtocol, agentSignInFlowFromProtocol } from "../intents/agentSettingsRecords";
-import { applyProtocolAgents } from "../state/appServerAgents";
 import {
+  createProtocolSubagentHistoryMapper,
   createProtocolTaskSnapshotMapper,
   mapProtocolTaskNavigation,
   mapProtocolTaskSummary,
@@ -23,18 +24,16 @@ import type { AgentOption } from "../state/composerOptions";
 
 type StateSubscriptionConnection = Pick<AppServerSession, "subscribeState">;
 
-export type StateSubscriptionMappingContext = SubscriptionIngestionContext & {
+export type StateSubscriptionMappingContext = {
   agents?: AgentSummary[];
   projects?: ProjectSummary[];
-  taskNavigations?: Partial<Record<"tasks" | "archive", TaskNavigationSnapshot>>;
+  taskNavigations?: Partial<Record<"tasks" | "archive", NavigationReplica>>;
 };
 
 export function mappingContextFromClientSnapshot(snapshot: ClientSnapshot): StateSubscriptionMappingContext {
   return {
-    stateRootId: snapshot.stateRoot.stateRootId,
-    clientInstanceId: snapshot.client.clientInstanceId,
-    agents: snapshot.agents?.agents,
-    projects: snapshot.projects?.projects,
+    agents: snapshot.global.agents.agents,
+    projects: snapshot.global.projects.projects,
   };
 }
 
@@ -50,6 +49,8 @@ export function startAppServerStateSubscription({
   onTaskRemoved,
   setAgents,
   scope,
+  subagentCreatedAt,
+  view,
 }: {
   backendConnection: StateSubscriptionConnection;
   context: StateSubscriptionMappingContext;
@@ -61,9 +62,14 @@ export function startAppServerStateSubscription({
   onTaskRemoved?: (taskId: string) => void;
   setAgents?: (agents: AgentOption[]) => void;
   scope: SubscriptionScope;
+  /** Fallback timestamp for a Subagent History's rows; a Task's rows take the Task's update time. */
+  subagentCreatedAt?: string;
+  /** The parameters of a Navigation view; required when `scope` is a `taskNavigation` scope. */
+  view?: NavigationViewParams;
 }) {
   const mapTaskSnapshot = createProtocolTaskSnapshotMapper();
-  return backendConnection.subscribeState(scope, {
+  const mapSubagentHistory = createProtocolSubagentHistoryMapper(subagentCreatedAt ?? "");
+  const observer: Parameters<StateSubscriptionConnection["subscribeState"]>[1] = {
     onBaselineError,
     onBaselineLost,
     onBaselineReady,
@@ -86,55 +92,84 @@ export function startAppServerStateSubscription({
         currentAgentId,
         dispatch,
         setAgents,
-      }, mapTaskSnapshot)) {
+      }, mapTaskSnapshot, mapSubagentHistory)) {
+        const liveTextSignal = liveText && {
+          messageId: liveText.messageId,
+          channel: liveText.channel,
+          eventToken: liveText.eventToken,
+        };
         if (
           action.type === "snapshot"
           && liveText
+          && !liveText.subagentId
           && action.snapshot.task.task_id === liveText.taskId
         ) {
-          dispatch({
-            ...action,
-            liveText: {
-              messageId: liveText.messageId,
-              channel: liveText.channel,
-              eventCursor: liveText.eventCursor,
-            },
-          });
+          dispatch({ ...action, liveText: liveTextSignal });
+        } else if (
+          action.type === "subagentChat:history"
+          && liveText
+          && liveText.subagentId === action.subagentId
+          && liveText.taskId === action.taskId
+        ) {
+          dispatch({ ...action, liveText: liveTextSignal });
         } else {
           dispatch(action);
         }
       }
     },
-  });
+  };
+  return view
+    ? backendConnection.subscribeState(scope, observer, view)
+    : backendConnection.subscribeState(scope, observer);
 }
 
+/**
+ * The live-text signal of one change event, for the Task's Chat or a Subagent's. A signal exists
+ * only when the event itself appended text; a snapshot replayed without one never animates.
+ */
 function liveTextPresentationAction(
   event: AppServerEvent,
   snapshot: ReplicaSnapshot,
-): Extract<AppAction, { type: "taskChat:liveText" }> | undefined {
-  if (snapshot.kind !== "task") return undefined;
+): (Extract<AppAction, { type: "taskChat:liveText" }>) | undefined {
   const payload = event.payload;
-  if (payload.kind !== "taskChanged") return undefined;
-  const liveChange = [...(payload.changes.chat ?? [])].reverse().find((change) => (
+  let chat: ChatItem[] | undefined;
+  let changes: TaskChatChange[] | undefined;
+  let subagentId: string | undefined;
+  let token: string;
+  if (snapshot.kind === "task" && payload.kind === "taskChanged") {
+    chat = snapshot.task.chat.items;
+    changes = payload.changes.chat ?? undefined;
+    // The Task revision is unique per event, so it tells a fresh live-text event from a replay.
+    token = String(payload.revision);
+  } else if (snapshot.kind === "subagentHistory" && payload.kind === "subagentHistoryChanged") {
+    chat = snapshot.history.chat.items;
+    changes = payload.chat ?? undefined;
+    subagentId = payload.subagentId;
+    token = String(payload.chatVersion);
+  } else {
+    return undefined;
+  }
+  const liveChange = [...(changes ?? [])].reverse().find((change) => (
     change.kind === "append" || change.kind === "appendText"
   ));
   if (!liveChange) return undefined;
   const messageId = liveChange.kind === "append" ? liveChange.item.messageId : liveChange.messageId;
   const item = liveChange.kind === "append"
     ? liveChange.item
-    : snapshot.task.chat.items.find((candidate) => candidate.messageId === messageId);
+    : chat.find((candidate) => candidate.messageId === messageId);
   const channel = item && textChannel(item);
   if (!channel) return undefined;
   return {
     type: "taskChat:liveText",
     taskId: payload.taskId,
+    ...(subagentId ? { subagentId } : {}),
     messageId,
     channel,
-    eventCursor: event.cursor,
+    eventToken: token,
   };
 }
 
-function textChannel(item: import("@openaide/app-server-client").ChatItem) {
+function textChannel(item: ChatItem) {
   if (!item.parts.some((part) => part.kind === "text")) return undefined;
   if (item.role === "agent") return "agent" as const;
   if (item.role === "system") return "thought" as const;
@@ -150,37 +185,9 @@ function actionsFromSubscriptionSnapshot(
     setAgents?: (agents: AgentOption[]) => void;
   },
   mapTaskSnapshot = createProtocolTaskSnapshotMapper(),
+  mapSubagentHistory = createProtocolSubagentHistoryMapper(""),
 ): AppAction[] {
   switch (snapshot.kind) {
-    case "projects":
-      context.projects = snapshot.projects.projects;
-      return [{
-        type: "projects",
-        projects: snapshot.projects.projects.map((project) => ({
-          projectId: project.projectId,
-          label: project.label,
-          workspaceRoot: project.workspaceRoot,
-          available: project.available,
-          worktreeRepositoryId: project.worktreeRepositoryId ?? undefined,
-          projectWorktreeId: project.projectWorktreeId ?? undefined,
-          worktreeError: project.worktreeError ?? undefined,
-        })),
-      }, ...remappedTaskNavigationActions(context)];
-    case "agents":
-      context.agents = snapshot.agents.agents;
-      if (agents.setAgents) {
-        applyProtocolAgents(snapshot.agents, agents.currentAgentId?.() ?? "", agents.setAgents, agents.dispatch);
-      }
-      agents.dispatch({
-        type: "settings:agentCollection",
-        agents: snapshot.agents.agents.map((agent) => ({
-          agentId: agent.agentId,
-          status: agentSettingsStatusFromProtocol(agent.status),
-          setupReason: agent.setupReason ?? undefined,
-          signIn: agentSignInFlowFromProtocol(agent.signIn),
-        })),
-      });
-      return remappedTaskNavigationActions(context);
     case "taskNavigation":
       context.taskNavigations = {
         ...context.taskNavigations,
@@ -191,12 +198,6 @@ function actionsFromSubscriptionSnapshot(
       const mapped = mapTaskSnapshot(snapshot.task, context);
       return [{ type: "snapshot", snapshot: mapped.snapshot, intent: "refresh" }];
     }
-    case "settings":
-      return [];
-    case "devices":
-      return [{ type: "settings:devices", devices: snapshot.devices }];
-    case "terminals":
-      return [{ type: "terminals", terminals: snapshot.terminals }];
     case "toolDetail":
       return [{
         type: "toolDetail:result",
@@ -204,16 +205,20 @@ function actionsFromSubscriptionSnapshot(
         artifactId: snapshot.artifactId,
         details: mapProtocolToolDetail(snapshot.details),
       }];
-    case "subagentCatalog":
     case "subagentHistory":
-      // Focused Task inspection owns these independently ordered replicas.
+      return [{
+        type: "subagentChat:history",
+        taskId: snapshot.history.taskId,
+        subagentId: snapshot.history.subagentId,
+        chat: mapSubagentHistory(snapshot.history),
+      }];
+    case "subagentCatalog":
+      // The Task page's Subagent navigation owns this independently ordered replica.
       return [];
-    case "worktreeRepository":
-      return [{ type: "worktreeRepository", repository: snapshot.repository }];
   }
 }
 
-function remappedTaskNavigationActions(context: StateSubscriptionMappingContext): AppAction[] {
+export function remappedTaskNavigationActions(context: StateSubscriptionMappingContext): AppAction[] {
   return (["tasks", "archive"] as const).flatMap((section): AppAction[] => {
     const navigation = context.taskNavigations?.[section];
     if (!navigation) return [];
@@ -228,8 +233,7 @@ function remappedTaskNavigationActions(context: StateSubscriptionMappingContext)
       archived: section === "archive",
       tasks: mapped.tasks,
       sessions: mapped.sessions,
-      hasMoreProjectIds: mapped.hasMoreProjectIds,
-      loadingProjectIds: mapped.loadingProjectIds,
+      groups: mapped.groups,
       refreshing: mapped.refreshing,
       refreshError: mapped.refreshError,
       recoveryKind: mapped.recoveryKind,

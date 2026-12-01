@@ -12,7 +12,7 @@ use crate::time::now_string;
 
 use super::commands::{update_task_commands, CommandsUpdateTarget};
 use super::config::{update_task_config_options, ConfigUpdateTarget};
-use super::{CatalogUpdateSource, TaskSessionEventSink};
+use super::{CatalogUpdateSource, ChatScope, TaskSessionEventSink};
 
 impl AgentSessionEventSink for TaskSessionEventSink {
     fn session_update(&self, event: crate::agent::events::AgentEvent) -> Result<(), RuntimeError> {
@@ -222,123 +222,18 @@ impl AgentSessionEventSink for TaskSessionEventSink {
     fn subagent_session_update(
         &self,
         native_session_id: &str,
-        mut event: AgentEvent,
+        event: AgentEvent,
     ) -> Result<(), RuntimeError> {
         let _guard = self.emission_lock.lock().expect("event sink lock poisoned");
-        let now = now_string();
         let record = self
             .mutations
             .store()
             .subagent_record_by_native(&self.task_id, native_session_id)?;
-        if let AgentEvent::Subagent(subagent) = &event {
-            self.append_codex_subagent_interaction(subagent, "Parent Agent", &now)?;
-        }
-        match event {
-            AgentEvent::UserMessageChunk {
-                text,
-                source_message_id,
-            } => {
-                let message_id = {
-                    let mut routes = self
-                        .subagent_text_chunk_routes
-                        .lock()
-                        .expect("Subagent text route lock poisoned");
-                    routes
-                        .entry(record.subagent_id.clone())
-                        .or_insert_with(|| super::TextChunkRoutes::new(record.subagent_id.clone()))
-                        .message_id(super::TextChannel::User, source_message_id)
-                };
-                self.mutations.store().append_subagent_message_part(
-                    &self.task_id,
-                    native_session_id,
-                    NormalizedMessage::User {
-                        id: message_id,
-                        text,
-                        created_at: now,
-                        attachments: Vec::new(),
-                    },
-                )?;
-            }
-            AgentEvent::MessageChunk {
-                role,
-                part,
-                source_message_id,
-            } => {
-                let channel = match role {
-                    crate::protocol::model::AgentMessageRole::Agent => super::TextChannel::Agent,
-                    crate::protocol::model::AgentMessageRole::Thought => {
-                        super::TextChannel::Thought
-                    }
-                };
-                let message_id = {
-                    let mut routes = self
-                        .subagent_text_chunk_routes
-                        .lock()
-                        .expect("Subagent text route lock poisoned");
-                    routes
-                        .entry(record.subagent_id.clone())
-                        .or_insert_with(|| super::TextChunkRoutes::new(record.subagent_id.clone()))
-                        .message_id(channel, source_message_id)
-                };
-                self.mutations.store().append_subagent_message_part(
-                    &self.task_id,
-                    native_session_id,
-                    NormalizedMessage::AgentMessage {
-                        id: message_id,
-                        role,
-                        parts: vec![part],
-                        created_at: now,
-                    },
-                )?;
-            }
-            AgentEvent::Plan(plan) => {
-                self.mutations
-                    .store()
-                    .set_subagent_plan(&self.task_id, native_session_id, plan)?;
-            }
-            AgentEvent::ToolUpdate(mut update) => {
-                if let Some(mut tool) = update.summary.take() {
-                    tool.scope_id = Some(record.subagent_id.clone());
-                    let message =
-                        crate::agent::normalizer::normalize_event(AgentEvent::ToolCall(tool), &now);
-                    self.mutations.store().append_subagent_message(
-                        &self.task_id,
-                        native_session_id,
-                        message,
-                        true,
-                    )?;
-                }
-            }
-            AgentEvent::ToolCall(ref mut tool) => {
-                tool.scope_id = Some(record.subagent_id.clone());
-                let message = crate::agent::normalizer::normalize_event(event, &now);
-                self.mutations.store().append_subagent_message(
-                    &self.task_id,
-                    native_session_id,
-                    message,
-                    true,
-                )?;
-            }
-            AgentEvent::ConfigOptionsChanged(_)
-            | AgentEvent::CommandsChanged(_)
-            | AgentEvent::ContextUsage(_)
-            | AgentEvent::Compaction { .. }
-            | AgentEvent::TurnUsage(_)
-            | AgentEvent::AccountLimits(_)
-            // Background commands of a child session never hold the Task turn.
-            | AgentEvent::BackgroundWork(_)
-            | AgentEvent::BackgroundCommandFinished { .. } => {}
-            other => {
-                let message = crate::agent::normalizer::normalize_event(other, &now);
-                self.mutations.store().append_subagent_message(
-                    &self.task_id,
-                    native_session_id,
-                    message,
-                    false,
-                )?;
-            }
-        }
-        Ok(())
+        let scope = ChatScope::Subagent {
+            native_session_id: native_session_id.to_string(),
+            subagent_id: record.subagent_id,
+        };
+        self.handle_scoped_update(&scope, event)
     }
 
     fn subagent_details_changed(

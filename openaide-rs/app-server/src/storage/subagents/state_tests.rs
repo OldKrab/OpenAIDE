@@ -2,14 +2,15 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
-use super::super::stream;
 use super::super::{
-    CommittedSubagentChange, SubagentCapabilitiesRecord, SubagentOperation, SubagentRecord,
-    SubagentStatusRecord, SubagentWrite,
+    SubagentCapabilitiesRecord, SubagentOperation, SubagentRecord, SubagentStatusRecord,
+    SubagentWrite,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{AgentMessagePart, AgentMessageRole, NormalizedMessage};
+use crate::storage::task_journal::subagent_log;
 use crate::storage::Store;
+use crate::task_events::CommittedChatChange;
 
 fn spawn(store: &Store, native_session_id: &str) -> SubagentRecord {
     store
@@ -70,33 +71,36 @@ fn one_batch_applies_chunks_in_order_and_appends_each_history_once() {
         &tasks_root(temp.path()),
         "task_1",
         &writes.iter().collect::<Vec<_>>(),
+        &mut no_artifacts,
     );
 
     assert!(outcomes.iter().all(Result::is_ok));
     let committed = committed.expect("the batch changed the history");
-    let revisions = committed
-        .revisions
-        .iter()
-        .map(|revision| (revision.revision, revision.change.clone()))
-        .collect::<Vec<_>>();
+    assert_eq!(committed.revisions.len(), 1, "one frame, so one version");
+    let revision = &committed.revisions[0];
+    assert_eq!(revision.revision, 1);
     assert!(matches!(
-        &revisions[..],
+        &revision.changes[..],
         [
-            (1, Some(CommittedSubagentChange::Append(_))),
-            (2, Some(CommittedSubagentChange::AppendText { text: b, .. })),
-            (3, Some(CommittedSubagentChange::AppendText { text: c, .. })),
+            CommittedChatChange::Append { .. },
+            CommittedChatChange::AppendText { text: b, .. },
+            CommittedChatChange::AppendText { text: c, .. },
         ] if b == "b" && c == "c"
     ));
     assert_eq!(
-        stream::journaled_operations(&subagent_root(temp.path()).join(&record.subagent_id)),
-        [["upsert_message", "append_text", "append_text"]],
-        "one frame for the batch"
+        subagent_log::test_frame_operations(&subagent_root(temp.path()).join(&record.subagent_id)),
+        [["append_message", "replace_message_meta"]],
+        "one frame for the batch, holding the message as it ended"
     );
 
     // A later chunk changes only the history; the catalog file keeps its revision.
     let persisted = disk_catalog_revision(temp.path());
-    let (committed, _) =
-        state.commit_batch(&tasks_root(temp.path()), "task_1", &[&chunk("child", "d")]);
+    let (committed, _) = state.commit_batch(
+        &tasks_root(temp.path()),
+        "task_1",
+        &[&chunk("child", "d")],
+        &mut no_artifacts,
+    );
     assert_eq!(disk_catalog_revision(temp.path()), persisted);
     assert!(committed.unwrap().catalog.revision > persisted);
     let history = store
@@ -115,8 +119,10 @@ fn a_failed_history_leaves_the_rest_of_its_batch_committed() {
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let broken = spawn(&store, "broken");
     let healthy = spawn(&store, "healthy");
-    let journal = stream::journal_path(&subagent_root(temp.path()).join(&broken.subagent_id));
-    std::fs::create_dir(&journal).unwrap();
+    // A directory where the log is makes its append fail.
+    let log = subagent_log::log_path(&subagent_root(temp.path()).join(&broken.subagent_id));
+    std::fs::remove_file(&log).unwrap();
+    std::fs::create_dir(&log).unwrap();
 
     let writes = [
         chunk("broken", "lost"),
@@ -127,6 +133,7 @@ fn a_failed_history_leaves_the_rest_of_its_batch_committed() {
         &tasks_root(temp.path()),
         "task_1",
         &writes.iter().collect::<Vec<_>>(),
+        &mut no_artifacts,
     );
 
     assert!(outcomes[0].is_err());
@@ -220,17 +227,26 @@ fn a_barrier_commits_after_the_streamed_writes_before_it() {
         .update_subagent_status("task_1", "child", SubagentStatusRecord::Completed)
         .unwrap();
 
-    assert_eq!(completed.history_revision, 2);
+    // The worker may write the chunks as one frame or two.
+    assert!((1..=2).contains(&completed.history_revision));
     // A stopped Subagent's history leaves memory; the disk holds both chunks.
     let history = store
         .subagent_history("task_1", &record.subagent_id)
         .unwrap();
-    assert_eq!(history.revision, 2);
+    assert_eq!(history.revision, completed.history_revision);
     assert!(matches!(
         &history.messages[0].chat.message,
         NormalizedMessage::AgentMessage { parts, .. }
             if matches!(&parts[..], [AgentMessagePart::Text { text }] if text == "one two")
     ));
+}
+
+/// A Task whose batch carries no Tool details has nothing to commit.
+fn no_artifacts(
+    _: Vec<crate::storage::task_journal::ToolArtifactReplacement>,
+    _: Vec<crate::storage::task_journal::ToolTerminalAppend>,
+) -> Result<(), RuntimeError> {
+    Ok(())
 }
 
 fn chunk_message(text: &str) -> NormalizedMessage {

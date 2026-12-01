@@ -1,64 +1,21 @@
 use openaide_app_server_protocol::envelopes::RequestMeta;
-use openaide_app_server_protocol::events::{AppServerEventPayload, TaskChanges};
 use openaide_app_server_protocol::settings::{
     AppPreferencesParams, AppPreferencesResult, AppPreferencesUpdateParams, McpCreateServerParams,
     McpDeleteServerParams, McpGetServerDetailsParams, McpGetServerDetailsResult, McpMutationResult,
     McpSetServerEnabledParams, McpUpdateServerParams, NewTaskDefaultsUpdateParams,
-    ResetTaskHistoryParams, ResetTaskHistoryResult, RuntimeSettingsParams, RuntimeSettingsResult,
-    RuntimeSettingsUpdateParams, SettingsMcpServersParams, SettingsMcpServersResult,
-    SettingsSkillDetailsParams, SettingsSkillDetailsResult, SettingsSkillsParams,
-    SettingsSkillsResult,
+    RuntimeSettingsParams, RuntimeSettingsResult, RuntimeSettingsUpdateParams,
+    SettingsMcpServersParams, SettingsMcpServersResult, SettingsSkillDetailsParams,
+    SettingsSkillDetailsResult, SettingsSkillsParams, SettingsSkillsResult,
 };
 use openaide_app_server_protocol::snapshot::NewTaskDefaultsSnapshot;
 use serde_json::Value;
 
 use crate::client_lifecycle::ConnectionId;
+use crate::global_state::GlobalAreas;
 
 use super::{responses, GatewayOutcome, RpcGateway};
 
 impl RpcGateway {
-    pub(super) fn handle_settings_reset_task_history(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-        now: crate::client_lifecycle::AppServerTime,
-    ) -> GatewayOutcome {
-        if let Err(error) = serde_json::from_value::<ResetTaskHistoryParams>(params) {
-            return self.error(connection_id, id, meta, responses::invalid_params(error));
-        }
-        let removed_tasks = match self.task_history.reset_task_history() {
-            Ok(tasks) => tasks,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let mut events = removed_tasks
-            .into_iter()
-            .flat_map(|task| {
-                self.publish_task_payload(
-                    &task.task_id,
-                    AppServerEventPayload::TaskChanged {
-                        task_id: task.task_id.clone(),
-                        revision: task.next_revision,
-                        changes: TaskChanges {
-                            removed: true,
-                            ..TaskChanges::default()
-                        },
-                    },
-                    now,
-                )
-            })
-            .collect::<Vec<_>>();
-        events.extend(self.publish_navigation_replacement(now));
-        responses::result_with_events(
-            connection_id,
-            id,
-            meta,
-            ResetTaskHistoryResult::default(),
-            events,
-        )
-    }
-
     pub(super) fn handle_settings_get_mcp_servers(
         &mut self,
         connection_id: ConnectionId,
@@ -256,6 +213,7 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
+        self.publish_global_state(GlobalAreas::SETTINGS);
         self.result::<AppPreferencesResult>(connection_id, id, meta, result)
     }
 
@@ -276,6 +234,7 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
+        self.publish_global_state(GlobalAreas::NEW_TASK_DEFAULTS);
         self.result::<NewTaskDefaultsSnapshot>(connection_id, id, meta, result)
     }
 
@@ -313,6 +272,7 @@ impl RpcGateway {
             Ok(result) => result,
             Err(error) => return self.error(connection_id, id, meta, error),
         };
+        self.publish_global_state(GlobalAreas::SETTINGS);
         self.result::<RuntimeSettingsResult>(connection_id, id, meta, result)
     }
 }

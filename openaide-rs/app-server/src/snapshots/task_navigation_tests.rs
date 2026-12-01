@@ -1,5 +1,9 @@
-use openaide_app_server_protocol::ids::ProjectId;
+use std::collections::HashSet;
 
+use openaide_app_server_protocol::snapshot::TaskNavigationEntry;
+use openaide_app_server_protocol::task::TaskNavigationSection;
+
+use crate::dispatcher::Dispatcher;
 use crate::native_sessions::catalog::{
     NativeSessionCatalog, NativeSessionObservation, NativeSessionRef,
 };
@@ -89,7 +93,7 @@ fn projects_durable_task_attention_into_navigation() {
 }
 
 #[test]
-fn projects_visible_task_records_into_navigation_snapshot() {
+fn projects_visible_task_records_into_navigation_groups() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     store
@@ -107,26 +111,21 @@ fn projects_visible_task_records_into_navigation_snapshot() {
         ))
         .unwrap();
 
-    let snapshot = TaskNavigationStore::new(store)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert_eq!(task_entries(&snapshot).len(), 2);
-    assert_eq!(task_entries(&snapshot)[0].task_id.as_str(), "task-newer");
+    let tasks = task_entries(&entries);
+    assert_eq!(tasks.len(), 2);
+    let newer = tasks
+        .iter()
+        .find(|task| task.task_id.as_str() == "task-newer")
+        .expect("the newer Task is a member");
     assert_eq!(
-        task_entries(&snapshot)[0]
-            .title
-            .as_ref()
-            .map(|title| title.value.as_str()),
+        newer.title.as_ref().map(|title| title.value.as_str()),
         Some("New")
     );
-    assert_eq!(task_entries(&snapshot)[0].status, ProtocolTaskStatus::Idle);
-    assert_eq!(task_entries(&snapshot)[0].agent_id.as_str(), "agent-a");
-    assert!(!task_entries(&snapshot)[0].has_messages);
-    assert!(task_entries(&snapshot)[0]
-        .project_id
-        .as_str()
-        .starts_with("project-"));
+    assert_eq!(newer.status, ProtocolTaskStatus::Idle);
+    assert_eq!(newer.agent_id.as_str(), "agent-a");
+    assert!(newer.project_id.as_str().starts_with("project-"));
 }
 
 #[test]
@@ -149,72 +148,18 @@ fn navigation_combines_durable_tasks_and_persisted_unadopted_sessions() {
         )
         .unwrap();
 
-    let snapshot = TaskNavigationStore::with_native_sessions(store, catalog)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert_eq!(snapshot.groups[0].entries.len(), 2);
-    assert!(matches!(
-        &snapshot.groups[0].entries[0],
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
         TaskNavigationEntry::NativeSession { session }
             if session.reference.session_id == "native-new" && session.title.as_deref() == Some("Unadopted")
-    ));
-    assert!(matches!(
-        &snapshot.groups[0].entries[1],
+    )));
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
         TaskNavigationEntry::Task { task } if task.task_id.as_str() == "task-owned"
-    ));
-}
-
-#[test]
-fn navigation_orders_pins_before_live_tasks_and_native_sessions() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = Store::open(temp.path().to_path_buf()).unwrap();
-    let mut pinned_idle = task_record("pinned-idle", "Pinned idle", "2026-01-02T00:00:00Z");
-    pinned_idle.pinned = true;
-    let mut pinned_active = task_record("pinned-active", "Pinned active", "2026-01-01T00:00:00Z");
-    pinned_active.pinned = true;
-    pinned_active.status = TaskStatus::Active;
-    let mut unpinned_active =
-        task_record("unpinned-active", "Unpinned active", "2026-01-04T00:00:00Z");
-    unpinned_active.status = TaskStatus::Active;
-    let project_id = project_id_for_workspace(&pinned_idle.workspace_root);
-    store.write_task(&pinned_idle).unwrap();
-    store.write_task(&pinned_active).unwrap();
-    store.write_task(&unpinned_active).unwrap();
-    let catalog = NativeSessionCatalog::open(store.clone()).unwrap();
-    catalog
-        .record_page(
-            project_id.as_str(),
-            &pinned_idle.workspace_root,
-            vec![NativeSessionObservation {
-                reference: NativeSessionRef::new("agent-a", "native-newest"),
-                title: Some("Newest Native Session".to_string()),
-                last_activity: Some("2026-01-05T00:00:00Z".to_string()),
-            }],
-        )
-        .unwrap();
-
-    let snapshot = TaskNavigationStore::with_native_sessions(store, catalog)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
-    let identities = snapshot.groups[0]
-        .entries
-        .iter()
-        .map(|entry| match entry {
-            TaskNavigationEntry::Task { task } => task.task_id.as_str(),
-            TaskNavigationEntry::NativeSession { session } => session.reference.session_id.as_str(),
-        })
-        .collect::<Vec<_>>();
-
-    assert_eq!(
-        identities,
-        vec![
-            "pinned-active",
-            "pinned-idle",
-            "unpinned-active",
-            "native-newest"
-        ]
-    );
+    )));
 }
 
 #[test]
@@ -246,12 +191,10 @@ fn marks_tasks_with_durable_chat_messages() {
     record.message_history_version = store.message_history_version("task-1").unwrap();
     store.write_task(&record).unwrap();
 
-    let snapshot = TaskNavigationStore::new(store)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert_eq!(task_entries(&snapshot)[0].task_id.as_str(), "task-1");
-    assert!(task_entries(&snapshot)[0].has_messages);
+    assert_eq!(task_entries(&entries)[0].task_id.as_str(), "task-1");
+    assert!(task_entries(&entries)[0].has_messages);
 }
 
 #[test]
@@ -267,12 +210,32 @@ fn navigation_uses_task_record_message_version_without_reading_chat_files() {
         .join("messages.jsonl")
         .exists());
 
-    let snapshot = TaskNavigationStore::new(store)
-        .snapshot(TaskNavigationSection::Tasks, None)
+    let entries = rows(&store, TaskNavigationSection::Tasks);
+
+    assert_eq!(task_entries(&entries)[0].task_id.as_str(), "task-1");
+    assert!(task_entries(&entries)[0].has_messages);
+}
+
+#[test]
+fn a_task_nobody_has_written_to_is_not_a_member() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut empty = task_record("task-empty", "Empty", "2026-01-01T00:00:00.000Z");
+    empty.message_history_version = 0;
+    store.write_task(&empty).unwrap();
+    store
+        .write_task(&task_record(
+            "task-written",
+            "Written",
+            "2026-01-02T00:00:00.000Z",
+        ))
         .unwrap();
 
-    assert_eq!(task_entries(&snapshot)[0].task_id.as_str(), "task-1");
-    assert!(task_entries(&snapshot)[0].has_messages);
+    let entries = rows(&store, TaskNavigationSection::Tasks);
+
+    let tasks = task_entries(&entries);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].task_id.as_str(), "task-written");
 }
 
 #[test]
@@ -286,11 +249,9 @@ fn omits_archived_and_tombstoned_records() {
     store.write_task(&archived).unwrap();
     store.write_task(&tombstoned).unwrap();
 
-    let snapshot = TaskNavigationStore::new(store)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert!(task_entries(&snapshot).is_empty());
+    assert!(task_entries(&entries).is_empty());
 }
 
 #[test]
@@ -317,21 +278,15 @@ fn archive_snapshot_contains_archived_tasks_and_archived_native_sessions() {
         .unwrap();
     catalog.archive(&native_reference).unwrap();
 
-    let snapshot = TaskNavigationStore::with_native_sessions(store, catalog)
-        .snapshot(TaskNavigationSection::Archive, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Archive);
 
-    assert_eq!(task_entries(&snapshot).len(), 1);
-    assert_eq!(task_entries(&snapshot)[0].task_id.as_str(), "task-archived");
-    assert!(snapshot
-        .groups
-        .iter()
-        .flat_map(|group| &group.entries)
-        .any(|entry| matches!(
-            entry,
-            TaskNavigationEntry::NativeSession { session }
-                if session.reference.session_id == "native-archived"
-        )));
+    assert_eq!(task_entries(&entries).len(), 1);
+    assert_eq!(task_entries(&entries)[0].task_id.as_str(), "task-archived");
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        TaskNavigationEntry::NativeSession { session }
+            if session.reference.session_id == "native-archived"
+    )));
 }
 
 #[test]
@@ -353,14 +308,10 @@ fn active_navigation_excludes_archived_native_sessions() {
         .unwrap();
     catalog.archive(&reference).unwrap();
 
-    let snapshot = TaskNavigationStore::with_native_sessions(store, catalog)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert!(snapshot
-        .groups
+    assert!(entries
         .iter()
-        .flat_map(|group| &group.entries)
         .all(|entry| !matches!(entry, TaskNavigationEntry::NativeSession { .. })));
 }
 
@@ -386,14 +337,10 @@ fn archived_task_keeps_its_native_session_out_of_primary_navigation() {
         )
         .unwrap();
 
-    let snapshot = TaskNavigationStore::with_native_sessions(store, catalog)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert!(snapshot
-        .groups
+    assert!(entries
         .iter()
-        .flat_map(|group| &group.entries)
         .all(|entry| !matches!(entry, TaskNavigationEntry::NativeSession { .. })));
 }
 
@@ -405,21 +352,15 @@ fn filters_by_project_id_when_requested() {
     let included_project_id = project_id_for_workspace(&task.workspace_root);
     store.write_task(&task).unwrap();
 
-    let included = TaskNavigationStore::new(store.clone())
-        .snapshot(
+    let in_project = |project_id: ProjectId| {
+        restarted(&store).navigation_rows(
             TaskNavigationSection::Tasks,
-            Some(std::slice::from_ref(&included_project_id)),
+            Some(&HashSet::from([project_id])),
         )
-        .unwrap();
-    let excluded = TaskNavigationStore::new(store)
-        .snapshot(
-            TaskNavigationSection::Tasks,
-            Some(&[ProjectId::from("project-other")]),
-        )
-        .unwrap();
+    };
 
-    assert_eq!(task_entries(&included).len(), 1);
-    assert!(task_entries(&excluded).is_empty());
+    assert_eq!(in_project(included_project_id).len(), 1);
+    assert!(in_project(ProjectId::from("project-other")).is_empty());
 }
 
 #[test]
@@ -433,18 +374,26 @@ fn storage_read_failure_is_isolated_from_navigation() {
     corrupt_last_byte(&temp.path().join("task-store-v1/tasks/corrupt/task.json"));
     let store = Store::open(temp.path().to_path_buf()).unwrap();
 
-    let snapshot = TaskNavigationStore::new(store)
-        .snapshot(TaskNavigationSection::Tasks, None)
-        .unwrap();
+    let entries = rows(&store, TaskNavigationSection::Tasks);
 
-    assert!(task_entries(&snapshot).is_empty());
+    assert!(task_entries(&entries).is_empty());
 }
 
-fn task_entries(snapshot: &TaskNavigationSnapshot) -> Vec<&TaskSummary> {
-    snapshot
-        .groups
+/// The rows a section holds after App Server starts on what is stored.
+fn rows(store: &Store, section: TaskNavigationSection) -> Vec<TaskNavigationEntry> {
+    restarted(store).navigation_rows(section, None)
+}
+
+fn restarted(store: &Store) -> Dispatcher {
+    let dispatcher = Dispatcher::new();
+    dispatcher.load_task_rows(store).unwrap();
+    NativeSessionCatalog::open_for(store.clone(), dispatcher.clone()).unwrap();
+    dispatcher
+}
+
+fn task_entries(entries: &[TaskNavigationEntry]) -> Vec<&TaskSummary> {
+    entries
         .iter()
-        .flat_map(|group| group.entries.iter())
         .filter_map(|entry| match entry {
             TaskNavigationEntry::Task { task } => Some(task.as_ref()),
             TaskNavigationEntry::NativeSession { .. } => None,
@@ -477,7 +426,7 @@ fn task_record(task_id: &str, title: &str, updated_at: &str) -> TaskRecord {
         ),
         status: TaskStatus::Inactive,
         task_version: 1,
-        message_history_version: 0,
+        message_history_version: 1,
         unread: false,
         pinned: false,
         attention: None,

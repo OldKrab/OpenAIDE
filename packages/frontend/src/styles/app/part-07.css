@@ -80,7 +80,7 @@
     top: auto;
     left: 12px;
     right: auto;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: 12px;
     transform: none;
     max-height: min(420px, calc(100dvh - 96px));
   }

@@ -1,362 +1,227 @@
-use openaide_app_server_protocol::envelopes::RequestMeta;
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
-use openaide_app_server_protocol::events::{AppServerEventPayload, EventScope};
 use openaide_app_server_protocol::ids::{ProjectId, WorktreeRepositoryId};
+use openaide_app_server_protocol::methods::{
+    WORKTREE_CREATE, WORKTREE_LINKED_TASKS, WORKTREE_RECREATE, WORKTREE_REFRESH,
+    WORKTREE_REMOVAL_PREFLIGHT, WORKTREE_REMOVE, WORKTREE_RENAME, WORKTREE_RESOLVE_FOLDER,
+};
 use openaide_app_server_protocol::worktree::{
     WorktreeBaseSelection, WorktreeCreateParams, WorktreeCreateResult, WorktreeLinkedTasksParams,
     WorktreeLinkedTasksResult, WorktreeRecreateParams, WorktreeRecreateResult,
     WorktreeRefreshParams, WorktreeRefreshResult, WorktreeRemovalPreflightParams,
     WorktreeRemovalPreflightResult, WorktreeRemoveParams, WorktreeRemoveResult,
-    WorktreeRenameParams, WorktreeRenameResult, WorktreeResolveFolderParams,
-    WorktreeResolveFolderResult,
+    WorktreeRenameParams, WorktreeRenameResult, WorktreeRepositorySnapshot,
+    WorktreeResolveFolderParams, WorktreeResolveFolderResult,
 };
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::client_lifecycle::{AppServerTime, ConnectionId};
+use crate::global_state::GlobalAreas;
 use crate::protocol::errors::RuntimeError;
-use crate::worktrees::{CreateWorktree, RecreateWorktree, WorktreeBase};
+use crate::snapshots::SnapshotBuilder;
+use crate::worktrees::{CreateWorktree, RecreateWorktree, WorktreeBase, WorktreeManager};
 
-use super::{event_deliveries, responses, GatewayEventDelivery, GatewayOutcome, RpcGateway};
+use super::off_lock::Request;
+use super::waiting_requests::Claim;
+use super::RpcGateway;
 
 impl RpcGateway {
-    pub(super) fn handle_worktree_refresh(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeRefreshParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let root = match self
-            .project_root_for_worktree_request(&params.project_id, &params.repository_id)
-        {
-            Ok(root) => root,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self.worktrees.refresh_project(&root) {
-            Ok(Some(result)) if result.repository.repository_id == params.repository_id => {
-                let mut events =
-                    self.publish_worktree_repository_update(result.repository.clone(), now);
+    /// Every worktree request may run Git, so it runs without the protocol lock.
+    pub(super) fn waiting_worktree_request(&mut self, request: Request, params: Value) -> Claim {
+        let worktrees = self.worktrees.clone();
+        let snapshots = self.snapshots.clone();
+        Claim::Break(match request.method.as_str() {
+            WORKTREE_REFRESH => self.outside_then(
+                request,
+                params,
+                move |_, params: WorktreeRefreshParams| {
+                    let WorktreeRefreshParams {
+                        project_id,
+                        repository_id,
+                    } = params;
+                    let root = project_root(&snapshots, &worktrees, &project_id, &repository_id)?;
+                    match worktrees.refresh_project(&root).map_err(protocol_error)? {
+                        Some(refreshed) if refreshed.repository.repository_id == repository_id => {
+                            Ok(WorktreeRefreshResult {
+                                repository: refreshed.repository,
+                            })
+                        }
+                        _ => Err(invalid(
+                            "Worktree Repository does not belong to the selected Project",
+                        )),
+                    }
+                },
                 // Refresh is also the recovery boundary for a configured Project whose linked
                 // root was removed or recreated, so its availability projection must move too.
-                events.extend(
-                    self.publish_project_collection_update(now)
-                        .unwrap_or_default(),
-                );
-                responses::result_with_events(
-                    connection_id,
-                    id,
-                    meta,
-                    WorktreeRefreshResult {
-                        repository: result.repository,
-                    },
-                    events,
-                )
-            }
-            Ok(_) => self.error(
-                connection_id,
-                id,
-                meta,
-                invalid("Worktree Repository does not belong to the selected Project"),
-            ),
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_create(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeCreateParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let root = match self
-            .project_root_for_worktree_request(&params.project_id, &params.repository_id)
-        {
-            Ok(root) => root,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let request = CreateWorktree {
-            repository_id: params.repository_id,
-            source_project_root: root,
-            name: params.name,
-            base: base(params.base),
-            branch: params.branch,
-        };
-        match self.worktrees.start_create(request) {
-            Ok(started) => {
-                let events =
-                    self.publish_worktree_repository_update(started.repository.clone(), now);
-                responses::result_with_events(
-                    connection_id,
-                    id,
-                    meta,
-                    WorktreeCreateResult {
-                        operation_id: started.operation_id,
-                        repository: started.repository,
-                    },
-                    events,
-                )
-            }
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_recreate(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeRecreateParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let root = match self
-            .project_root_for_worktree_request(&params.project_id, &params.repository_id)
-        {
-            Ok(root) => root,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        let request = RecreateWorktree {
-            repository_id: params.repository_id,
-            source_project_root: root,
-            worktree_id: params.worktree_id,
-            base: base(params.base),
-            branch: params.branch,
-        };
-        match self.worktrees.start_recreate(request) {
-            Ok(started) => {
-                let events =
-                    self.publish_worktree_repository_update(started.repository.clone(), now);
-                responses::result_with_events(
-                    connection_id,
-                    id,
-                    meta,
-                    WorktreeRecreateResult {
-                        operation_id: started.operation_id,
-                        repository: started.repository,
-                    },
-                    events,
-                )
-            }
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_removal_preflight(
-        &self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeRemovalPreflightParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self
-            .worktrees
-            .removal_preflight(&params.repository_id, &params.worktree_id)
-        {
-            Ok(preflight) => self.result(
-                connection_id,
-                id,
-                meta,
-                WorktreeRemovalPreflightResult { preflight },
-            ),
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_remove(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeRemoveParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self
-            .worktrees
-            .start_remove(params.repository_id, params.worktree_id)
-        {
-            Ok(started) => {
-                let events =
-                    self.publish_worktree_repository_update(started.repository.clone(), now);
-                responses::result_with_events(
-                    connection_id,
-                    id,
-                    meta,
-                    WorktreeRemoveResult {
-                        operation_id: started.operation_id,
-                        repository: started.repository,
-                    },
-                    events,
-                )
-            }
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_linked_tasks(
-        &self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeLinkedTasksParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self
-            .worktrees
-            .linked_task_ids(&params.repository_id, &params.worktree_id)
-        {
-            Ok(task_ids) => self.result(
-                connection_id,
-                id,
-                meta,
-                WorktreeLinkedTasksResult { task_ids },
-            ),
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_rename(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-        now: AppServerTime,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeRenameParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self
-            .worktrees
-            .rename(&params.repository_id, &params.worktree_id, &params.name)
-        {
-            Ok(repository) => {
-                let events = self.publish_worktree_repository_update(repository.clone(), now);
-                responses::result_with_events(
-                    connection_id,
-                    id,
-                    meta,
-                    WorktreeRenameResult { repository },
-                    events,
-                )
-            }
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
-    }
-
-    pub(super) fn handle_worktree_resolve_folder(
-        &self,
-        connection_id: ConnectionId,
-        id: String,
-        value: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        let params = match parse::<WorktreeResolveFolderParams>(value) {
-            Ok(params) => params,
-            Err(error) => return self.error(connection_id, id, meta, error),
-        };
-        match self
-            .worktrees
-            .resolve_folder(&params.repository_id, &params.worktree_id)
-        {
-            Ok(path) => self.result(
-                connection_id,
-                id,
-                meta,
-                WorktreeResolveFolderResult {
-                    path: path.to_string_lossy().to_string(),
+                // One notification carries both, and none when neither changed.
+                |gateway, _, refreshed: &WorktreeRefreshResult| {
+                    let repository = gateway.current_repository(&refreshed.repository);
+                    gateway.publish_global_state_with(GlobalAreas::PROJECTS, Some(repository));
                 },
             ),
-            Err(error) => self.error(connection_id, id, meta, protocol_error(error)),
-        }
+            WORKTREE_CREATE => self.outside_then(
+                request,
+                params,
+                move |_, params: WorktreeCreateParams| {
+                    let repository_id = params.repository_id;
+                    let source_project_root =
+                        project_root(&snapshots, &worktrees, &params.project_id, &repository_id)?;
+                    let started = worktrees
+                        .start_create(CreateWorktree {
+                            repository_id,
+                            source_project_root,
+                            name: params.name,
+                            base: base(params.base),
+                            branch: params.branch,
+                        })
+                        .map_err(protocol_error)?;
+                    Ok(WorktreeCreateResult {
+                        operation_id: started.operation_id,
+                        repository: started.repository,
+                    })
+                },
+                |gateway, _, started: &WorktreeCreateResult| {
+                    gateway.publish_current_repository(&started.repository)
+                },
+            ),
+            WORKTREE_RECREATE => self.outside_then(
+                request,
+                params,
+                move |_, params: WorktreeRecreateParams| {
+                    let repository_id = params.repository_id;
+                    let source_project_root =
+                        project_root(&snapshots, &worktrees, &params.project_id, &repository_id)?;
+                    let started = worktrees
+                        .start_recreate(RecreateWorktree {
+                            repository_id,
+                            source_project_root,
+                            worktree_id: params.worktree_id,
+                            base: base(params.base),
+                            branch: params.branch,
+                        })
+                        .map_err(protocol_error)?;
+                    Ok(WorktreeRecreateResult {
+                        operation_id: started.operation_id,
+                        repository: started.repository,
+                    })
+                },
+                |gateway, _, started: &WorktreeRecreateResult| {
+                    gateway.publish_current_repository(&started.repository)
+                },
+            ),
+            WORKTREE_REMOVE => self.outside_then(
+                request,
+                params,
+                move |_, params: WorktreeRemoveParams| {
+                    let started = worktrees
+                        .start_remove(params.repository_id, params.worktree_id)
+                        .map_err(protocol_error)?;
+                    Ok(WorktreeRemoveResult {
+                        operation_id: started.operation_id,
+                        repository: started.repository,
+                    })
+                },
+                |gateway, _, started: &WorktreeRemoveResult| {
+                    gateway.publish_current_repository(&started.repository)
+                },
+            ),
+            WORKTREE_RENAME => self.outside_then(
+                request,
+                params,
+                move |_, params: WorktreeRenameParams| {
+                    worktrees
+                        .rename(&params.repository_id, &params.worktree_id, &params.name)
+                        .map(|repository| WorktreeRenameResult { repository })
+                        .map_err(protocol_error)
+                },
+                |gateway, _, renamed: &WorktreeRenameResult| {
+                    gateway.publish_current_repository(&renamed.repository)
+                },
+            ),
+            WORKTREE_REMOVAL_PREFLIGHT => self.outside(
+                request,
+                params,
+                move |_, params: WorktreeRemovalPreflightParams| {
+                    worktrees
+                        .removal_preflight(&params.repository_id, &params.worktree_id)
+                        .map(|preflight| WorktreeRemovalPreflightResult { preflight })
+                        .map_err(protocol_error)
+                },
+            ),
+            WORKTREE_LINKED_TASKS => self.outside(
+                request,
+                params,
+                move |_, params: WorktreeLinkedTasksParams| {
+                    worktrees
+                        .linked_task_ids(&params.repository_id, &params.worktree_id)
+                        .map(|task_ids| WorktreeLinkedTasksResult { task_ids })
+                        .map_err(protocol_error)
+                },
+            ),
+            WORKTREE_RESOLVE_FOLDER => self.outside(
+                request,
+                params,
+                move |_, params: WorktreeResolveFolderParams| {
+                    let path = worktrees
+                        .resolve_folder(&params.repository_id, &params.worktree_id)
+                        .map_err(protocol_error)?;
+                    Ok(WorktreeResolveFolderResult {
+                        path: path.to_string_lossy().to_string(),
+                    })
+                },
+            ),
+            _ => return Claim::Continue((request, params)),
+        })
     }
 
-    pub(crate) fn publish_worktree_repository_update(
-        &mut self,
-        repository: openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        let repository_id = repository.repository_id.clone();
-        let client_hub = self.client_hub.clone();
-        event_deliveries(self.state_stream.publish_committed(
-            EventScope::StateRoot {
-                state_root_id: self.state_stream.state_root_id().clone(),
-            },
-            AppServerEventPayload::WorktreeRepositoryUpdated {
-                repository_id,
-                repository,
-            },
-            |client_id| client_hub.delivery_for(client_id),
-            now,
-        ))
+    fn publish_current_repository(&mut self, repository: &WorktreeRepositorySnapshot) {
+        let repository = self.current_repository(repository);
+        self.publish_worktree_repository(repository);
+    }
+
+    /// Another request or the Git operation itself may have published a newer state since the
+    /// request read this one, so it is read again before it is published.
+    fn current_repository(
+        &self,
+        repository: &WorktreeRepositorySnapshot,
+    ) -> WorktreeRepositorySnapshot {
+        self.snapshots
+            .worktree_repository(&repository.repository_id)
+            .unwrap_or_else(|_| repository.clone())
     }
 
     pub(crate) fn publish_background_worktree_repository_update(
         &mut self,
-        repository: openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        let events = self.publish_worktree_repository_update(repository, now);
-        self.pending_event_deliveries.extend(events.clone());
-        events
-    }
-
-    /// Resolves Current HEAD relative to the selected Project, which may itself be a linked
-    /// worktree. Repository identity prevents a Project id from authorizing another repository.
-    fn project_root_for_worktree_request(
-        &self,
-        project_id: &ProjectId,
-        repository_id: &WorktreeRepositoryId,
-    ) -> Result<std::path::PathBuf, ProtocolError> {
-        let projects = self.snapshots.project_collection_snapshot()?;
-        let project = projects
-            .projects
-            .into_iter()
-            .find(|project| project.project_id == *project_id)
-            .ok_or_else(|| invalid("Selected Project is unavailable"))?;
-        if project.worktree_repository_id.as_ref() != Some(repository_id) {
-            return Err(invalid(
-                "Worktree Repository does not belong to the selected Project",
-            ));
-        }
-        let project_root = std::path::PathBuf::from(project.workspace_root);
-        if project_root.is_dir() {
-            return Ok(project_root);
-        }
-        self.worktrees
-            .source_project_root(repository_id)
-            .map_err(protocol_error)
+        repository: WorktreeRepositorySnapshot,
+    ) {
+        self.publish_worktree_repository(repository);
     }
 }
 
-fn parse<T: DeserializeOwned>(value: Value) -> Result<T, ProtocolError> {
-    serde_json::from_value(value).map_err(responses::invalid_params)
+/// Resolves Current HEAD relative to the selected Project, which may itself be a linked
+/// worktree. Repository identity prevents a Project id from authorizing another repository.
+fn project_root(
+    snapshots: &SnapshotBuilder,
+    worktrees: &WorktreeManager,
+    project_id: &ProjectId,
+    repository_id: &WorktreeRepositoryId,
+) -> Result<std::path::PathBuf, ProtocolError> {
+    let projects = snapshots.project_collection_snapshot()?;
+    let project = projects
+        .projects
+        .into_iter()
+        .find(|project| project.project_id == *project_id)
+        .ok_or_else(|| invalid("Selected Project is unavailable"))?;
+    if project.worktree_repository_id.as_ref() != Some(repository_id) {
+        return Err(invalid(
+            "Worktree Repository does not belong to the selected Project",
+        ));
+    }
+    let project_root = std::path::PathBuf::from(project.workspace_root);
+    if project_root.is_dir() {
+        return Ok(project_root);
+    }
+    worktrees
+        .source_project_root(repository_id)
+        .map_err(protocol_error)
 }
 
 fn base(selection: WorktreeBaseSelection) -> WorktreeBase {

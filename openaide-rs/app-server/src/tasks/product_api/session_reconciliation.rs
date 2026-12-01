@@ -139,8 +139,6 @@ impl TaskProductApi {
             }
         }
         if removed_count > 0 {
-            self.task_notifier
-                .navigation_project_entries_changed(project_id.to_string());
             crate::logging::info(
                 "native_session_history_reconciled",
                 serde_json::json!({
@@ -201,15 +199,25 @@ impl TaskProductApi {
                 ) {
                     Ok(true) => {
                         self.release_removed_session(&reference);
-                        self.task_notifier.navigation_project_entries_changed(
-                            crate::projects::project_id_for_workspace(
-                                task.project_root.as_deref().unwrap_or(&task.workspace_root),
-                            )
-                            .as_str()
-                            .to_string(),
+                        crate::logging::info(
+                            "native_session_history_reconciled",
+                            serde_json::json!({
+                                "task_id": task.task_id,
+                                "agent_id": task.agent_id,
+                                "removed_count": 1,
+                                "evidence": "session_open",
+                            }),
                         );
                     }
-                    Ok(false) => {}
+                    Ok(false) => crate::logging::info(
+                        "native_session_history_reconcile_skipped",
+                        serde_json::json!({
+                            "task_id": task.task_id,
+                            "agent_id": task.agent_id,
+                            "evidence": "session_open",
+                            "reason": "history_changed_or_protected",
+                        }),
+                    ),
                     Err(cleanup_error) => return protocol_error_from_runtime(cleanup_error),
                 }
             }

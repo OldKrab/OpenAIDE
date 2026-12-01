@@ -1,4 +1,5 @@
 use std::env;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
@@ -11,14 +12,15 @@ use crate::agent::{registry_handle::AgentRegistryHandle, AgentRuntime};
 use crate::client_lifecycle::{AppServerTime, ConnectionId};
 use crate::projects::ConfiguredProjectRoots;
 use crate::protocol::host::{HostBridge, HostRequest};
-use crate::protocol_edge::{GatewayOutcome, InboundProtocolMessage, SharedRpcGateway};
+use crate::protocol_edge::{InboundProtocolMessage, SharedRpcGateway};
 use crate::storage::Store;
 use crate::storage_runtime::StateRoot;
-use crate::task_events::{TaskUpdate, TaskUpdateReceiver};
 use crate::worktree_events::WorktreeUpdateReceiver;
 
 #[cfg(test)]
 mod agent_settings_status_tests;
+#[cfg(test)]
+mod concurrent_read_tests;
 mod factory;
 #[cfg(test)]
 mod file_viewer_tests;
@@ -28,11 +30,7 @@ mod task_image_tests;
 mod tests;
 pub(crate) mod wire;
 
-use wire::{
-    client_response, event_wire_messages, id_to_gateway_id, invalid_request, parse_error,
-    serialize_message, server_request_wire_messages, wire_messages, WireMessage, WireRequest,
-    WireRequestId,
-};
+use wire::{client_response, parse_inbound, parse_rejection, serialize_message, WireMessage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpHostRequestTransport {
@@ -46,7 +44,9 @@ pub struct ProtocolEdgeStdioDispatcher {
     attachment_runtime: crate::attachment_runtime::AttachmentRuntime,
     connection_id: ConnectionId,
     next_tick: u64,
-    task_updates: Option<TaskUpdateReceiver>,
+    /// Set while a line is handled. The lines behind it, heartbeats among them, are unread.
+    busy: Arc<AtomicBool>,
+    concurrent_reads: crate::protocol_edge::concurrent_reads::ConcurrentReads,
     worktree_updates: Option<WorktreeUpdateReceiver>,
     agent_status_updates: Option<AgentStatusUpdateReceiver>,
     host_bridge: HostBridge,
@@ -186,7 +186,8 @@ impl ProtocolEdgeStdioDispatcher {
             // The published local-HTTP endpoint expires clients using wall-clock
             // milliseconds, so stdio activity must use the same time domain.
             next_tick: AppServerTime::now().0,
-            task_updates: Some(output.task_updates),
+            busy: Default::default(),
+            concurrent_reads: Default::default(),
             worktree_updates: Some(output.worktree_updates),
             agent_status_updates: Some(output.agent_status_updates),
             host_bridge,
@@ -195,39 +196,12 @@ impl ProtocolEdgeStdioDispatcher {
         })
     }
 
-    pub fn take_task_updates(&mut self) -> Option<TaskUpdateReceiver> {
-        self.task_updates.take()
-    }
-
     pub fn take_worktree_updates(&mut self) -> Option<WorktreeUpdateReceiver> {
         self.worktree_updates.take()
     }
 
     pub fn take_agent_status_updates(&mut self) -> Option<AgentStatusUpdateReceiver> {
         self.agent_status_updates.take()
-    }
-
-    pub fn handle_worktree_update(
-        &mut self,
-        repository: openaide_app_server_protocol::worktree::WorktreeRepositorySnapshot,
-    ) -> Vec<String> {
-        let now = self.next_time();
-        let events = self
-            .gateway
-            .publish_worktree_repository_update(repository, now);
-        event_wire_messages(self.connection_id.clone(), events)
-            .into_iter()
-            .map(serialize_message)
-            .collect()
-    }
-
-    pub fn handle_agent_status_update(&mut self) -> Vec<String> {
-        let now = self.next_time();
-        let events = self.gateway.publish_agent_status_update(now);
-        event_wire_messages(self.connection_id.clone(), events)
-            .into_iter()
-            .map(serialize_message)
-            .collect()
     }
 
     pub fn take_host_requests(&mut self) -> Option<mpsc::Receiver<HostRequest>> {
@@ -256,113 +230,164 @@ impl ProtocolEdgeStdioDispatcher {
         self.attachment_runtime.clone()
     }
 
-    pub fn handle_line(&mut self, line: &str) -> Vec<String> {
+    /// The stdio connection's outbound sequence. Every writer to stdout goes through it.
+    pub fn outbound(&self) -> StdioOutbound {
+        StdioOutbound {
+            gateway: self.gateway.clone(),
+            connection_id: self.connection_id.clone(),
+            busy: self.busy.clone(),
+        }
+    }
+
+    /// Runs one stdin line. Its replies, and any rejection of a malformed message, join the
+    /// stdio outbound sequence; the flush moves them to stdout.
+    pub fn dispatch_line(&mut self, line: &str) {
         let parsed = match serde_json::from_str::<Value>(line) {
             Ok(value) => value,
-            Err(error) => return vec![serialize_message(parse_error(error))],
+            Err(error) => {
+                self.reject(parse_rejection(error));
+                return;
+            }
         };
         let values = match parsed {
             Value::Array(values) => values,
             value => vec![value],
         };
-        values
-            .into_iter()
-            .flat_map(|value| self.handle_value(value))
-            .map(serialize_message)
-            .collect()
+        self.busy.store(true, Ordering::SeqCst);
+        for value in values {
+            self.dispatch_value(value);
+        }
+        self.busy.store(false, Ordering::SeqCst);
     }
 
-    fn handle_value(&mut self, value: Value) -> Vec<WireMessage> {
-        if let Some(response) = client_response(&value) {
-            let now = self.next_time();
-            return match self
-                .gateway
-                .handle_inbound(self.connection_id.clone(), response, now)
-            {
-                GatewayOutcome::Noop => Vec::new(),
-                GatewayOutcome::Respond {
-                    connection_id,
-                    events,
-                    server_requests,
-                    ..
-                } => event_wire_messages(connection_id.clone(), events)
-                    .into_iter()
-                    .chain(server_request_wire_messages(connection_id, server_requests))
-                    .collect(),
-            };
+    /// Claims `line` when it is one read-only request that may run beside the ordered
+    /// stdin loop (see `concurrent_reads` for the ordering argument). The caller runs the
+    /// claim on its own thread; every other line goes to [`Self::dispatch_line`].
+    pub fn claim_concurrent_read(&mut self, line: &str) -> Option<ConcurrentRead> {
+        let value = serde_json::from_str::<Value>(line).ok()?;
+        let method = crate::protocol_edge::concurrent_reads::request_method(&value)?;
+        if !crate::protocol_edge::concurrent_reads::is_concurrent_read(&method) {
+            return None;
         }
-        if self.host_bridge.try_handle_response(&value) {
-            return Vec::new();
-        }
-        let request = match serde_json::from_value::<WireRequest>(value) {
-            Ok(request) => request,
-            Err(error) => return vec![invalid_request(None, error.to_string())],
-        };
-        let id = match request.id {
-            WireRequestId::Notification => return Vec::new(),
-            WireRequestId::Invalid => {
-                return vec![invalid_request(
-                    Some(Value::Null),
-                    "invalid JSON-RPC id".to_string(),
-                )];
-            }
-            WireRequestId::Request(id) => id,
-        };
-        if request.jsonrpc != "2.0" {
-            return vec![invalid_request(Some(id), "jsonrpc must be 2.0".to_string())];
-        }
-        let Some(method) = request.method else {
-            return vec![invalid_request(Some(id), "method is required".to_string())];
-        };
-        let params = request.params.unwrap_or_else(|| json!({}));
-        let inbound = InboundProtocolMessage::ClientRequest {
-            id: id_to_gateway_id(&id),
+        let message = parse_inbound(value).ok()?;
+        Some(ConcurrentRead {
+            gateway: self.gateway.clone(),
+            connection_id: self.connection_id.clone(),
+            message,
+            now: self.next_time(),
             method,
-            params,
-            meta: request.meta,
+            limiter: self.concurrent_reads.clone(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handle_line(&mut self, line: &str) -> Vec<String> {
+        self.dispatch_line(line);
+        self.outbound().flush(|lines| lines)
+    }
+
+    fn dispatch_value(&mut self, value: Value) {
+        // An answer to a server request shares JSON-RPC's response shape with an answer to a
+        // host request, so recognize it before the host bridge claims every response.
+        let message = match client_response(&value) {
+            Some(response) => Ok(response),
+            None if self.host_bridge.try_handle_response(&value) => return,
+            None => parse_inbound(value),
         };
-        let now = self.next_time();
-        match self
-            .gateway
-            .handle_inbound(self.connection_id.clone(), inbound, now)
-        {
-            GatewayOutcome::Respond {
-                response,
-                events,
-                server_requests,
-                ..
-            } => wire_messages(
-                id,
-                self.connection_id.clone(),
-                response,
-                events,
-                server_requests,
-            ),
-            GatewayOutcome::Noop => Vec::new(),
+        match message {
+            Ok(message) => {
+                let now = self.next_time();
+                self.gateway
+                    .dispatch_inbound(self.connection_id.clone(), message, now);
+            }
+            Err(rejection) => self.reject(rejection),
         }
     }
 
-    pub fn handle_task_update(&mut self, update: TaskUpdate) -> Vec<String> {
-        let now = self.next_time();
-        let (events, server_requests) = self.gateway.publish_committed_task_update_for_connection(
-            &self.connection_id,
-            &update,
-            now,
+    fn reject(&self, rejection: wire::InboundRejection) {
+        crate::logging::warn(
+            "stdio_protocol_rejected",
+            json!({ "reason_code": rejection.reason_code }),
         );
-        event_wire_messages(self.connection_id.clone(), events)
-            .into_iter()
-            .chain(server_request_wire_messages(
-                self.connection_id.clone(),
-                server_requests,
-            ))
-            .map(serialize_message)
-            .collect()
+        self.gateway.queue_rejection(&self.connection_id, rejection);
     }
 
     fn next_time(&mut self) -> AppServerTime {
         let (now, next_tick) = next_stdio_time(self.next_tick, AppServerTime::now().0);
         self.next_tick = next_tick;
         now
+    }
+}
+
+/// A read-only request claimed from the stdin loop. It needs no dispatcher state, so it runs
+/// without the dispatcher lock.
+pub struct ConcurrentRead {
+    gateway: SharedRpcGateway,
+    connection_id: ConnectionId,
+    message: InboundProtocolMessage,
+    now: AppServerTime,
+    method: String,
+    limiter: crate::protocol_edge::concurrent_reads::ConcurrentReads,
+}
+
+impl ConcurrentRead {
+    pub fn method(&self) -> &str {
+        &self.method
+    }
+
+    /// Runs the request on its own thread, then `after` (the caller flushes the outbound
+    /// sequence there). Waits for a slot first, so at most a bounded number of claimed reads
+    /// run at once; call it without holding the dispatcher lock.
+    pub fn start(self, after: impl FnOnce() + Send + 'static) {
+        let slot = self.limiter.acquire(&self.method);
+        std::thread::spawn(move || {
+            let _slot = slot;
+            self.gateway
+                .dispatch_inbound(self.connection_id, self.message, self.now);
+            after();
+        });
+    }
+}
+
+/// Moves the stdio connection's outbound sequence to stdout. Several threads flush; the
+/// sequence's transfer lock is held across each drain and its write, so lines reach stdout in
+/// the order App Server queued them.
+#[derive(Clone)]
+pub struct StdioOutbound {
+    gateway: SharedRpcGateway,
+    connection_id: ConnectionId,
+    busy: Arc<AtomicBool>,
+}
+
+impl StdioOutbound {
+    /// Hands the queued lines to `write` while holding the transfer lock.
+    pub fn flush<R>(&self, write: impl FnOnce(Vec<String>) -> R) -> R {
+        self.gateway
+            .transfer_outbound(&self.connection_id, |messages| {
+                write(
+                    messages
+                        .into_iter()
+                        .map(|message| serialize_message(WireMessage::from(message)))
+                        .collect(),
+                )
+            })
+    }
+
+    /// Queues the server requests the stdio client can now answer, then flushes. While one of
+    /// the client's lines is handled it can't be heard, so it isn't silent and stays live.
+    pub fn flush_with_server_requests<R>(&self, write: impl FnOnce(Vec<String>) -> R) -> R {
+        let now = AppServerTime::now();
+        if self.busy.load(Ordering::SeqCst) {
+            self.gateway.observe_link_activity(&self.connection_id, now);
+        } else {
+            self.gateway
+                .queue_deliverable_server_requests(&self.connection_id, now);
+        }
+        self.flush(write)
+    }
+
+    pub fn delivery_signal(&self) -> crate::protocol_edge::DeliverySignal {
+        self.gateway.delivery_signal()
     }
 }
 

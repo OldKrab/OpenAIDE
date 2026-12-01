@@ -9,10 +9,12 @@ import type {
   SettingsProjectionAvailability,
   SettingsTabId,
   SkillSettingsRecord,
+  AgentPlan,
   TaskSnapshot,
   TaskSummary,
   ActivityToolDetails,
 } from "@openaide/app-shell-contracts";
+import type { ChatWindow } from "./chatPageMerge";
 import {
   defaultSelection,
   type ComposerAttachment,
@@ -28,10 +30,29 @@ export type PendingComposerSend = {
   state: "sending";
 };
 
+/** One row of a Navigation group: App Server's window and order, exactly as sent. */
+export type NavigationRowState =
+  | { kind: "task"; task: TaskSummary; live: boolean }
+  | { kind: "session"; session: AgentListedSession; live: boolean };
+
+/** One Project's rows in a Navigation view, in the server's order, with the server's counts. */
+export type NavigationGroupState = {
+  projectId: string;
+  label: string;
+  rows: NavigationRowState[];
+  /** Rows the Project has in this section after the membership filters. */
+  total: number;
+  /** Rows the server's window leaves out. */
+  hidden: number;
+  /** The Project's Agent sessions have not been read yet. */
+  undiscovered: boolean;
+  discovery: "settled" | "loading" | "failed";
+};
+
 export type NativeSessionsState = {
   items: AgentListedSession[];
-  hasMoreProjectIds?: string[];
-  loadingProjectIds?: string[];
+  /** The view's groups in the server's order; the Sidebar renders these without sorting. */
+  groups: NavigationGroupState[];
   loading: boolean;
   loaded: boolean;
   nextCursor?: string;
@@ -122,7 +143,7 @@ export type TaskChatScrollState = {
 
 export type LiveTextPresentationSignal = {
   messageId: string;
-  eventCursor: string;
+  eventToken: string;
 };
 
 export type TaskLiveTextPresentation = {
@@ -137,6 +158,28 @@ export type ChatPageState = {
   /** Monotonic identity of the latest earlier-page request for this Task. */
   requestGeneration?: number;
   pending?: boolean;
+  error?: string;
+};
+
+/**
+ * Where a Chat's presentation state is keyed: the Task id for its Main Agent Chat, and the
+ * Task id with the Subagent id for a Subagent's Chat. One key shape lets paging and live-text
+ * state serve both Chats.
+ */
+export function chatKey(taskId: string, subagentId?: string) {
+  return subagentId ? `${taskId}\u0000${subagentId}` : taskId;
+}
+
+/**
+ * A Subagent's Chat as the App Server last sent it. Absent until the first baseline; the
+ * Frontend only keeps it while the Subagent is open (ADR-0043), so closing drops it.
+ */
+export type SubagentChatState = {
+  /** The live tail; older rows loaded by paging are in `chatPages` under the same key. */
+  window?: ChatWindow;
+  availability?: "available" | "waitingForActivity" | "unavailable";
+  plan?: AgentPlan;
+  /** Why the subscription's baseline failed; cleared by the next baseline. */
   error?: string;
 };
 
@@ -195,6 +238,11 @@ export type AppState = {
   };
   archivedNativeSessions: NativeSessionsState;
   nativeSessionMutations: Record<string, NativeSessionMutationState>;
+  /**
+   * History limits the user changed per Project ("Show more" raises one, collapsing sets 0).
+   * Ephemeral presentation: App Server applies them to the Navigation view and reports the rows.
+   */
+  navigationHistoryLimits: Record<string, number>;
   taskListError?: string;
   activeTaskId?: string;
   snapshot?: TaskSnapshot;
@@ -214,7 +262,10 @@ export type AppState = {
   workspaceRoots: WorkspaceRoot[];
   workspaceRootsLoaded: boolean;
   taskInputs: Record<string, TaskComposerInput>;
+  /** Earlier-page state by `chatKey`: Task id for the Main Agent Chat, Task and Subagent for a Subagent's. */
   chatPages: Record<string, ChatPageState>;
+  /** Open Subagent Chats by `chatKey`. */
+  subagentChats: Record<string, SubagentChatState>;
   toolDetails: Record<string, ToolDetailState>;
   settings: SettingsState;
   newTask: NewTaskState;
@@ -235,10 +286,12 @@ export function createInitialState(): AppState {
     taskLists: {},
     archivedNativeSessions: {
       items: [],
+      groups: [],
       loading: false,
       loaded: false,
     },
     nativeSessionMutations: {},
+    navigationHistoryLimits: {},
     taskSnapshots: {},
     taskSnapshotReplicaEpochs: {},
     taskChatScrollStates: {},
@@ -253,6 +306,7 @@ export function createInitialState(): AppState {
     workspaceRootsLoaded: false,
     taskInputs: {},
     chatPages: {},
+    subagentChats: {},
     toolDetails: {},
     settings: {
       activeTab: "general",
@@ -266,6 +320,7 @@ export function createInitialState(): AppState {
       selection: defaultSelection(),
       nativeSessions: {
         items: [],
+        groups: [],
         loading: false,
         loaded: false,
       },

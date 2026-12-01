@@ -58,6 +58,9 @@ pub struct SubagentCatalogEntrySnapshot {
     pub history_revision: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_available: bool,
+    /// When the Subagent last started working; present only while it is running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_since: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<SubagentDetailSnapshot>,
 }
@@ -85,7 +88,6 @@ pub enum SubagentHistoryAvailability {
 pub struct SubagentHistorySnapshot {
     pub task_id: TaskId,
     pub subagent_id: SubagentId,
-    pub revision: u64,
     pub availability: SubagentHistoryAvailability,
     pub chat: ChatSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]

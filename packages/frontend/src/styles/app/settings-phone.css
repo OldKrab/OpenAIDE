@@ -40,7 +40,7 @@
 
   /* The pinned way back below supplies the top space, so the page scrolls beneath it. */
   .settings-page {
-    padding: 0 16px calc(40px + env(safe-area-inset-bottom, 0px));
+    padding: 0 16px 40px;
   }
 
   .settings-page-error {
@@ -121,7 +121,7 @@
     border-width: 1px 0 0;
     border-radius: 20px 20px 0 0;
     box-shadow: 0 0 0 100vmax color-mix(in oklch, black 40%, transparent);
-    padding: 24px 22px calc(36px + env(safe-area-inset-bottom, 0px));
+    padding: 24px 22px 36px;
     font-size: 15px;
   }
 }

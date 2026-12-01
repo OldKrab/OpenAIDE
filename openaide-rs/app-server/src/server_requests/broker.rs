@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use openaide_app_server_protocol::envelopes::ServerRequestEnvelope;
-use openaide_app_server_protocol::ids::{ClientInstanceId, RequestId};
+use openaide_app_server_protocol::ids::{ClientInstanceId, RequestId, TaskId};
 use openaide_app_server_protocol::server_requests::{
-    PermissionRequestParams, QuestionRequestParams, PERMISSION_REQUEST, QUESTION_REQUEST,
+    PermissionRequestParams, QuestionRequestParams,
 };
 use openaide_app_server_protocol::snapshot::{
     PendingRequestKind, PendingRequestScope, PendingRequestSnapshot,
@@ -16,8 +16,8 @@ use super::records::{
     PendingRecord, RequestStatus, ResponderState,
 };
 use super::types::{
-    OpenRequestOutcome, RequestUnavailableReason, ResponderScope, ResponseOutcome,
-    ServerRequestAnswer, ServerRequestDelivery, ServerRequestDraft,
+    OpenRequestOutcome, RequestUnavailableReason, ResponseOutcome, ServerRequestAnswer,
+    ServerRequestDelivery, ServerRequestDraft,
 };
 
 #[derive(Debug, Clone)]
@@ -25,12 +25,15 @@ pub struct ServerRequestBroker {
     pub(super) next_request_id: u64,
     pub(super) records: HashMap<RequestId, PendingRecord>,
     pub(super) available_responders: HashMap<ClientInstanceId, AvailableResponder>,
+    /// Which connected clients hold which secure-storage keys (ADR-0086, `secret/read`).
+    pub(super) secret_holders: super::secret_holders::SecretHolders,
+    /// Tasks whose pending requests changed since [`Self::take_changed_tasks`].
+    changed_tasks: HashSet<TaskId>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct AvailableResponder {
     pub(super) delivery: Delivery,
-    pub(super) scopes: Vec<ResponderScope>,
 }
 
 impl ServerRequestBroker {
@@ -52,6 +55,19 @@ impl ServerRequestBroker {
             next_request_id: 1,
             records: HashMap::new(),
             available_responders: HashMap::new(),
+            secret_holders: Default::default(),
+            changed_tasks: HashSet::new(),
+        }
+    }
+
+    /// The Tasks whose pending requests may have changed since the last call.
+    pub(super) fn take_changed_tasks(&mut self) -> HashSet<TaskId> {
+        std::mem::take(&mut self.changed_tasks)
+    }
+
+    pub(super) fn mark_changed(&mut self, scope: &PendingRequestScope) {
+        if let PendingRequestScope::Task { task_id } = scope {
+            self.changed_tasks.insert(task_id.clone());
         }
     }
 
@@ -67,7 +83,7 @@ impl ServerRequestBroker {
             };
         };
 
-        let mut eligible_deliveries =
+        let eligible_deliveries =
             filter_eligible_deliveries(&draft.scope, &draft.method, eligible_deliveries);
         for delivery in &eligible_deliveries {
             let responder = self
@@ -75,34 +91,9 @@ impl ServerRequestBroker {
                 .entry(delivery.client_instance_id.clone())
                 .or_insert_with(|| AvailableResponder {
                     delivery: delivery.clone(),
-                    scopes: vec![ResponderScope::Client(delivery.client_instance_id.clone())],
                 });
             responder.delivery = delivery.clone();
-            if let PendingRequestScope::Task { task_id } = &draft.scope {
-                let task_scope = ResponderScope::Task(task_id.clone());
-                if !responder.scopes.contains(&task_scope) {
-                    responder.scopes.push(task_scope);
-                }
-            }
         }
-        let available_deliveries = self
-            .available_responders
-            .values()
-            .filter(|&responder| {
-                responder.delivery.supports_method(&draft.method)
-                    && scope_matches_responder(
-                        &draft.scope,
-                        &draft.method,
-                        &responder.delivery.client_instance_id,
-                        &responder.scopes,
-                    )
-                    && !eligible_deliveries.iter().any(|delivery| {
-                        delivery.client_instance_id == responder.delivery.client_instance_id
-                    })
-            })
-            .map(|responder| responder.delivery.clone())
-            .collect::<Vec<_>>();
-        eligible_deliveries.extend(available_deliveries);
         if eligible_deliveries.is_empty()
             && matches!(draft.scope, PendingRequestScope::Client { .. })
         {
@@ -130,6 +121,7 @@ impl ServerRequestBroker {
                 .map(|delivery| delivery.client_instance_id.clone()),
         );
         self.records.insert(request_id.clone(), record);
+        self.mark_changed(&snapshot.scope);
 
         OpenRequestOutcome::Opened {
             snapshot,
@@ -144,22 +136,11 @@ impl ServerRequestBroker {
         answer: ServerRequestAnswer,
         _now: AppServerTime,
     ) -> ResponseOutcome {
-        self.handle_response_from_scopes(responder, request_id, answer, &[], _now)
-    }
-
-    pub fn handle_response_from_scopes(
-        &mut self,
-        responder: ClientInstanceId,
-        request_id: RequestId,
-        answer: ServerRequestAnswer,
-        responder_scopes: &[ResponderScope],
-        _now: AppServerTime,
-    ) -> ResponseOutcome {
         let Some(record) = self.records.get_mut(&request_id) else {
             return ResponseOutcome::UnknownRequest { request_id };
         };
         if !record.responders.contains_key(&responder)
-            && record_matches_responder(record, &responder, responder_scopes)
+            && record_matches_responder(record, &responder)
         {
             mark_responder_eligible(record, responder.clone());
         }
@@ -195,9 +176,11 @@ impl ServerRequestBroker {
             }
         };
         record.status = RequestStatus::Resolved;
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
         ResponseOutcome::Accepted {
             request_id,
-            scope: record.snapshot.scope.clone(),
+            scope,
             responder,
             result,
         }
@@ -213,7 +196,9 @@ impl ServerRequestBroker {
             return None;
         }
         record.status = RequestStatus::Interrupted;
-        Some(record.snapshot.scope.clone())
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
+        Some(scope)
     }
 
     pub fn resolve_request_without_responder(
@@ -226,7 +211,9 @@ impl ServerRequestBroker {
             return None;
         }
         record.status = RequestStatus::Resolved;
-        Some(record.snapshot.scope.clone())
+        let scope = record.snapshot.scope.clone();
+        self.mark_changed(&scope);
+        Some(scope)
     }
 
     pub(super) fn mark_and_build_deliveries(
@@ -285,25 +272,6 @@ impl ServerRequestBroker {
     }
 }
 
-fn scope_matches_responder(
-    scope: &PendingRequestScope,
-    method: &str,
-    client_instance_id: &ClientInstanceId,
-    scopes: &[ResponderScope],
-) -> bool {
-    let snapshot = PendingRequestSnapshot {
-        request_id: RequestId::from("capability-check"),
-        scope: scope.clone(),
-        kind: PendingRequestKind::Permission,
-        title: String::new(),
-        permission: None,
-        question: None,
-        created_at: None,
-    };
-    let record = PendingRecord::new(snapshot, method.to_string(), serde_json::Value::Null, []);
-    record_matches_responder(&record, client_instance_id, scopes)
-}
-
 impl Default for ServerRequestBroker {
     fn default() -> Self {
         Self::new()
@@ -325,7 +293,7 @@ fn classify_request_method(method: &str) -> Option<PendingRequestKind> {
 }
 
 fn question_snapshot(method: &str, params: &serde_json::Value) -> Option<QuestionRequestParams> {
-    if method != QUESTION_REQUEST {
+    if method != super::types::QUESTION_REQUEST_TAG {
         return None;
     }
     serde_json::from_value(params.clone()).ok()
@@ -335,7 +303,7 @@ fn permission_snapshot(
     method: &str,
     params: &serde_json::Value,
 ) -> Option<PermissionRequestParams> {
-    if method != PERMISSION_REQUEST {
+    if method != super::types::PERMISSION_REQUEST_TAG {
         return None;
     }
     serde_json::from_value(params.clone()).ok()
@@ -353,8 +321,9 @@ fn filter_eligible_deliveries(
             .collect(),
         PendingRequestScope::Task { .. } => deliveries,
     };
+    // A Permission or Question reaches clients as Task state only.
+    if super::types::is_task_state_request(method) {
+        return Vec::new();
+    }
     deliveries
-        .into_iter()
-        .filter(|delivery| delivery.supports_method(method))
-        .collect()
 }

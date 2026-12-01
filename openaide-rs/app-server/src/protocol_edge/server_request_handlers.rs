@@ -1,15 +1,13 @@
+use openaide_app_server_protocol::client::ShellKind;
 use openaide_app_server_protocol::envelopes::RequestMeta;
 use openaide_app_server_protocol::envelopes::{ErrorEnvelope, ResponseMeta};
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
-use openaide_app_server_protocol::events::{AppServerEventPayload, EventScope};
-use openaide_app_server_protocol::ids::{RequestId, TaskId};
+use openaide_app_server_protocol::ids::RequestId;
 use openaide_app_server_protocol::server_requests::{
     PendingRequestResolution, PendingRequestResolveParams, PendingRequestResolveResult,
 };
-use openaide_app_server_protocol::snapshot::{
-    PendingRequestScope, PendingRequestSnapshot, TaskSnapshot,
-};
-use openaide_app_server_protocol::state::SubscriptionScope;
+#[cfg(test)]
+use openaide_app_server_protocol::snapshot::PendingRequestScope;
 
 use crate::app_lifecycle::{
     LifecycleState, ShutdownCause, ShutdownCompletion, ShutdownRequestOutcome,
@@ -17,14 +15,13 @@ use crate::app_lifecycle::{
 #[cfg(test)]
 use crate::client_lifecycle::Delivery;
 use crate::client_lifecycle::{AppServerTime, ClientContext, ClientExpiryOutcome, ConnectionId};
+use crate::global_state::GlobalAreas;
 use crate::protocol::errors::RuntimeError;
-use crate::protocol_edge::{
-    event_deliveries, responses, GatewayEventDelivery, GatewayOutcome, GatewayResponse, RpcGateway,
-};
+use crate::protocol_edge::{responses, GatewayOutcome, GatewayResponse, RpcGateway};
 use crate::server_requests::ServerRequestDelivery;
 #[cfg(test)]
 use crate::server_requests::{OpenRequestOutcome, ServerRequestDraft};
-use crate::server_requests::{ResponderScope, ResponseOutcome, ServerRequestAnswer};
+use crate::server_requests::{ResponseOutcome, ServerRequestAnswer};
 
 impl RpcGateway {
     pub(super) fn handle_pending_request_resolve(
@@ -59,28 +56,20 @@ impl RpcGateway {
                 serde_json::to_value(response).expect("question resolution serializes"),
             ),
         };
-        let outcome = self.server_requests.handle_response_from_scopes(
-            context.client_instance_id.clone(),
-            params.request_id,
-            answer,
-            &self.responder_scopes(&context),
-            now,
-        );
-        let ResponseOutcome::Accepted { scope, .. } = outcome else {
+        let outcome = self.answer_request(&context, params.request_id, answer, now);
+        if !matches!(outcome, ResponseOutcome::Accepted { .. }) {
             return self.error(
                 connection_id,
                 id,
                 meta,
                 server_request_response_error(outcome),
             );
-        };
-        let events = self.publish_request_resolution(&context, scope, now);
-        responses::result_with_events(
+        }
+        self.result(
             connection_id,
             id,
             meta,
             PendingRequestResolveResult::default(),
-            events,
         )
     }
 
@@ -147,17 +136,17 @@ impl RpcGateway {
         else {
             return;
         };
+        self.dispatcher
+            .detach(client_instance_id, "client_detached");
         self.server_requests
             .observe_client_expired(client_instance_id, now);
-        self.state_stream
-            .drop_client_subscriptions(client_instance_id);
         if let Err(error) = self.task_release.release_expired_client(client_instance_id) {
             crate::logging::error(
                 "explicit_client_detach_task_release_failed",
                 serde_json::json!({ "error": error.message }),
             );
         }
-        self.remove_expired_client_workspace_roots(client_instance_id, now);
+        self.remove_expired_client_workspace_roots(client_instance_id);
         self.file_viewer.release_client(client_instance_id);
         crate::logging::info(
             "client_detach_completed",
@@ -182,17 +171,16 @@ impl RpcGateway {
             }),
         );
         if let ClientExpiryOutcome::Expired { .. } = &outcome {
+            self.dispatcher.detach(client_instance_id, "client_expired");
             self.server_requests
                 .observe_client_expired(client_instance_id, now);
-            self.state_stream
-                .drop_client_subscriptions(client_instance_id);
             if let Err(error) = self.task_release.release_expired_client(client_instance_id) {
                 crate::logging::error(
                     "prepared_task_lease_expiry_release_failed",
                     serde_json::json!({ "error": error.message }),
                 );
             }
-            self.remove_expired_client_workspace_roots(client_instance_id, now);
+            self.remove_expired_client_workspace_roots(client_instance_id);
         }
         if matches!(
             &outcome,
@@ -231,10 +219,9 @@ impl RpcGateway {
         }
         let mut projects_changed = false;
         for client_instance_id in &batch.expired {
+            self.dispatcher.detach(client_instance_id, "client_expired");
             self.server_requests
                 .observe_client_expired(client_instance_id, now);
-            self.state_stream
-                .drop_client_subscriptions(client_instance_id);
             if let Err(error) = self.task_release.release_expired_client(client_instance_id) {
                 crate::logging::error(
                     "prepared_task_lease_expiry_release_failed",
@@ -246,7 +233,7 @@ impl RpcGateway {
                 .remove_client_workspace_roots(client_instance_id);
         }
         if projects_changed {
-            self.queue_project_collection_update(now);
+            self.publish_global_state(GlobalAreas::PROJECTS);
         }
         if batch.last_client_expired {
             self.begin_draining_after_last_client("client_liveness_expired");
@@ -286,36 +273,30 @@ impl RpcGateway {
     fn remove_expired_client_workspace_roots(
         &mut self,
         client_instance_id: &openaide_app_server_protocol::ids::ClientInstanceId,
-        now: AppServerTime,
     ) {
         if self
             .project_roots
             .remove_client_workspace_roots(client_instance_id)
         {
-            self.queue_project_collection_update(now);
+            self.publish_global_state(GlobalAreas::PROJECTS);
         }
     }
 
-    fn queue_project_collection_update(&mut self, now: AppServerTime) {
-        if let Some(events) = self.publish_project_collection_update(now) {
-            self.pending_event_deliveries.extend(events);
-        }
-    }
-
-    pub(crate) fn drain_event_deliveries_for_connection(
+    /// Takes the connection's queued `sync` changes and drops anything else queued for it.
+    #[cfg(test)]
+    pub(crate) fn drain_sync_for_connection(
         &mut self,
         connection_id: &ConnectionId,
-    ) -> Vec<GatewayEventDelivery> {
-        let mut drained = Vec::new();
-        self.pending_event_deliveries.retain(|event| {
-            if &event.delivery.connection_id == connection_id {
-                drained.push(event.clone());
-                false
-            } else {
-                true
-            }
-        });
-        drained
+    ) -> Vec<openaide_app_server_protocol::global_state::GlobalStateChanges> {
+        self.dispatcher.transfer(connection_id, |messages| {
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    super::outbox::OutboundMessage::Sync(sync) => Some(sync.changes),
+                    _ => None,
+                })
+                .collect()
+        })
     }
 
     #[cfg(test)]
@@ -340,7 +321,6 @@ impl RpcGateway {
             self.client_hub
                 .delivery_for(&context.client_instance_id)
                 .expect("connected client must have a delivery"),
-            &self.responder_scopes(&context),
             now,
         )
     }
@@ -355,17 +335,9 @@ impl RpcGateway {
         let Some(context) = self.client_hub.context_for_connection(&connection_id) else {
             return GatewayOutcome::Noop;
         };
-        let terminal_exchange = self
-            .server_requests
-            .is_auth_terminal_exchange(&RequestId::from(request_id.clone()));
-        let outcome = self.server_requests.handle_response_from_scopes(
-            context.client_instance_id.clone(),
-            RequestId::from(request_id.clone()),
-            answer,
-            &self.responder_scopes(&context),
-            now,
-        );
-        let ResponseOutcome::Accepted { scope, .. } = outcome else {
+        let outcome =
+            self.answer_request(&context, RequestId::from(request_id.clone()), answer, now);
+        if !matches!(outcome, ResponseOutcome::Accepted { .. }) {
             return GatewayOutcome::Respond {
                 connection_id,
                 id: request_id,
@@ -373,193 +345,65 @@ impl RpcGateway {
                     server_request_response_error(outcome),
                     ResponseMeta::default(),
                 ))),
-                events: Vec::new(),
+                opening: None,
                 server_requests: Vec::new(),
             };
-        };
-
-        // Terminal frames are transport exchanges, not product-state changes. Publishing a
-        // Client snapshot for every keystroke would turn transient I/O into state traffic.
-        if terminal_exchange {
-            return GatewayOutcome::Noop;
         }
-        let events = self.publish_request_resolution(&context, scope, now);
-        if events.is_empty() {
-            GatewayOutcome::Noop
-        } else {
-            GatewayOutcome::Respond {
-                connection_id,
-                id: String::new(),
-                response: GatewayResponse::Result(serde_json::Value::Null),
-                events,
-                server_requests: Vec::new(),
-            }
-        }
+        GatewayOutcome::Noop
     }
 
-    pub(super) fn add_pending_to_subscription_snapshot(
+    /// Answers a pending request for `context`'s client after the authorization rule
+    /// (ADR-0086): any authenticated client may answer a Task's Permission or Question, except
+    /// that a VS Code client answers only for Tasks of the Projects it works in. Nothing
+    /// here depends on which Tasks the client has open.
+    fn answer_request(
         &mut self,
-        snapshot: &mut openaide_app_server_protocol::state::SubscriptionSnapshot,
-    ) {
-        use openaide_app_server_protocol::state::SubscriptionSnapshot;
-        let (task_id, requests) = match snapshot {
-            SubscriptionSnapshot::Task { task } => {
-                *task = self.task_with_pending_requests(task.clone());
-                (task.task.task_id.clone(), &task.pending_requests)
-            }
-            SubscriptionSnapshot::TaskResume { resume } => {
-                resume.pending_requests = self.server_requests.pending_for_task(&resume.task_id);
-                (resume.task_id.clone(), &resume.pending_requests)
-            }
-            _ => return,
-        };
-        if !requests.is_empty() {
-            // One subscriber's empty baseline says nothing about what other clients hold,
-            // so a snapshot can only add visibility; the Task stream withdraws it.
-            let request_count = requests.len();
-            self.mark_task_requests_visible(&task_id, request_count, "subscription_snapshot");
+        context: &ClientContext,
+        request_id: RequestId,
+        answer: ServerRequestAnswer,
+        now: AppServerTime,
+    ) -> ResponseOutcome {
+        if let Some(denied) = self.deny_out_of_project_answer(context, &request_id) {
+            return denied;
         }
+        self.server_requests.handle_response(
+            context.client_instance_id.clone(),
+            request_id,
+            answer,
+            now,
+        )
     }
 
-    /// Records the request set just published on a Task's ordered stream. Every subscriber
-    /// receives that set, so an empty one ends the Task's visible requests.
-    pub(super) fn record_published_task_requests(
-        &mut self,
-        task_id: &TaskId,
-        requests: &[PendingRequestSnapshot],
-        source: &'static str,
-    ) {
-        if !requests.is_empty() {
-            self.mark_task_requests_visible(task_id, requests.len(), source);
-        } else if self.tasks_with_visible_requests.remove(task_id) {
-            log_task_requests_visibility(task_id, false, 0, source);
-        }
-    }
-
-    fn mark_task_requests_visible(
-        &mut self,
-        task_id: &TaskId,
-        request_count: usize,
-        source: &'static str,
-    ) {
-        if self.tasks_with_visible_requests.insert(task_id.clone()) {
-            log_task_requests_visibility(task_id, true, request_count, source);
-        }
-    }
-
-    pub(super) fn task_with_pending_requests(&self, mut task: TaskSnapshot) -> TaskSnapshot {
-        task.pending_requests = self.server_requests.pending_for_task(&task.task.task_id);
-        task
-    }
-
-    pub(super) fn responder_scopes(&self, context: &ClientContext) -> Vec<ResponderScope> {
-        let mut scopes = vec![ResponderScope::Client(context.client_instance_id.clone())];
-        scopes.extend(
-            self.state_stream
-                .subscriptions_for_client(&context.client_instance_id)
-                .into_iter()
-                .filter_map(|scope| match scope {
-                    SubscriptionScope::Task { task_id } => Some(ResponderScope::Task(task_id)),
-                    _ => None,
-                }),
-        );
-        scopes
-    }
-
-    pub(super) fn result_with_server_requests<T: serde::Serialize>(
+    fn deny_out_of_project_answer(
         &self,
-        connection_id: ConnectionId,
-        id: String,
-        meta: RequestMeta,
-        result: T,
-        server_requests: Vec<ServerRequestDelivery>,
-    ) -> GatewayOutcome {
-        match responses::result(connection_id, id, meta, result) {
-            GatewayOutcome::Respond {
-                connection_id,
-                id,
-                response,
-                events,
-                ..
-            } => GatewayOutcome::Respond {
-                connection_id,
-                id,
-                response,
-                events,
-                server_requests,
-            },
-            GatewayOutcome::Noop => GatewayOutcome::Noop,
-        }
-    }
-
-    fn publish_request_resolution(
-        &mut self,
         context: &ClientContext,
-        scope: PendingRequestScope,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        match scope {
-            PendingRequestScope::Task { task_id } => {
-                self.publish_task_snapshot_replaced(&task_id, now)
-            }
-            PendingRequestScope::Client { client_instance_id }
-                if client_instance_id == context.client_instance_id =>
-            {
-                self.publish_client_snapshot_replaced(context, now)
-            }
-            PendingRequestScope::Client { .. } => Vec::new(),
+        request_id: &RequestId,
+    ) -> Option<ResponseOutcome> {
+        if context.shell.kind != ShellKind::VscodeExtension {
+            return None;
         }
-    }
-
-    fn publish_task_snapshot_replaced(
-        &mut self,
-        task_id: &TaskId,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        let requests = self.server_requests.pending_for_task(task_id);
-        self.record_published_task_requests(task_id, &requests, "request_resolution");
-        let client_hub = self.client_hub.clone();
-        event_deliveries(self.state_stream.publish_committed(
-            EventScope::Task {
-                state_root_id: self.state_stream.state_root_id().clone(),
-                task_id: task_id.clone(),
-            },
-            AppServerEventPayload::TaskRequestsUpdated {
-                task_id: task_id.clone(),
-                requests,
-            },
-            |client_id| client_hub.delivery_for(client_id),
-            now,
-        ))
-    }
-
-    fn publish_client_snapshot_replaced(
-        &mut self,
-        context: &ClientContext,
-        now: AppServerTime,
-    ) -> Vec<GatewayEventDelivery> {
-        let token = self
-            .state_stream
-            .read_token_for_client(&context.client_instance_id);
-        let Ok(mut snapshot) =
-            self.snapshots
-                .client_snapshot(context, context.requested_surface.clone(), &token)
-        else {
-            return Vec::new();
-        };
-        snapshot.pending_requests = self
-            .server_requests
-            .pending_for_client(&context.client_instance_id);
-        let client_hub = self.client_hub.clone();
-        event_deliveries(self.state_stream.publish_committed(
-            EventScope::Client {
-                state_root_id: self.state_stream.state_root_id().clone(),
-                client_instance_id: context.client_instance_id.clone(),
-            },
-            AppServerEventPayload::SnapshotReplaced { snapshot },
-            |client_id| client_hub.delivery_for(client_id),
-            now,
-        ))
+        let task_id = self.server_requests.task_of_pending_request(request_id)?;
+        let task_project = self.task_snapshots.project_of(&task_id);
+        let allowed = task_project.as_ref().is_some_and(|project| {
+            self.project_roots
+                .client_project_ids(&context.client_instance_id)
+                .contains(project)
+        });
+        if allowed {
+            return None;
+        }
+        crate::logging::warn(
+            "pending_request_answer_denied",
+            serde_json::json!({
+                "client_instance_id": context.client_instance_id.as_str(),
+                "task_id": task_id.as_str(),
+                "reason_code": "task_outside_client_projects",
+            }),
+        );
+        Some(ResponseOutcome::UnauthorizedResponder {
+            request_id: request_id.clone(),
+            responder: context.client_instance_id.clone(),
+        })
     }
 
     #[cfg(test)]
@@ -570,44 +414,24 @@ impl RpcGateway {
                 .delivery_for(client_instance_id)
                 .into_iter()
                 .collect(),
+            // Permission and Question requests reach clients as Task state, not as requests.
             PendingRequestScope::Task { .. }
-                if matches!(
-                    draft.method.as_str(),
-                    openaide_app_server_protocol::server_requests::PERMISSION_REQUEST
-                        | openaide_app_server_protocol::server_requests::QUESTION_REQUEST
-                ) =>
+                if crate::server_requests::is_task_state_request(&draft.method) =>
             {
-                self.client_hub.deliveries_supporting(&draft.method)
+                Vec::new()
             }
             PendingRequestScope::Task { task_id } => self
-                .state_stream
-                .subscribers_for_scope(&SubscriptionScope::Task {
-                    task_id: task_id.clone(),
-                })
+                .dispatcher
+                .subscribers_for_scope(
+                    &openaide_app_server_protocol::state::SubscriptionScope::Task {
+                        task_id: task_id.clone(),
+                    },
+                )
                 .into_iter()
                 .filter_map(|client_id| self.client_hub.delivery_for(&client_id))
                 .collect(),
         }
     }
-}
-
-/// Logs only visibility transitions; a pending request republished with every streamed Task
-/// update stays quiet.
-fn log_task_requests_visibility(
-    task_id: &TaskId,
-    visible: bool,
-    request_count: usize,
-    source: &'static str,
-) {
-    crate::logging::info(
-        "task_requests_visibility_changed",
-        serde_json::json!({
-            "task_id": task_id.as_str(),
-            "visible": visible,
-            "request_count": request_count,
-            "source": source,
-        }),
-    );
 }
 
 fn server_request_response_error(outcome: ResponseOutcome) -> ProtocolError {

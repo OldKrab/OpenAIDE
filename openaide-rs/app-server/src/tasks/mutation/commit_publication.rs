@@ -1,15 +1,15 @@
 //! Publishes what the Task journal worker committed without a waiting caller:
 //! streamed Chat text, terminal output, and Subagent changes (ADR-0076). It runs
 //! on the store's single dispatch thread, so publication keeps commit order.
+//!
+//! The Task's streamed Chat text and a Subagent's Chat frames leave through the
+//! same notifier call, and a Subagent's Tool details leave through the same
+//! Tool detail notification as the Task's.
 
-use openaide_app_server_protocol::events::TaskChatChange;
-
-use crate::snapshots::task_snapshot::{
-    project_agent_plan, project_chat_item, project_subagent_catalog,
-};
-use crate::storage::subagents::{CommittedSubagentBatch, CommittedSubagentChange};
+use crate::snapshots::task_snapshot::{project_agent_plan, project_subagent_catalog};
+use crate::storage::subagents::CommittedSubagentBatch;
 use crate::storage::task_journal::CommittedTaskBatch;
-use crate::task_events::TaskUpdateNotifier;
+use crate::task_events::{ChatTarget, CommittedChatChange, TaskUpdateNotifier};
 
 use super::PendingStreamText;
 
@@ -26,12 +26,22 @@ pub(super) fn publish(
         let chat = committed
             .chat_text_appends
             .into_iter()
-            .map(|append| TaskChatChange::AppendText {
-                message_id: append.message_id.into(),
-                text: append.text,
+            .filter_map(|append| {
+                CommittedChatChange::AppendText {
+                    message_id: append.message_id.into(),
+                    text: append.text,
+                }
+                .into_protocol()
             })
             .collect();
-        notifier.streamed_chat_changed(&committed.task_id, committed.task_revision, chat);
+        notifier.streamed_chat_changed(
+            &committed.task_id,
+            ChatTarget::Main {
+                task_revision: committed.task_revision,
+            },
+            committed.chat_version,
+            chat,
+        );
     }
     for change in committed.artifact_changes {
         // A structured replacement and its same-revision terminal bytes must
@@ -41,66 +51,51 @@ pub(super) fn publish(
             && committed
                 .replaced_artifact_ids
                 .contains(&change.artifact_id);
-        if !synchronously_owned && !change.terminal_appends.is_empty() {
-            notifier.tool_detail_changed(
-                &committed.task_id,
-                change.artifact_id,
-                change.artifact_sequence,
-                change.terminal_appends,
-            );
+        if synchronously_owned {
+            continue;
         }
+        // Only a Subagent's artifact commit carries its replaced details here.
+        let replaced = committed
+            .published_tool_details
+            .iter()
+            .find(|replacement| replacement.artifact_id == change.artifact_id)
+            .map(|replacement| {
+                let mut details =
+                    crate::snapshots::task_snapshot::project_tool_details(&replacement.details);
+                details.revision = change.artifact_sequence;
+                details
+            });
+        notifier.tool_detail_changed(
+            &committed.task_id,
+            change.artifact_id,
+            change.artifact_sequence,
+            replaced,
+            change.terminal_appends,
+        );
     }
     pending_text.complete(&committed.task_id, committed.streamed_text_write_count);
 }
 
-/// Publishes each history revision as its own delta, so a client applies them
-/// in order and re-reads a history when one is missing, then the catalog.
+/// Publishes each history's committed frame as one notification, in commit
+/// order, then the catalog.
 fn publish_subagent_batch(
     notifier: &TaskUpdateNotifier,
     task_id: &str,
     batch: CommittedSubagentBatch,
 ) {
     for revision in batch.revisions {
-        let Some(change) = revision.change else {
-            // A watching client meets a revision gap and re-reads the history.
-            crate::logging::warn(
-                "subagent_history_change_unpublished",
-                serde_json::json!({
-                    "task_id": task_id,
-                    "subagent_id": revision.subagent_id,
-                    "revision": revision.revision,
-                }),
-            );
-            continue;
-        };
-        let (chat, current_plan) = match change {
-            CommittedSubagentChange::Append(message) => (
-                vec![TaskChatChange::Append {
-                    item: project_chat_item(&message),
-                }],
-                None,
-            ),
-            CommittedSubagentChange::Upsert(message) => (
-                vec![TaskChatChange::Upsert {
-                    item: project_chat_item(&message),
-                }],
-                None,
-            ),
-            CommittedSubagentChange::AppendText { message_id, text } => (
-                vec![TaskChatChange::AppendText {
-                    message_id: message_id.into(),
-                    text,
-                }],
-                None,
-            ),
-            CommittedSubagentChange::Plan(plan) => (Vec::new(), Some(plan.map(project_agent_plan))),
-        };
-        notifier.subagent_history_changed(
+        notifier.streamed_chat_changed(
             task_id,
-            &revision.subagent_id,
-            revision.revision,
-            chat,
-            current_plan,
+            ChatTarget::Subagent {
+                subagent_id: revision.subagent_id,
+                current_plan: revision.plan.map(|plan| plan.map(project_agent_plan)),
+            },
+            Some(revision.revision),
+            revision
+                .changes
+                .into_iter()
+                .filter_map(CommittedChatChange::into_protocol)
+                .collect(),
         );
     }
     match project_subagent_catalog(task_id.to_string().into(), Ok(batch.catalog)) {

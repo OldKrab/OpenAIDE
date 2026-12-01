@@ -1,8 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityStep, ChatMessage, MessagePage, TaskSnapshot } from "@openaide/app-shell-contracts";
-import { mergePageState, renderedChat } from "./chatPaging";
+import { mergePageState, renderedChat, renderedChatWindow } from "./chatPaging";
 
 describe("chatPaging", () => {
+  it("renders a Subagent's window exactly as the Task's Chat for the same rows and page state", () => {
+    const tail = [
+      thoughtMessage("t1", "Think"),
+      thoughtMessage("t2", "ing"),
+      agentMessage("answer", "Complete response including the final chunk"),
+    ];
+    const pageState = {
+      olderItems: [agentMessage("older", "Earlier"), agentMessage("answer", "Complete response")],
+      hasBefore: true,
+      startCursor: "older_cursor",
+      pending: true,
+      error: "Page failed",
+    };
+    for (const state of [undefined, pageState]) {
+      const main = renderedChat(snapshot(tail), state);
+      const child = renderedChatWindow(
+        { items: tail, has_before: false, start_cursor: "cursor_t1" },
+        state,
+      );
+      expect(child).toEqual(main);
+    }
+  });
+
   it("merges older page state by first-seen message id order", () => {
     const state = mergePageState(
       { olderItems: [agentMessage("m2", "old m2"), agentMessage("m3", "old m3")], hasBefore: true, pending: true, error: "loading" },

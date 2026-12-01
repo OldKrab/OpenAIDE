@@ -336,7 +336,7 @@ fn validate_text_target(messages: &[StoredMessage], identity: &str) -> Result<()
     Ok(())
 }
 
-fn append_text(
+pub(super) fn append_text(
     messages: &mut [StoredMessage],
     identity: &str,
     chunk: &str,
@@ -356,7 +356,10 @@ fn append_text(
     Ok(())
 }
 
-fn validate_message_meta(task_id: &str, message_meta: &MessageMeta) -> Result<(), RuntimeError> {
+pub(super) fn validate_message_meta(
+    task_id: &str,
+    message_meta: &MessageMeta,
+) -> Result<(), RuntimeError> {
     if message_meta.task_id != task_id {
         return Err(RuntimeError::Storage(
             "Task journal message metadata identity does not match".to_string(),
@@ -365,7 +368,7 @@ fn validate_message_meta(task_id: &str, message_meta: &MessageMeta) -> Result<()
     Ok(())
 }
 
-fn validate_message_set(messages: &[StoredMessage]) -> Result<(), RuntimeError> {
+pub(super) fn validate_message_set(messages: &[StoredMessage]) -> Result<(), RuntimeError> {
     let mut sequences = HashSet::with_capacity(messages.len());
     let mut identities = HashSet::with_capacity(messages.len());
     let mut message_ids = HashSet::with_capacity(messages.len());
@@ -382,7 +385,7 @@ fn validate_message_set(messages: &[StoredMessage]) -> Result<(), RuntimeError> 
     Ok(())
 }
 
-fn validate_message_append(
+pub(super) fn validate_message_append(
     messages: &[StoredMessage],
     message: &StoredMessage,
 ) -> Result<(), RuntimeError> {
@@ -398,7 +401,7 @@ fn validate_message_append(
     Ok(())
 }
 
-fn upsert_message(
+pub(super) fn upsert_message(
     messages: &mut Vec<StoredMessage>,
     message: StoredMessage,
 ) -> Result<(), RuntimeError> {

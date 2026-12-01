@@ -262,6 +262,9 @@ impl WorktreeManager {
     /// The Project collection asks this for every Project on each reconnect, under the protocol
     /// lock, so a Project the catalog already places answers from it without running Git. Worktree
     /// changes reach the catalog through the refreshes listed in `docs/task-chat-flow.md`.
+    ///
+    /// TODO: a folder without `.git`, or one the catalog doesn't place yet, still runs Git here,
+    /// under the protocol lock. Discover it outside the lock and publish the Project afterwards.
     pub fn project_status(
         &self,
         project_root: &Path,

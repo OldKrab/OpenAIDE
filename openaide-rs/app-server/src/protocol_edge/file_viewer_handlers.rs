@@ -16,12 +16,13 @@ use crate::client_lifecycle::ConnectionId;
 use crate::file_viewer::FileViewerRegistry;
 use crate::logging;
 
+use super::off_lock::{Request, Step};
 use super::{responses, GatewayOutcome, RpcGateway};
 
 /// Authorization and workspace resolution happen under the protocol lock; filesystem and
 /// image work run afterward. This job owns no gateway reference or durable Task mutation.
-pub(super) struct PreparedFileViewerRead {
-    pub owner: ClientInstanceId,
+struct PreparedFileViewerRead {
+    owner: ClientInstanceId,
     registry: FileViewerRegistry,
     kind: FileViewerReadKind,
 }
@@ -36,7 +37,7 @@ enum FileViewerReadKind {
 }
 
 impl PreparedFileViewerRead {
-    pub fn run(&self, request_id: &str) -> FileViewerSnapshot {
+    fn run(&self, request_id: &str) -> FileViewerSnapshot {
         let started = Instant::now();
         let operation = match &self.kind {
             FileViewerReadKind::Open { .. } => "file_viewer_open",
@@ -77,7 +78,26 @@ impl PreparedFileViewerRead {
 }
 
 impl RpcGateway {
-    pub(super) fn prepare_file_viewer_read(
+    pub(super) fn handle_file_viewer_read(&self, request: Request, params: Value) -> Step {
+        match self.prepare_file_viewer_read(&request.connection_id, &request.method, params) {
+            Ok(read) => {
+                let (id, connection_id) = (request.id.clone(), request.connection_id.clone());
+                Step::Outside(self.outside_prepared(
+                    request,
+                    move |_| Ok(read.run(&id)),
+                    move |gateway, client, snapshot: &FileViewerSnapshot| {
+                        // Nobody is told about this handle, so nobody would release it.
+                        if !gateway.connection_belongs_to(&connection_id, client) {
+                            gateway.file_viewer.release(client, &snapshot.handle);
+                        }
+                    },
+                ))
+            }
+            Err(error) => Step::Done(request.reply::<()>(Err(error))),
+        }
+    }
+
+    fn prepare_file_viewer_read(
         &self,
         connection_id: &ConnectionId,
         method: &str,
@@ -112,56 +132,6 @@ impl RpcGateway {
             registry: self.file_viewer.clone(),
             kind,
         })
-    }
-
-    pub(super) fn handle_file_viewer_open(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        self.handle_file_viewer_read(connection_id, id, FILE_VIEWER_OPEN, params, meta)
-    }
-
-    pub(super) fn handle_file_viewer_open_from_handle(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        self.handle_file_viewer_read(
-            connection_id,
-            id,
-            FILE_VIEWER_OPEN_FROM_HANDLE,
-            params,
-            meta,
-        )
-    }
-
-    pub(super) fn handle_file_viewer_refresh(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        self.handle_file_viewer_read(connection_id, id, FILE_VIEWER_REFRESH, params, meta)
-    }
-
-    fn handle_file_viewer_read(
-        &mut self,
-        connection_id: ConnectionId,
-        id: String,
-        method: &str,
-        params: Value,
-        meta: RequestMeta,
-    ) -> GatewayOutcome {
-        match self.prepare_file_viewer_read(&connection_id, method, params) {
-            Ok(read) => self.result(connection_id, id.clone(), meta, read.run(&id)),
-            Err(error) => self.error(connection_id, id, meta, error),
-        }
     }
 
     pub(super) fn handle_file_viewer_release(

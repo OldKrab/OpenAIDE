@@ -1,3 +1,4 @@
+import type { SubagentStatus } from "@openaide/app-server-client";
 import type {
   AgentListedSession,
   BackgroundCommand,
@@ -21,6 +22,19 @@ export function newTaskStatusLabel({
 }
 
 /** A turn the user can steer or Stop: the Agent is working or only its Background Work remains. */
+/**
+ * A Subagent's status in the Task status vocabulary, so one footer rule serves both Chats: only
+ * a running Subagent is working.
+ */
+export function subagentChatStatus(status: SubagentStatus): TaskStatus {
+  switch (status) {
+    case "running": return "active";
+    case "completed": return "completed";
+    case "failed": return "failed";
+    default: return "inactive";
+  }
+}
+
 export function taskTurnOpen(status: TaskStatus | undefined) {
   return status === "active" || status === "background";
 }

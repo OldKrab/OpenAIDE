@@ -1,5 +1,5 @@
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
-use openaide_app_server_protocol::ids::{AgentId, ProjectId};
+use openaide_app_server_protocol::ids::AgentId;
 use openaide_app_server_protocol::snapshot::NativeSessionReference;
 
 use crate::native_sessions::catalog::NativeSessionRef;
@@ -22,8 +22,7 @@ impl TaskProductApi {
             ))
         })?;
         let reference = NativeSessionRef::new(agent_id, native_session_id);
-        let entry = self
-            .native_catalog
+        self.native_catalog
             .entry(&reference)
             .ok_or_else(|| ProtocolError {
                 code: ProtocolErrorCode::NotFound,
@@ -73,7 +72,6 @@ impl TaskProductApi {
                 agent_id: AgentId::from(agent_id),
                 session_id: native_session_id.to_string(),
             },
-            project_id: ProjectId::from(entry.project_id),
             archived,
         })
     }

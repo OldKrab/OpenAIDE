@@ -5,10 +5,14 @@
  * card's edges, so the space below them matches the space beside them. The values between them
  * (Options, context usage) stay inline text on the same row. Only the Web Shell's phone layout uses
  * this card; other shells keep their own.
+ *
+ * No bottom safe-area inset is added here or in the other phone styles: the page doesn't set
+ * viewport-fit=cover, so the browser already ends it above the system bars, and Firefox for Android
+ * still reports an inset (bugzil.la/2057232), which would reserve the same space twice.
  */
 @media (max-width: 760px) {
   body[data-shell="web"] .task-surface:not(.new-task-surface) .chat-column {
-    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 8px;
     gap: 18px;
   }
 

@@ -26,6 +26,7 @@ impl Store {
                     ..MessageMeta::default()
                 },
                 artifact_heads: Default::default(),
+                chat_version: 0,
             }),
             Err(error) => return Err(error),
         };
@@ -40,6 +41,11 @@ impl Store {
         #[cfg(test)]
         self.run_after_task_read_hook_for_test();
         Ok(task)
+    }
+
+    /// Task metadata from the catalog without loading the Task's Chat.
+    pub(crate) fn read_task_metadata(&self, task_id: &str) -> Result<TaskRecord, RuntimeError> {
+        self.task_journal().task_metadata(task_id)
     }
 
     pub fn list_tasks(&self) -> Result<Vec<TaskRecord>, RuntimeError> {

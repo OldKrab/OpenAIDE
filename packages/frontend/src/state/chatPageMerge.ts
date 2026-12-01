@@ -1,6 +1,9 @@
 import type { ChatMessage, MessagePage } from "@openaide/app-shell-contracts";
 import type { ChatPageState } from "./store";
 
+/** The live tail of a Chat, Main Agent or Subagent: what paging extends with older rows. */
+export type ChatWindow = Pick<MessagePage, "items" | "has_before" | "start_cursor">;
+
 export function mergePageState(current: ChatPageState | undefined, page: MessagePage): ChatPageState {
   const existing = current?.olderItems ?? [];
   const olderItems = mergeMessageRows(page.items, existing);
@@ -16,8 +19,8 @@ export function mergePageState(current: ChatPageState | undefined, page: Message
 /** Keeps the already-rendered window while a live snapshot advances its bounded tail. */
 export function retainSnapshotWindow(
   current: ChatPageState | undefined,
-  previousPage: MessagePage,
-  nextPage: MessagePage,
+  previousPage: ChatWindow,
+  nextPage: ChatWindow,
 ): ChatPageState | undefined {
   if (previousPage.items.length === 0 && !current) return undefined;
   const nextIds = new Set(nextPage.items.map((item) => item.message_id));

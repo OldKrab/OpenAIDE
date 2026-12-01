@@ -1,19 +1,15 @@
 import type {
   AppServerEventPayload,
-  ChatItem,
-  MessagePart,
-  PendingRequestSnapshot,
-  TaskChatChange,
-  TaskId,
-  TaskResumeSnapshot,
+  SubscriptionSnapshot,
   TaskSnapshot,
 } from "./generated/protocol.js";
-import type { ReplicaSnapshot } from "./backendConnection.js";
+import type { TaskReplicaSnapshot } from "./backendConnection.js";
+import { applyChatChanges, resolveReplyChat } from "./chatChanges.js";
 import type { SnapshotUpdate } from "./stateIngestionTypes.js";
 import { changed, unchanged } from "./stateIngestionTypes.js";
 
 export function updateTaskSnapshot(
-  snapshot: Extract<ReplicaSnapshot, { kind: "task" }>,
+  snapshot: TaskReplicaSnapshot,
   payload: AppServerEventPayload,
 ): SnapshotUpdate {
   const task = snapshot.task;
@@ -21,7 +17,11 @@ export function updateTaskSnapshot(
   switch (payload.kind) {
     case "taskChanged":
       if (payload.taskId !== task.task.taskId || payload.revision <= task.revision) return unchanged(snapshot);
-      if (payload.revision !== task.revision + 1) return { kind: "resyncRequired", reason: "taskRevisionGap" };
+      if (payload.revision !== task.revision + 1) return {
+        kind: "resyncRequired",
+        reason: "taskRevisionGap",
+        detail: { eventRevision: payload.revision, heldRevision: task.revision },
+      };
       return applyTaskChanges(snapshot, payload.revision, payload.changes);
     case "taskHistorySyncUpdated":
       return payload.taskId === task.task.taskId
@@ -32,49 +32,30 @@ export function updateTaskSnapshot(
       return payload.taskId === task.task.taskId
         ? changed({ ...snapshot, task: { ...task, pendingRequests: payload.requests } })
         : unchanged(snapshot);
-    case "requestUpdated":
-      return requestMatchesTask(payload.request, task.task.taskId)
-        ? changed({ ...snapshot, task: upsertPendingRequest(task, payload.request) })
-        : unchanged(snapshot);
     default:
       return unchanged(snapshot);
   }
 }
 
 /**
- * Rebuilds the Task from a copy retained at `resume.knownRevision` (ADR-0073). The
- * missed changes go through the same ordered application as live events; the
- * unrevisioned fields then take their current values.
+ * Installs a Task subscribe reply (ADR-0086). The reply's fields are always current and
+ * complete. Its Chat is the tail page (`full`), or the Chat of `retained`, the copy the client
+ * offered as its known version, brought current with the missed `deltas`. `undefined` means
+ * the reply cannot be built on `retained`, and the caller must subscribe again without a
+ * known version.
  */
-export function resumeTaskSnapshot(
-  retained: Extract<ReplicaSnapshot, { kind: "task" }>,
-  resume: TaskResumeSnapshot,
-): SnapshotUpdate {
-  if (retained.task.task.taskId !== resume.taskId || retained.task.revision !== resume.knownRevision) {
-    return { kind: "resyncRequired", reason: "taskRevisionGap" };
-  }
-  let snapshot = retained;
-  for (const { revision, changes } of resume.changes) {
-    if (revision !== snapshot.task.revision + 1) return { kind: "resyncRequired", reason: "taskRevisionGap" };
-    const update = applyTaskChanges(snapshot, revision, changes);
-    if (update.kind === "resyncRequired") return update;
-    snapshot = update.snapshot as typeof retained;
-  }
-  const task = snapshot.task;
-  return changed({
-    ...snapshot,
-    task: {
-      ...task,
-      task: { ...task.task, workspaceAvailable: resume.workspaceAvailable },
-      historySync: resume.historySync,
-      pendingRequests: resume.pendingRequests,
-      subagents: resume.subagents,
-    },
-  });
+export function installTaskReply(
+  reply: Extract<SubscriptionSnapshot, { kind: "task" }>,
+  retained?: TaskReplicaSnapshot,
+): TaskReplicaSnapshot | undefined {
+  const { task, chatVersion, chatSync } = reply;
+  if (chatSync.kind !== "full" && retained?.task.task.taskId !== task.task.taskId) return undefined;
+  const chat = resolveReplyChat(chatSync, task.chat, retained?.task.chat);
+  return chat ? { kind: "task", task: { ...task, chat }, chatVersion } : undefined;
 }
 
 function applyTaskChanges(
-  snapshot: Extract<ReplicaSnapshot, { kind: "task" }>,
+  snapshot: TaskReplicaSnapshot,
   revision: number,
   changes: Extract<AppServerEventPayload, { kind: "taskChanged" }>["changes"],
 ): SnapshotUpdate {
@@ -102,92 +83,16 @@ function applyTaskChanges(
       : changes.currentPlan,
   };
 
-  for (const chatChange of changes.chat ?? []) {
-    const result = applyChatChange(task, chatChange);
-    if (result.kind === "resyncRequired") return result;
-    task = result.task;
+  const chat = applyChatChanges(task.chat, changes.chat ?? []);
+  if (!chat) {
+    return {
+      kind: "resyncRequired",
+      reason: "missingChatItem",
+      detail: { eventRevision: revision, heldRevision: snapshot.task.revision },
+    };
   }
-  return changed({ ...snapshot, task });
-}
-
-type ChatApplyResult = { kind: "applied"; task: TaskSnapshot }
-  | { kind: "resyncRequired"; reason: "missingChatItem" };
-
-function applyChatChange(task: TaskSnapshot, change: TaskChatChange): ChatApplyResult {
-  switch (change.kind) {
-    case "append":
-      return { kind: "applied", task: appendChatItem(task, change.item) };
-    case "upsert":
-      return { kind: "applied", task: upsertChatItem(task, change.item) };
-    case "appendText":
-      return updateChatItemText(task, change.messageId, change.text);
-    case "replace":
-      return { kind: "applied", task: { ...task, chat: change.chat } };
-  }
-}
-
-function appendChatItem(task: TaskSnapshot, item: ChatItem): TaskSnapshot {
-  return {
-    ...task,
-    chat: {
-      ...task.chat,
-      items: [...task.chat.items, item],
-      hasMessages: true,
-    },
-  };
-}
-
-function upsertChatItem(task: TaskSnapshot, item: ChatItem): TaskSnapshot {
-  const existing = task.chat.items.findIndex((candidate) => candidate.messageId === item.messageId);
-  const items = existing === -1
-    ? [...task.chat.items, item]
-    : task.chat.items.map((candidate, index) => index === existing ? item : candidate);
-  return {
-    ...task,
-    chat: {
-      ...task.chat,
-      items,
-      hasMessages: true,
-    },
-  };
-}
-
-function updateChatItemText(task: TaskSnapshot, messageId: string, text: string): ChatApplyResult {
-  const itemIndex = task.chat.items.findIndex((item) => item.messageId === messageId);
-  if (itemIndex === -1) return { kind: "resyncRequired", reason: "missingChatItem" };
-
-  const items = task.chat.items.map((item, index) => {
-    if (index !== itemIndex) return item;
-    return { ...item, parts: appendTextToMessageParts(item.parts, text) };
-  });
-  return {
-    kind: "applied",
-    task: {
-      ...task,
-      chat: {
-        ...task.chat,
-        items,
-        hasMessages: task.chat.hasMessages || items.length > 0,
-      },
-    },
-  };
-}
-
-export function appendTextToMessageParts(parts: MessagePart[], text: string): MessagePart[] {
-  const last = parts.at(-1);
-  if (last?.kind !== "text") return [...parts, { kind: "text", text }];
-  return [...parts.slice(0, -1), { ...last, text: last.text + text }];
-}
-
-function upsertPendingRequest(task: TaskSnapshot, request: PendingRequestSnapshot): TaskSnapshot {
-  const pendingRequests = task.pendingRequests ?? [];
-  const existing = pendingRequests.findIndex((pending) => pending.requestId === request.requestId);
-  const next = existing === -1
-    ? [...pendingRequests, request]
-    : pendingRequests.map((pending, index) => index === existing ? request : pending);
-  return { ...task, pendingRequests: next };
-}
-
-function requestMatchesTask(request: PendingRequestSnapshot, taskId: TaskId): boolean {
-  return request.scope.kind === "task" && request.scope.taskId === taskId;
+  task = { ...task, chat };
+  // A commit's notification can follow a later one from the other publisher (synchronous commit
+  // versus streamed text), so the Chat version never goes back.
+  return changed({ ...snapshot, task, chatVersion: Math.max(snapshot.chatVersion, changes.chatVersion ?? 0) });
 }

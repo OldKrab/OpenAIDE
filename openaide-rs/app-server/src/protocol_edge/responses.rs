@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::client_lifecycle::ConnectionId;
 use crate::server_requests::ServerRequestDelivery;
 
-use super::{GatewayEventDelivery, GatewayOutcome, GatewayResponse};
+use super::{GatewayOutcome, GatewayResponse};
 
 pub fn result<T: Serialize>(
     connection_id: ConnectionId,
@@ -15,21 +15,7 @@ pub fn result<T: Serialize>(
     meta: RequestMeta,
     result: T,
 ) -> GatewayOutcome {
-    GatewayOutcome::Respond {
-        connection_id,
-        id,
-        response: GatewayResponse::Result(
-            serde_json::to_value(ResponseEnvelope::new(
-                result,
-                ResponseMeta {
-                    client_request_id: meta.client_request_id,
-                },
-            ))
-            .expect("protocol response should serialize"),
-        ),
-        events: Vec::new(),
-        server_requests: Vec::new(),
-    }
+    result_with_server_requests(connection_id, id, meta, result, Vec::new())
 }
 
 pub fn result_with_server_requests<T: Serialize>(
@@ -39,24 +25,6 @@ pub fn result_with_server_requests<T: Serialize>(
     result: T,
     server_requests: Vec<ServerRequestDelivery>,
 ) -> GatewayOutcome {
-    result_with_events_and_server_requests(
-        connection_id,
-        id,
-        meta,
-        result,
-        Vec::new(),
-        server_requests,
-    )
-}
-
-pub fn result_with_events_and_server_requests<T: Serialize>(
-    connection_id: ConnectionId,
-    id: String,
-    meta: RequestMeta,
-    result: T,
-    events: Vec<GatewayEventDelivery>,
-    server_requests: Vec<ServerRequestDelivery>,
-) -> GatewayOutcome {
     GatewayOutcome::Respond {
         connection_id,
         id,
@@ -69,32 +37,8 @@ pub fn result_with_events_and_server_requests<T: Serialize>(
             ))
             .expect("protocol response should serialize"),
         ),
-        events,
+        opening: None,
         server_requests,
-    }
-}
-
-pub fn result_with_events<T: Serialize>(
-    connection_id: ConnectionId,
-    id: String,
-    meta: RequestMeta,
-    result: T,
-    events: Vec<GatewayEventDelivery>,
-) -> GatewayOutcome {
-    GatewayOutcome::Respond {
-        connection_id,
-        id,
-        response: GatewayResponse::Result(
-            serde_json::to_value(ResponseEnvelope::new(
-                result,
-                ResponseMeta {
-                    client_request_id: meta.client_request_id,
-                },
-            ))
-            .expect("protocol response should serialize"),
-        ),
-        events,
-        server_requests: Vec::new(),
     }
 }
 
@@ -113,7 +57,7 @@ pub fn error(
                 client_request_id: meta.client_request_id,
             },
         ))),
-        events: Vec::new(),
+        opening: None,
         server_requests: Vec::new(),
     }
 }

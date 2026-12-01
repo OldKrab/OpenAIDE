@@ -6,6 +6,8 @@ import type { TaskChatScrollState } from "../state/store";
 
 const virtualizerOptions = vi.hoisted(() => ({
   latest: undefined as { anchorTo?: "end" | "start" } | undefined,
+  // Like TanStack, reports a change with the virtualizer instance.
+  notifyChange: undefined as (() => void) | undefined,
   scrollToIndex: vi.fn(),
   reportedDistanceFromEnd: undefined as number | undefined,
 }));
@@ -14,6 +16,7 @@ vi.mock("@tanstack/react-virtual", async () => {
   const React = await import("react");
   type Options = {
     anchorTo?: "end" | "start";
+    onChange?: (instance: ReturnType<typeof createVirtualizer>) => void;
     count: number;
     getItemKey: (index: number) => string;
     getScrollElement: () => HTMLDivElement | null;
@@ -25,7 +28,9 @@ vi.mock("@tanstack/react-virtual", async () => {
       optionsRef.current = options;
       const virtualizerRef = React.useRef<ReturnType<typeof createVirtualizer> | undefined>(undefined);
       virtualizerRef.current ??= createVirtualizer(optionsRef);
-      return virtualizerRef.current;
+      const instance = virtualizerRef.current;
+      virtualizerOptions.notifyChange = () => options.onChange?.(instance);
+      return instance;
     },
   };
 
@@ -105,6 +110,21 @@ describe("useTaskChatScroll", () => {
     renderHarness(messageList, { itemKeys: ["message:first"] });
 
     expect(virtualizerOptions.latest?.anchorTo).toBe("start");
+  });
+
+  it("hides the jump control when the virtualizer catches up after the scroll event", () => {
+    installResizeObserver();
+    const messageList = scrollNode({ clientHeight: 400, scrollHeight: 1400 });
+    const tree = renderHarness(messageList);
+    // The scroll event reaches the Chat before the virtualizer records its own offset.
+    virtualizerOptions.reportedDistanceFromEnd = 1000;
+    act(() => messageListView(tree).props.onScroll({ currentTarget: messageList }));
+    expect(jumpShown(tree)).toBe(true);
+
+    virtualizerOptions.reportedDistanceFromEnd = 0;
+    act(() => virtualizerOptions.notifyChange?.());
+
+    expect(jumpShown(tree)).toBe(false);
   });
 
   it("leaves follow mode without moving the viewport when an overlay expands", () => {
@@ -559,6 +579,7 @@ function Harness({
         onWheel={chatScroll.onWheel}
         ref={chatScroll.messageListRef}
       />
+      <output className="jump-state" data-shown={chatScroll.showJumpToLatest} />
       <button className="load-earlier-test" onClick={() => chatScroll.loadEarlier("cursor-before")} />
       <button className="pause-follow-test" onClick={chatScroll.pauseFollowing} />
       <button className="previous-user-message-test" onClick={chatScroll.userMessageNavigation.goPrevious} />
@@ -583,6 +604,10 @@ function renderHarness(
     tree = create(<Harness {...props} />, { createNodeMock: () => messageList });
   });
   return tree;
+}
+
+function jumpShown(tree: ReactTestRenderer): boolean {
+  return tree.root.findByProps({ className: "jump-state" }).props["data-shown"] as boolean;
 }
 
 function messageListView(tree: ReactTestRenderer) {

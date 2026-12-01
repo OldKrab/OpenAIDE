@@ -14,6 +14,7 @@ import type { AppAction, SnapshotIntent } from "../state/appReducer";
 import type { AgentDisableOutcome } from "../intents/agentSettingsIntents";
 import type { AgentOption, ComposerAttachment } from "../state/composerOptions";
 import type { AppState } from "../state/store";
+import type { ToolDetailUnavailableEvent } from "./toolDetailTelemetry";
 import type {
   AttachmentListDirectoryResult,
   ClientInstanceId,
@@ -56,7 +57,10 @@ export type NavigationCallbacks = {
   forkNativeSession: (session: AgentListedSession) => void;
   forkTask: (taskId: string) => void;
   changeSearch: (query: string) => void;
-  loadNativeSessions: (cursor?: string, projectId?: string, targetRowCount?: number) => void;
+  refreshNavigation: () => void;
+  /** Sets a Project's Navigation history limit, or clears it with `undefined`. */
+  setProjectHistoryLimit: (projectId: string, historyLimit: number | undefined) => void;
+  searchNavigation: (text: string) => Promise<import("@openaide/app-server-client").TaskNavigationSearchResult>;
   openNativeSession: (session: AgentListedSession) => void;
   openNewTask: (projectId?: string) => void;
   openSettings: (agentId?: string, returnToNewTask?: boolean, projectId?: string, settingsTab?: SettingsTabId, settingsIntent?: import("@openaide/app-shell-contracts").SettingsIntent) => void;
@@ -136,8 +140,15 @@ export type TaskCallbacks = {
   stopSubagent?: (subagentId: SubagentId) => Promise<boolean>;
   closePlan?: () => Promise<void>;
   fileBrowser?: TaskFileBrowserCallbacks;
-  /** Starts one earlier-page request and returns its viewport/reducer generation. */
-  loadChatPage: (beforeCursor: string) => number | undefined;
+  /** Starts one earlier-page request, for a Subagent's Chat when `subagentId` is given, and returns its viewport/reducer generation. */
+  loadChatPage: (beforeCursor: string, subagentId?: string) => number | undefined;
+  /**
+   * Keeps one Subagent's Chat current in the app store until the Subagent is closed; the
+   * returned function stops it and drops the Chat's state.
+   */
+  subscribeSubagentChat: (subagentId: string) => () => void;
+  /** Logs that an expanded Tool step had neither an artifact nor inline output to show. */
+  reportToolDetailUnavailable: (event: ToolDetailUnavailableEvent) => void;
   loadComposerHistory?: () => Promise<string[]>;
   /** Keeps full Tool details current until the disclosure closes or unmounts. */
   subscribeToolDetail: (artifactId: string) => () => void;

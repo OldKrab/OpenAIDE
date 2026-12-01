@@ -3,11 +3,24 @@ use std::fs;
 
 use tempfile::Builder;
 
-use super::{artifact_path, load, prepare, prepare_with_faults, reconcile};
+use super::{artifact_path, load as load_since, prepare, prepare_with_faults, reconcile};
 use crate::protocol::model::ActivityToolDetails;
 use crate::storage::task_journal::frame::{FaultInjector, FaultPoint, JournalKind};
 use crate::storage::task_journal::model::ArtifactOperation;
 use crate::storage::task_journal::store::RecoveredTask;
+
+/// The artifact as committed through `head`, without a known sequence.
+fn load(
+    root: &std::path::Path,
+    task_id: &str,
+    artifact_id: &str,
+    head: u64,
+) -> Result<
+    crate::storage::task_journal::ToolArtifactProjection,
+    crate::protocol::errors::RuntimeError,
+> {
+    load_since(root, task_id, artifact_id, head, head).map(|(artifact, _)| artifact)
+}
 
 const SENTINEL_ROOT: &str = "SENSITIVE_ABSOLUTE_ARTIFACT_ROOT";
 
@@ -193,4 +206,140 @@ fn terminal_append(data: &str) -> ArtifactOperation {
         terminal_id: "terminal_1".to_string(),
         data: data.to_string(),
     }
+}
+
+#[test]
+fn load_returns_the_appends_after_a_known_sequence_in_order() {
+    let root = Builder::new()
+        .prefix("artifact-appends-since")
+        .tempdir()
+        .expect("create state root");
+    let append = |terminal: &str, data: &str| ArtifactOperation::AppendTerminal {
+        terminal_id: terminal.to_string(),
+        data: data.to_string(),
+    };
+    for (head, operations) in [
+        (0, vec![append("terminal_a", "one")]),
+        (
+            1,
+            vec![append("terminal_a", "two"), append("terminal_b", "x")],
+        ),
+        (2, vec![append("terminal_a", "three")]),
+    ] {
+        prepare(root.path(), "task_1", "artifact_1", head, operations)
+            .expect("prepare artifact frame");
+    }
+
+    let (artifact, appends) =
+        load_since(root.path(), "task_1", "artifact_1", 3, 1).expect("load after sequence 1");
+
+    assert_eq!(artifact.revision, 3);
+    assert_eq!(artifact.terminal_outputs["terminal_a"], "onetwothree");
+    let appended: Vec<_> = appends
+        .iter()
+        .map(|append| (append.terminal_id.as_str(), append.data.as_str()))
+        .collect();
+    assert_eq!(
+        appended,
+        vec![
+            ("terminal_a", "two"),
+            ("terminal_b", "x"),
+            ("terminal_a", "three")
+        ]
+    );
+    let (_, none) = load_since(root.path(), "task_1", "artifact_1", 3, 3).expect("load at head");
+    assert!(none.is_empty());
+}
+
+fn staged_replacement(text: &str) -> crate::storage::task_journal::model::ArtifactFrame {
+    crate::storage::task_journal::model::ArtifactFrame {
+        format_version: 1,
+        sequence: 1,
+        operations: vec![ArtifactOperation::ReplaceDetails {
+            details: Box::new(ActivityToolDetails {
+                locations: Vec::new(),
+                content: vec![crate::protocol::model::ActivityToolContent::Text {
+                    text: text.to_string(),
+                }],
+                input: None,
+                output: None,
+            }),
+        }],
+    }
+}
+
+fn write_staged_pack(root: &std::path::Path, text: &str) {
+    let mut creates = super::ArtifactCreates::default();
+    for id in ["artifact_a", "artifact_b", "artifact_c"] {
+        creates
+            .stage(
+                artifact_path(root, "task_1", id).unwrap(),
+                id,
+                staged_replacement(&format!("{text} {id}")),
+            )
+            .unwrap();
+    }
+    creates
+        .sync(JournalKind::Artifact, &FaultInjector::disabled())
+        .unwrap();
+}
+
+fn loaded_text(root: &std::path::Path, id: &str) -> String {
+    match &load(root, "task_1", id, 1)
+        .unwrap()
+        .details
+        .unwrap()
+        .content[0]
+    {
+        crate::protocol::model::ActivityToolContent::Text { text } => text.clone(),
+        other => panic!("unexpected content {other:?}"),
+    }
+}
+
+#[test]
+fn the_newest_pack_holding_an_artifact_wins_over_an_uncommitted_older_one() {
+    // A crash after a pack is durable but before its Task frame leaves it behind; a later
+    // commit that creates the same artifact ids writes another pack.
+    let root = Builder::new().prefix("pack-newest").tempdir().unwrap();
+    write_staged_pack(root.path(), "orphan");
+    write_staged_pack(root.path(), "committed");
+
+    assert_eq!(
+        loaded_text(root.path(), "artifact_b"),
+        "committed artifact_b"
+    );
+}
+
+#[test]
+fn an_incomplete_newer_pack_is_skipped_for_an_older_complete_one() {
+    let root = Builder::new().prefix("pack-skip").tempdir().unwrap();
+    write_staged_pack(root.path(), "complete");
+    let directory = root.path().join("task_1/artifacts");
+    let newest = directory.join("pack-2.pack");
+    let bytes = fs::read(directory.join("pack-1.pack")).unwrap();
+    fs::write(&newest, &bytes[..bytes.len() - 5]).unwrap();
+
+    assert_eq!(
+        loaded_text(root.path(), "artifact_c"),
+        "complete artifact_c"
+    );
+}
+
+#[test]
+fn a_packed_artifact_reconciles_at_its_committed_head_without_a_file() {
+    let root = Builder::new().prefix("pack-reconcile").tempdir().unwrap();
+    write_staged_pack(root.path(), "packed");
+
+    assert_eq!(
+        super::reconcile_one(root.path(), "task_1", "artifact_a", 1).unwrap(),
+        1
+    );
+    assert_eq!(
+        super::reconcile_one(root.path(), "task_1", "artifact_a", 0).unwrap(),
+        0
+    );
+    super::reconcile_one(root.path(), "task_1", "artifact_a", 2)
+        .expect_err("a head beyond the pack record has no bytes");
+    super::reconcile_one(root.path(), "task_1", "artifact_missing", 1)
+        .expect_err("an artifact in no pack is missing");
 }

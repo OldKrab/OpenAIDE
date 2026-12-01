@@ -1,7 +1,6 @@
 import { act, create } from "react-test-renderer";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type {
-  AppServerEvent,
   AppServerSession,
   AppServerStateObserver,
   SubscriptionScope,
@@ -10,20 +9,24 @@ import type {
 
 import { useSubagentSessions } from "./useSubagentSessions";
 
-type Observer = { onSnapshot(snapshot: SubscriptionSnapshot, event?: AppServerEvent): void };
+type Observer = { onSnapshot(snapshot: SubscriptionSnapshot): void };
+const SUB = "subagent_11111111111111111111111111111111";
 
 describe("useSubagentSessions", () => {
   let observers: Array<{ scope: SubscriptionScope; observer: Observer }>;
   let latest: ReturnType<typeof useSubagentSessions>;
-  let connection: Pick<AppServerSession, "request" | "subscribeState">;
-  let request: ReturnType<typeof vi.fn>;
+  let connection: Pick<AppServerSession, "subscribeState">;
+  let stopChat: Mock<() => void>;
+  let subscribeChat: Mock<(subagentId: string) => () => void>;
+  let taskId: string;
 
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     observers = [];
-    request = vi.fn();
+    taskId = "task_1";
+    stopChat = vi.fn<() => void>();
+    subscribeChat = vi.fn<(subagentId: string) => () => void>(() => stopChat);
     connection = {
-      request,
       subscribeState(scope: SubscriptionScope, observer: AppServerStateObserver) {
         const entry = { scope, observer: observer as Observer };
         observers.push(entry);
@@ -31,135 +34,83 @@ describe("useSubagentSessions", () => {
           observers = observers.filter((candidate) => candidate !== entry);
         };
       },
-    } as unknown as Pick<AppServerSession, "request" | "subscribeState">;
+    } as unknown as Pick<AppServerSession, "subscribeState">;
   });
 
   function Probe() {
-    latest = useSubagentSessions({
-      connection,
-      enabled: true,
-      taskId: "task_1",
-    });
+    latest = useSubagentSessions({ connection, enabled: true, subscribeChat, taskId });
     return null;
   }
 
-  it("keeps catalog and selected histories independently subscribed and marks unseen activity", async () => {
+  it("subscribes the catalog on mount and the selected Subagent's Chat through the store callback", () => {
     act(() => { create(<Probe />); });
-    const catalog = observers.find(({ scope }) => scope.kind === "subagentCatalog")!;
-
+    expect(observers.map(({ scope }) => scope.kind)).toEqual(["subagentCatalog"]);
+    const catalog = observers[0]!;
     act(() => catalog.observer.onSnapshot(catalogSnapshot(1, 0)));
     expect(latest.catalog?.entries[0]?.name).toBe("Explorer");
+    expect(subscribeChat).not.toHaveBeenCalled();
 
-    act(() => latest.selectSubagent("subagent_11111111111111111111111111111111"));
-    expect(observers.map(({ scope }) => scope.kind)).toEqual(["subagentCatalog", "subagentHistory"]);
-
-    const history = observers.find(({ scope }) => scope.kind === "subagentHistory")!;
-    act(() => history.observer.onSnapshot(historySnapshot()));
-    expect(latest.history?.chat.items).toEqual([]);
-
-    request.mockResolvedValue({
-      taskId: "task_1",
-      subagentId: "subagent_11111111111111111111111111111111",
-      items: [{ messageId: "message_1", role: "agent", status: "complete", parts: [] }],
-      hasBefore: false,
-      totalCount: 1,
-      revision: 1,
-      startCursor: "cursor_1",
-      endCursor: "cursor_1",
-    });
-    act(() => { latest.loadEarlier("cursor_2"); });
-    expect(request).toHaveBeenCalledWith("task/chatPage", {
-      taskId: "task_1",
-      subagentId: "subagent_11111111111111111111111111111111",
-      beforeCursor: "cursor_2",
-      limit: 50,
-    });
-    await act(async () => { await Promise.resolve(); });
-    expect(latest.history?.chat.items[0]?.messageId).toBe("message_1");
+    act(() => latest.selectSubagent(SUB));
+    expect(subscribeChat).toHaveBeenCalledExactlyOnceWith(SUB);
+    expect(latest.selected?.subagentId).toBe(SUB);
 
     act(() => latest.selectSubagent(undefined));
-    act(() => catalog.observer.onSnapshot(catalogSnapshot(2, 1)));
-    expect(latest.unseen.has("subagent_11111111111111111111111111111111")).toBe(true);
+    expect(stopChat).toHaveBeenCalledOnce();
+    expect(latest.selected).toBeUndefined();
   });
 
-  it("presents child text events through a terminal catalog update without animating the baseline", () => {
+  it("marks unseen activity of a Subagent that is not open and clears it on open", () => {
     act(() => { create(<Probe />); });
-    const catalog = observers.find(({ scope }) => scope.kind === "subagentCatalog")!;
-    act(() => catalog.observer.onSnapshot(catalogSnapshot(1, 1)));
-    act(() => latest.selectSubagent("subagent_11111111111111111111111111111111"));
-    const history = observers.find(({ scope }) => scope.kind === "subagentHistory")!;
+    const catalog = observers[0]!;
+    act(() => catalog.observer.onSnapshot(catalogSnapshot(1, 0)));
+    act(() => catalog.observer.onSnapshot(catalogSnapshot(2, 1)));
+    expect(latest.unseen.has(SUB)).toBe(true);
 
-    act(() => history.observer.onSnapshot(historySnapshot(1, "Forecast")));
-    expect((latest as unknown as { liveTextPresentation?: unknown }).liveTextPresentation).toBeUndefined();
+    act(() => latest.selectSubagent(SUB));
+    expect(latest.unseen.has(SUB)).toBe(false);
+    act(() => catalog.observer.onSnapshot(catalogSnapshot(3, 2)));
+    expect(latest.unseen.has(SUB)).toBe(false);
+  });
 
-    act(() => {
-      history.observer.onSnapshot(
-        historySnapshot(2, "Forecast updated"),
-        subagentHistoryEvent("event-child-text", historySnapshot(2, "Forecast updated")),
-      );
-      catalog.observer.onSnapshot(catalogSnapshot(2, 2, "completed"));
-    });
-    expect((latest as unknown as { liveTextPresentation?: { agent?: { eventCursor: string } } })
-      .liveTextPresentation?.agent?.eventCursor).toBe(
-        "event-child-text",
-      );
+  it("subscribes the Chat again on retry", () => {
+    act(() => { create(<Probe />); });
+    act(() => latest.selectSubagent(SUB));
+    expect(subscribeChat).toHaveBeenCalledOnce();
+
+    act(() => latest.retryChat());
+    expect(stopChat).toHaveBeenCalledOnce();
+    expect(subscribeChat).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the selection with its Task instead of subscribing the new Task to the old Subagent", () => {
+    let renderer!: ReturnType<typeof create>;
+    act(() => { renderer = create(<Probe />); });
+    act(() => latest.selectSubagent(SUB));
+    expect(subscribeChat).toHaveBeenCalledOnce();
+
+    taskId = "task_2";
+    act(() => renderer.update(<Probe />));
+    expect(latest.selectedSubagentId).toBeUndefined();
+    expect(subscribeChat).toHaveBeenCalledOnce();
+    expect(stopChat).toHaveBeenCalledOnce();
   });
 });
 
-function catalogSnapshot(
-  revision: number,
-  historyRevision: number,
-  status: "running" | "completed" = "running",
-): SubscriptionSnapshot {
+function catalogSnapshot(revision: number, historyRevision: number): SubscriptionSnapshot {
   return {
     kind: "subagentCatalog",
     catalog: {
       taskId: "task_1",
       revision,
       entries: [{
-        subagentId: "subagent_11111111111111111111111111111111",
+        subagentId: SUB,
         name: "Explorer",
         delegatedTask: "Inspect the code",
-        status,
+        status: "running",
         capabilities: { cancel: false, close: false },
         spawnedOrder: 1,
         historyRevision,
       }],
-    },
-  } as unknown as SubscriptionSnapshot;
-}
-
-function subagentHistoryEvent(cursor: string, snapshot: SubscriptionSnapshot): AppServerEvent {
-  if (snapshot.kind !== "subagentHistory") throw new Error("expected subagent history");
-  return {
-    cursor,
-    payload: {
-      kind: "subagentHistoryChanged",
-      taskId: snapshot.history.taskId,
-      subagentId: snapshot.history.subagentId,
-      revision: snapshot.history.revision,
-      chat: [{ kind: "appendText", messageId: "child-agent-message", text: " updated" }],
-    },
-  } as unknown as AppServerEvent;
-}
-
-function historySnapshot(revision = 0, text?: string): SubscriptionSnapshot {
-  return {
-    kind: "subagentHistory",
-    history: {
-      taskId: "task_1",
-      subagentId: "subagent_11111111111111111111111111111111",
-      revision,
-      availability: "available",
-      chat: {
-        items: text ? [{
-          messageId: "child-agent-message",
-          role: "agent",
-          status: "streaming",
-          parts: [{ kind: "text", text }],
-        }] : [],
-        hasMessages: Boolean(text),
-      },
     },
   } as unknown as SubscriptionSnapshot;
 }

@@ -1,8 +1,10 @@
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
 use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
+use crate::dispatcher::Dispatcher;
+use crate::navigation::{NavigationChange, TaskRow};
 use crate::protocol::model::IsolationKind;
 use crate::storage::Store;
 
@@ -21,6 +23,7 @@ pub struct ProjectTaskContext {
 pub struct ConfiguredProjectRoots {
     state: Arc<RwLock<ProjectRootsState>>,
     store: Arc<RwLock<Option<Store>>>,
+    dispatcher: Arc<OnceLock<Dispatcher>>,
 }
 
 #[derive(Default)]
@@ -42,6 +45,31 @@ impl ConfiguredProjectRoots {
                 removed_project_ids: HashSet::new(),
             })),
             store: Arc::new(RwLock::new(None)),
+            dispatcher: Default::default(),
+        }
+    }
+
+    /// From here on, every change to the Projects is told to `dispatcher`, which shows and hides
+    /// their groups.
+    pub(crate) fn announce_to(&self, dispatcher: Dispatcher) {
+        let state = self
+            .state
+            .write()
+            .expect("Project Context registry lock poisoned");
+        let _ = self.dispatcher.set(dispatcher);
+        self.announce(&state);
+    }
+
+    /// Runs under the registry's write lock, so Projects arrive in the order they changed.
+    fn announce(&self, state: &ProjectRootsState) {
+        if let Some(dispatcher) = self.dispatcher.get() {
+            dispatcher.navigation_changed(NavigationChange::Projects {
+                configured: visible_projects(state)
+                    .into_iter()
+                    .map(|project| (project.project_id, project.label))
+                    .collect(),
+                removed: state.removed_project_ids.clone(),
+            });
         }
     }
 
@@ -71,6 +99,7 @@ impl ConfiguredProjectRoots {
             .expect("Project Context registry lock poisoned");
         state.managed_projects = managed_projects;
         state.removed_project_ids = catalog.removed_project_ids.into_iter().collect();
+        self.announce(&state);
         drop(state);
         *self
             .store
@@ -115,6 +144,7 @@ impl ConfiguredProjectRoots {
         persist_project_catalog(&self.store, &managed_projects, &removed)?;
         state.managed_projects = managed_projects;
         state.removed_project_ids = removed;
+        self.announce(&state);
         Ok(project)
     }
 
@@ -139,9 +169,11 @@ impl ConfiguredProjectRoots {
         sort_and_deduplicate_projects(&mut managed);
         persist_project_catalog(&self.store, &managed, &state.removed_project_ids)?;
         state.managed_projects = managed;
+        self.announce(&state);
         Ok(renamed)
     }
 
+    /// The caller holds the Task lock, since this writes the Project's Tasks.
     pub fn remove_project(&self, project_id: &ProjectId) -> Result<u64, ProtocolError> {
         let removed_task_count = self.tombstone_project_tasks(project_id)?;
         let mut state = self
@@ -155,6 +187,7 @@ impl ConfiguredProjectRoots {
         persist_project_catalog(&self.store, &managed, &removed)?;
         state.managed_projects = managed;
         state.removed_project_ids = removed;
+        self.announce(&state);
         Ok(removed_task_count)
     }
 
@@ -189,6 +222,10 @@ impl ConfiguredProjectRoots {
             task.tombstoned = true;
             task.revision = task.revision.saturating_add(1);
             store.write_task(&task).map_err(project_storage_error)?;
+            if let Some(dispatcher) = self.dispatcher.get() {
+                let row = Box::new(TaskRow::from_record(&task));
+                dispatcher.navigation_changed(NavigationChange::Task(row));
+            }
             removed = removed.saturating_add(1);
         }
         Ok(removed)
@@ -213,7 +250,30 @@ impl ConfiguredProjectRoots {
                 .client_projects
                 .insert(client_instance_id.clone(), replacement);
         }
-        before != visible_projects(&projects)
+        self.announce_if_changed(&before, &projects)
+    }
+
+    fn announce_if_changed(
+        &self,
+        before: &[ProjectTaskContext],
+        state: &ProjectRootsState,
+    ) -> bool {
+        let changed = before != visible_projects(state);
+        if changed {
+            self.announce(state);
+        }
+        changed
+    }
+
+    /// The Projects a client's workspace roots resolved to (what a VS Code client works in).
+    pub fn client_project_ids(&self, client_instance_id: &ClientInstanceId) -> Vec<ProjectId> {
+        self.state
+            .read()
+            .expect("Project Context registry lock poisoned")
+            .client_projects
+            .get(client_instance_id)
+            .map(|projects| projects.iter().map(|p| p.project_id.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Removes shell context only after the client's reconnect grace has expired.
@@ -224,7 +284,7 @@ impl ConfiguredProjectRoots {
             .expect("Project Context registry lock poisoned");
         let before = visible_projects(&projects);
         projects.client_projects.remove(client_instance_id);
-        before != visible_projects(&projects)
+        self.announce_if_changed(&before, &projects)
     }
 
     fn resolve(&self, project_id: &ProjectId) -> Option<ProjectTaskContext> {

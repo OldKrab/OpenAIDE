@@ -12,7 +12,7 @@ use crate::storage::records::{
 use crate::storage::Store;
 use crate::task_events::TaskUpdateNotifier;
 use crate::tasks::product_api::TaskProductApi;
-use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
+use openaide_app_server_protocol::ids::TaskId;
 use openaide_app_server_protocol::snapshot::PendingRequestScope;
 
 #[test]
@@ -71,7 +71,6 @@ fn retention_sweep_purges_only_seven_day_old_idle_unpinned_local_task_state() {
         server_requests.clone(),
     )
     .unwrap();
-    let presence = api.task_subscription_presence();
 
     let old = crate::time::activity_millis("2026-07-01T00:00:00Z").unwrap();
     let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
@@ -82,7 +81,7 @@ fn retention_sweep_purges_only_seven_day_old_idle_unpinned_local_task_state() {
         "pinned",
         "active",
         "queued",
-        "subscribed",
+        "open-in-a-view",
         "pending-request",
         "prepared",
     ] {
@@ -110,10 +109,6 @@ fn retention_sweep_purges_only_seven_day_old_idle_unpinned_local_task_state() {
     }
     api.mark_task_used_at_for_test("recently-opened", now)
         .unwrap();
-    presence.subscribe_for_test(
-        ClientInstanceId::from("client-1"),
-        TaskId::from("subscribed"),
-    );
     server_requests.open(
         ServerRequestDraft {
             scope: PendingRequestScope::Task {
@@ -129,8 +124,10 @@ fn retention_sweep_purges_only_seven_day_old_idle_unpinned_local_task_state() {
 
     let report = api.run_storage_maintenance_at(now).unwrap();
 
-    assert_eq!(report.purged_tasks, 2);
-    for purged in ["expired", "archived"] {
+    // A Task open in some view is not protected: only `task/open` (the last-used marker) and
+    // the activity rules keep a Task, so an unused one is purged and its views get the removal.
+    assert_eq!(report.purged_tasks, 3);
+    for purged in ["expired", "archived", "open-in-a-view"] {
         assert!(matches!(
             store.read_task(purged),
             Err(RuntimeError::TaskNotFound(_))
@@ -149,7 +146,6 @@ fn retention_sweep_purges_only_seven_day_old_idle_unpinned_local_task_state() {
         "pinned",
         "active",
         "queued",
-        "subscribed",
         "pending-request",
         "prepared",
     ] {
@@ -327,4 +323,99 @@ fn task_record(task_id: &str, workspace: &str, activity: String) -> TaskRecord {
         supports_image_input: false,
         preparation: TaskPreparationRecord::Ready,
     }
+}
+
+/// Installs the checked-in generation-layout Task (the layout released before
+/// `chat.log`) into a state root before the store opens.
+fn install_generation_task(state: &std::path::Path) -> std::path::PathBuf {
+    let task_dir = state.join("task-store-v1/tasks/task_generation_fixture");
+    std::fs::create_dir_all(&task_dir).unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/storage/task_journal/fixtures/generation-layout-v1");
+    for entry in std::fs::read_dir(fixture).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), task_dir.join(entry.file_name())).unwrap();
+    }
+    task_dir
+}
+
+fn maintenance_api(state: std::path::PathBuf) -> (Store, TaskProductApi) {
+    let store = Store::open(state).unwrap();
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(crate::agent::mock::MockAgent),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    (store, api)
+}
+
+#[test]
+fn startup_maintenance_leaves_a_retained_task_unloaded_and_unconverted() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+    api.mark_task_used_at_for_test("task_generation_fixture", now)
+        .unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 0);
+    assert!(
+        !store.task_journal().is_loaded("task_generation_fixture"),
+        "maintenance decides on metadata and hydrates nothing"
+    );
+    assert!(task_dir.join("chat.snapshot.7f3a9c").is_file());
+    assert!(task_dir.join("chat.journal.7f3a9c").is_file());
+    assert!(!task_dir.join("chat.log").exists());
+}
+
+#[test]
+fn an_expired_generation_task_is_still_purged() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+    let cutoff = now - 7 * 24 * 60 * 60 * 1_000;
+    api.mark_task_used_at_for_test("task_generation_fixture", cutoff)
+        .unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 1);
+    assert!(!task_dir.exists());
+    assert!(matches!(
+        store.read_task("task_generation_fixture"),
+        Err(RuntimeError::TaskNotFound(_))
+    ));
+}
+
+#[test]
+fn maintenance_purges_a_tombstoned_generation_task() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let task_dir = install_generation_task(&state);
+    // The Task is tombstoned in its metadata, as a purge interrupted by a
+    // crash leaves it.
+    let path = task_dir.join("task.json");
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["task"]["tombstoned"] = true.into();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    let (store, api) = maintenance_api(state);
+    let now = crate::time::activity_millis("2026-08-07T00:00:00Z").unwrap();
+
+    let report = api.run_storage_maintenance_at(now).unwrap();
+
+    assert_eq!(report.purged_tasks, 1);
+    assert!(!task_dir.exists());
+    assert!(matches!(
+        store.read_task("task_generation_fixture"),
+        Err(RuntimeError::TaskNotFound(_))
+    ));
 }

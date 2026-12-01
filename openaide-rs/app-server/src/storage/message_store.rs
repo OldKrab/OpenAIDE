@@ -6,7 +6,7 @@ use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{
     ActivityStep, AgentMessageRole, ChatMessage, MessagePage, NormalizedMessage,
 };
-use crate::storage::records::{MessageMeta, StoredMessage};
+use crate::storage::records::{StoredMessage, TaskRecord};
 use crate::storage::task_journal::{TaskProjection, TaskWrite};
 
 use super::cursor;
@@ -95,11 +95,23 @@ impl Store {
     }
 
     pub fn tail_page(&self, task_id: &str, limit: usize) -> Result<MessagePage, RuntimeError> {
+        self.read_task_with_tail(task_id, limit)
+            .map(|(_, page)| page)
+    }
+
+    /// The Task record and the Chat tail page cut from one committed projection, so the
+    /// record's revision, the page and its Chat version describe the same state.
+    pub fn read_task_with_tail(
+        &self,
+        task_id: &str,
+        limit: usize,
+    ) -> Result<(TaskRecord, MessagePage), RuntimeError> {
         let limit = limit.clamp(1, 500);
         let projection = self.task_journal().load(task_id)?;
         let total = projection.messages.len();
         let start = chat_page_start(&projection.messages, total.saturating_sub(limit), total);
-        self.page_from_projection(&projection, start, total)
+        let page = self.page_from_projection(&projection, start, total)?;
+        Ok((projection.task, page))
     }
 
     pub fn page_before(
@@ -108,11 +120,43 @@ impl Store {
         before_cursor: &str,
         limit: usize,
     ) -> Result<MessagePage, RuntimeError> {
-        let limit = limit.clamp(1, 500);
         let projection = self.task_journal().load(task_id)?;
-        let end = page_before_index(&projection.messages, before_cursor)?;
-        let start = chat_page_start(&projection.messages, end.saturating_sub(limit), end);
-        self.page_from_projection(&projection, start, end)
+        self.page_before_in_chat(
+            task_id,
+            &projection.messages,
+            &projection.message_meta,
+            projection.chat_version,
+            before_cursor,
+            limit,
+        )
+    }
+
+    /// The page of any Chat that ends before `before_cursor`.
+    pub(crate) fn page_before_in_chat(
+        &self,
+        task_id: &str,
+        messages: &[StoredMessage],
+        meta: &crate::storage::records::MessageMeta,
+        chat_version: u64,
+        before_cursor: &str,
+        limit: usize,
+    ) -> Result<MessagePage, RuntimeError> {
+        let limit = limit.clamp(1, 500);
+        let end = page_before_index(messages, before_cursor)?;
+        let start = chat_page_start(messages, end.saturating_sub(limit), end);
+        self.page_from_chat(task_id, messages, meta, chat_version, start, end)
+    }
+
+    /// Reads a Task's Chat in place under the store's read lock, without cloning it. The
+    /// callback must be short and must not call back into storage. Hydrates the Task when
+    /// this process has not loaded it.
+    pub(crate) fn inspect_messages<T>(
+        &self,
+        task_id: &str,
+        inspect: impl FnOnce(&[StoredMessage]) -> T,
+    ) -> Result<T, RuntimeError> {
+        self.task_journal()
+            .inspect_projection(task_id, |projection| inspect(&projection.messages))
     }
 
     pub fn read_messages(&self, task_id: &str) -> Result<Vec<StoredMessage>, RuntimeError> {
@@ -192,31 +236,44 @@ impl Store {
         start: usize,
         end: usize,
     ) -> Result<MessagePage, RuntimeError> {
+        self.page_from_chat(
+            &projection.task.task_id,
+            &projection.messages,
+            &projection.message_meta,
+            projection.chat_version,
+            start,
+            end,
+        )
+    }
+
+    /// Builds one page of any Chat, the Task's or a Subagent's, with the same
+    /// lightweight Tool rows: heavy details stay in the Task's artifacts.
+    pub(crate) fn page_from_chat(
+        &self,
+        task_id: &str,
+        messages: &[StoredMessage],
+        meta: &crate::storage::records::MessageMeta,
+        chat_version: u64,
+        start: usize,
+        end: usize,
+    ) -> Result<MessagePage, RuntimeError> {
         let started = Instant::now();
         let mut artifact_reads = 0;
-        let items = projection.messages[start..end]
+        let items = messages[start..end]
             .iter()
             .map(|message| {
-                self.with_lightweight_tool_summaries(
-                    &projection.task.task_id,
-                    &message.chat,
-                    &mut artifact_reads,
-                )
+                self.with_lightweight_tool_summaries(task_id, &message.chat, &mut artifact_reads)
             })
             .collect::<Vec<_>>();
-        log_slow_chat_page(
-            &projection.task.task_id,
-            items.len(),
-            artifact_reads,
-            started.elapsed(),
-        );
+        log_slow_chat_page(task_id, items.len(), artifact_reads, started.elapsed());
         Ok(MessagePage {
-            task_id: projection.task.task_id.clone(),
+            task_id: task_id.to_string(),
             start_cursor: items.first().map(|message| message.cursor.clone()),
             end_cursor: items.last().map(|message| message.cursor.clone()),
             has_before: start > 0,
-            total_count: projection.messages.len() as u64,
-            version: projection.message_meta.version,
+            total_count: messages.len() as u64,
+            version: meta.version,
+            chat_version,
             items,
         })
     }
@@ -321,35 +378,12 @@ fn log_slow_chat_page(task_id: &str, item_count: usize, artifact_reads: usize, e
 }
 
 pub(crate) fn advance_message_meta(projection: &mut TaskProjection, minimum_updated_at: u128) {
-    let previous = projection
-        .message_meta
-        .local_history_updated_at
-        .parse::<u128>()
-        .unwrap_or_default();
-    let now = crate::time::now_string()
-        .parse::<u128>()
-        .unwrap_or_default();
-    projection.message_meta = MessageMeta {
-        task_id: projection.task.task_id.clone(),
-        version: projection
-            .message_meta
-            .version
-            .saturating_add(1)
-            .max(projection.messages.len() as u64),
-        message_count: projection.messages.len() as u64,
-        local_history_updated_at: now
-            .max(previous.saturating_add(1))
-            .max(minimum_updated_at)
-            .to_string(),
-        first_cursor: projection
-            .messages
-            .first()
-            .map(|message| message.chat.cursor.clone()),
-        last_cursor: projection
-            .messages
-            .last()
-            .map(|message| message.chat.cursor.clone()),
-    };
+    crate::storage::chat_edit::advance_meta(
+        &projection.task.task_id,
+        &projection.messages,
+        &mut projection.message_meta,
+        minimum_updated_at,
+    );
 }
 
 const TARGET_CHAT_TURNS: usize = 10;

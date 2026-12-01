@@ -1,220 +1,243 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+//! Navigation frames at the protocol edge: whoever changes a row tells the dispatcher, and the
+//! frame it causes is in the outbox before the reply of the request that made the change.
+
 use std::sync::OnceLock;
 
 use openaide_app_server_protocol::errors::ProtocolError;
-use openaide_app_server_protocol::events::{AppServerEventPayload, TaskChanges};
-use openaide_app_server_protocol::ids::ProjectId;
-use openaide_app_server_protocol::snapshot::{
-    TaskNavigationGroup, TaskNavigationRefreshState, TaskNavigationSnapshot,
+use openaide_app_server_protocol::events::AppServerEventPayload;
+use openaide_app_server_protocol::methods::{
+    NAVIGATION_SUBSCRIBE, NAVIGATION_UNSUBSCRIBE, NAVIGATION_UPDATE,
 };
+use openaide_app_server_protocol::navigation::{NavigationSubscribeResult, NavigationViewParams};
 use openaide_app_server_protocol::task::TaskNavigationSection;
 
-use crate::snapshots::TaskNavigationSnapshotSource;
-use crate::task_events::{
-    CommittedNavigationChange, CommittedTaskChange, TaskUpdate, TaskUpdateKind,
-};
-
 use super::*;
+use crate::protocol_edge::outbox::OutboundMessage;
 
-/// Reports each read's number as the Task count, so a test can tell which read was published.
-#[derive(Default)]
-struct CountingNavigation {
-    reads: AtomicU64,
-    gateway: OnceLock<SharedRpcGateway>,
-    /// Task count of the read that overlaps a direct publication.
-    overtaken_read: AtomicU64,
-    overtake_with_full_replacement: AtomicBool,
-    read_while_locked: AtomicU64,
+struct Setup {
+    gateway: SharedRpcGateway,
+    connection_id: ConnectionId,
 }
 
-impl TaskNavigationSnapshotSource for CountingNavigation {
-    fn snapshot(
-        &self,
-        section: TaskNavigationSection,
-        project_ids: Option<&[ProjectId]>,
-    ) -> Result<TaskNavigationSnapshot, ProtocolError> {
-        let read = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(gateway) = self.gateway.get() {
-            match gateway.try_lock_for_test() {
-                Some(mut locked) => {
-                    if self.overtaken_read.load(Ordering::SeqCst) == read {
-                        if self.overtake_with_full_replacement.load(Ordering::SeqCst) {
-                            locked.publish_navigation_replacement(AppServerTime(4));
-                        } else {
-                            locked.publish_project_entries_replaced(
-                                &ProjectId::from("project-1"),
-                                AppServerTime(4),
-                            );
-                        }
-                    }
-                }
-                None => {
-                    self.read_while_locked.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-        }
-        Ok(TaskNavigationSnapshot {
-            section,
-            groups: project_ids
-                .unwrap_or_default()
-                .iter()
-                .map(|project_id| TaskNavigationGroup {
-                    project_id: project_id.clone(),
-                    project_label: "Project".into(),
-                    task_count: read,
-                    entries: Vec::new(),
-                    has_more: false,
-                    loading: false,
-                })
-                .collect(),
-            refresh: TaskNavigationRefreshState::default(),
-        })
-    }
-}
-
-fn navigation_gateway(navigation: Arc<CountingNavigation>) -> (SharedRpcGateway, ConnectionId) {
-    let mut gateway = gateway();
-    gateway.snapshots = SnapshotBuilder::with_task_navigation(
-        "server-1".into(),
-        "root-1".into(),
-        navigation.clone(),
-    );
+/// A connected client, and `rows` Tasks in `project-1`.
+fn setup(gateway: RpcGateway, rows: u32) -> Setup {
     let shared = SharedRpcGateway::new(gateway);
-    let connection_id = ConnectionId::new("conn-navigation-publication");
+    for n in 1..=rows {
+        shared
+            .dispatcher()
+            .navigation_changed(NavigationChange::Task(Box::new(navigation_row(
+                &format!("task-{n}"),
+                &n.to_string(),
+            ))));
+    }
+    let connection_id = ConnectionId::new("conn-navigation");
     shared.handle_inbound(
         connection_id.clone(),
-        request(
-            "1",
-            CLIENT_INITIALIZE,
-            init_params("client-navigation-publication"),
-        ),
+        request("1", CLIENT_INITIALIZE, init_params("client-navigation")),
         AppServerTime(1),
     );
-    shared.handle_inbound(
-        connection_id.clone(),
-        request(
-            "2",
-            STATE_SUBSCRIBE,
-            StateSubscribeParams {
-                scope: SubscriptionScope::TaskNavigation {
-                    section: TaskNavigationSection::Tasks,
-                    project_ids: None,
-                },
-                known_revision: None,
-            },
-        ),
-        AppServerTime(2),
-    );
-    shared.drain_event_deliveries_for_connection(&connection_id);
-    assert!(navigation.gateway.set(shared.clone()).is_ok());
-    (shared, connection_id)
-}
-
-fn entries_changed() -> TaskUpdate {
-    TaskUpdate {
-        task_id: "task-1".into(),
-        revision: 1,
-        kind: TaskUpdateKind::NavigationProjectEntriesChanged {
-            project_id: ProjectId::from("project-1"),
-        },
+    Setup {
+        gateway: shared,
+        connection_id,
     }
 }
 
-fn published_task_counts(gateway: &SharedRpcGateway, connection_id: &ConnectionId) -> Vec<u64> {
-    gateway
-        .drain_event_deliveries_for_connection(connection_id)
-        .into_iter()
-        .filter_map(|delivery| match delivery.event.payload {
-            AppServerEventPayload::ProjectEntriesReplaced {
-                section: TaskNavigationSection::Tasks,
-                task_count,
-                ..
-            } => Some(task_count),
+impl Setup {
+    fn send(&self, id: &str, method: &str, params: impl serde::Serialize) -> GatewayOutcome {
+        self.gateway.handle_inbound(
+            self.connection_id.clone(),
+            request(id, method, params),
+            AppServerTime(2),
+        )
+    }
+
+    /// A Task commit that moved this row.
+    fn move_row(&self, task_id: &str, activity: &str) {
+        let mut update = committed_task_update(task_id, 2, Vec::new(), Vec::new());
+        let TaskUpdateKind::Changed(change) = &mut update.kind else {
+            unreachable!("a committed update");
+        };
+        change.navigation = Some(Box::new(navigation_row(task_id, activity)));
+        self.gateway.dispatcher().task_updated(update);
+    }
+
+    fn drain(&self) -> Vec<OutboundMessage> {
+        self.gateway
+            .transfer_outbound(&self.connection_id, |messages| messages)
+    }
+}
+
+fn view(limit: u32) -> NavigationViewParams {
+    NavigationViewParams {
+        section: TaskNavigationSection::Tasks,
+        project_ids: None,
+        history_limit: limit,
+        history_limits: Vec::new(),
+        open_row: None,
+    }
+}
+
+fn subscribe_view(setup: &Setup, limit: u32) -> NavigationSubscribeResult {
+    let value = response_value(setup.send("sub", NAVIGATION_SUBSCRIBE, view(limit)));
+    serde_json::from_value(value["result"].clone()).unwrap()
+}
+
+/// What is queued for the client: `reply <id>`, or a frame's revision and count of row bodies.
+fn frames_and_replies(messages: &[OutboundMessage]) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| match message {
+            OutboundMessage::Reply { id, .. } => format!("reply {}", id.as_str().unwrap()),
+            OutboundMessage::Event(event) => match &event.payload {
+                AppServerEventPayload::NavigationFrame { frame } => {
+                    format!("frame with {} rows", frame.groups[0].rows.len())
+                }
+                _ => "event".to_string(),
+            },
+            OutboundMessage::ServerRequest(_) => "server-request".to_string(),
+            OutboundMessage::Sync(_) => "sync".to_string(),
+        })
+        .collect()
+}
+
+fn revisions(messages: &[OutboundMessage]) -> Vec<u64> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            OutboundMessage::Event(event) => match &event.payload {
+                AppServerEventPayload::NavigationFrame { frame } => Some(frame.revision),
+                _ => None,
+            },
             _ => None,
         })
         .collect()
 }
 
 #[test]
-fn a_navigation_publication_reads_without_the_protocol_lock() {
-    let navigation = Arc::new(CountingNavigation::default());
-    let (gateway, connection_id) = navigation_gateway(navigation.clone());
+fn subscribe_answers_with_the_baseline_and_a_revision_the_next_frame_follows() {
+    let setup = setup(gateway(), 1);
 
-    gateway.publish_committed_task_update(&entries_changed(), AppServerTime(3));
+    let subscribed = subscribe_view(&setup, 7);
+    setup.drain();
+    setup.move_row("task-1", "5");
 
-    assert_eq!(navigation.read_while_locked.load(Ordering::SeqCst), 0);
-    assert_eq!(published_task_counts(&gateway, &connection_id).len(), 1);
+    assert_eq!(subscribed.frame.groups[0].order, vec!["task:task-1"]);
+    assert_eq!(subscribed.frame.group_order, Some(vec!["project-1".into()]));
+    let revisions = revisions(&setup.drain());
+    assert_eq!(revisions.len(), 1);
+    assert!(revisions[0] > subscribed.frame.revision);
 }
 
 #[test]
-fn a_committed_change_reads_its_navigation_without_the_protocol_lock() {
-    let navigation = Arc::new(CountingNavigation::default());
-    let (gateway, connection_id) = navigation_gateway(navigation.clone());
-    let change = CommittedTaskChange {
-        changes: TaskChanges::default(),
-        tool_details: Vec::new(),
-        navigation: Some(CommittedNavigationChange::ProjectEntriesChanged {
-            project_id: ProjectId::from("project-1"),
-        }),
-    };
+fn a_commit_queues_its_frame_before_the_reply_of_its_request() {
+    let setup = setup(gateway(), 1);
+    subscribe_view(&setup, 7);
+    setup.drain();
 
-    gateway.publish_committed_task_update(
-        &TaskUpdate {
-            task_id: "task-1".into(),
-            revision: 1,
-            kind: TaskUpdateKind::Changed(Box::new(change)),
+    // What a Task mutation does while its request runs.
+    setup.move_row("task-1", "9");
+    setup.send("mutation", CLIENT_HEARTBEAT, json!({}));
+
+    assert_eq!(
+        frames_and_replies(&setup.drain()),
+        ["frame with 1 rows", "reply mutation"]
+    );
+}
+
+#[test]
+fn unsubscribe_stops_frames() {
+    let setup = setup(gateway(), 1);
+    subscribe_view(&setup, 7);
+    setup.send(
+        "unsub",
+        NAVIGATION_UNSUBSCRIBE,
+        openaide_app_server_protocol::navigation::NavigationUnsubscribeParams {
+            section: TaskNavigationSection::Tasks,
         },
-        AppServerTime(3),
     );
+    setup.drain();
 
-    assert_eq!(navigation.read_while_locked.load(Ordering::SeqCst), 0);
-    assert_eq!(published_task_counts(&gateway, &connection_id).len(), 1);
+    setup.move_row("task-1", "3");
+
+    assert!(setup.drain().is_empty());
 }
 
 #[test]
-fn a_projection_overtaken_by_a_full_replacement_is_not_published() {
-    let navigation = Arc::new(CountingNavigation::default());
-    let (gateway, connection_id) = navigation_gateway(navigation.clone());
-    let first_read = navigation.reads.load(Ordering::SeqCst) + 1;
-    navigation
-        .overtake_with_full_replacement
-        .store(true, Ordering::SeqCst);
-    navigation
-        .overtaken_read
-        .store(first_read, Ordering::SeqCst);
+fn raising_a_history_limit_asks_discovery_to_deepen_only_the_shown_project() {
+    let workflow = Arc::new(RecordingCatalogRefresh::default());
+    let gateway = gateway_with_agent_session_listing(workflow.clone());
+    let setup = setup(gateway, 1);
 
-    gateway.publish_committed_task_update(&entries_changed(), AppServerTime(3));
+    subscribe_view(&setup, 7);
+    assert_eq!(*workflow.deepening.lock().unwrap(), ["project-1"]);
 
-    let counts = published_task_counts(&gateway, &connection_id);
-    assert!(
-        !counts.contains(&first_read),
-        "the overtaken read reached clients: {counts:?}"
-    );
+    // A lower or equal limit asks for nothing; a higher one asks again.
+    setup.send("3", NAVIGATION_UPDATE, view(3));
+    assert_eq!(workflow.deepening.lock().unwrap().len(), 1);
+    setup.send("4", NAVIGATION_UPDATE, view(30));
+    assert_eq!(workflow.deepening.lock().unwrap().len(), 2);
+}
+
+/// Asking for deeper discovery starts it, which changes Navigation during the request.
+#[derive(Default)]
+struct DiscoveryStartsOnDeepening {
+    dispatcher: OnceLock<Dispatcher>,
+}
+
+impl AgentListSessionsWorkflow for DiscoveryStartsOnDeepening {
+    fn list_agent_sessions(
+        &self,
+        _params: openaide_app_server_protocol::agent::AgentListSessionsParams,
+    ) -> Result<openaide_app_server_protocol::agent::AgentListSessionsResult, ProtocolError> {
+        Err(test_unavailable("interactive listing is not used"))
+    }
+
+    fn request_native_session_discovery_deepening(&self, project_id: &str) {
+        let dispatcher = self.dispatcher.get().expect("the gateway's dispatcher");
+        dispatcher.update_discovery(&project_id.into(), |discovery| discovery.loading = true);
+    }
 }
 
 #[test]
-fn a_projection_overtaken_by_a_direct_publication_is_not_published() {
+fn frames_one_request_produces_reach_the_client_in_revision_order() {
+    // The update's own frame reveals rows (bodies); deepening then flips discovery to loading,
+    // which is a delta without those bodies. If the delta were queued first, the client would
+    // see rows it never received and lose the view.
+    let workflow = Arc::new(DiscoveryStartsOnDeepening::default());
+    let gateway = gateway_with_agent_session_listing(workflow.clone());
+    assert!(workflow.dispatcher.set(gateway.dispatcher.clone()).is_ok());
+    let setup = setup(gateway, 6);
+    subscribe_view(&setup, 2);
+    setup.drain();
+    // The first discovery pass finished; the update's deeper target starts another.
+    setup
+        .gateway
+        .dispatcher()
+        .update_discovery(&"project-1".into(), |discovery| discovery.loading = false);
+    setup.drain();
+
     let logs = crate::logging::capture_test_logs();
-    let navigation = Arc::new(CountingNavigation::default());
-    let (gateway, connection_id) = navigation_gateway(navigation.clone());
-    let first_read = navigation.reads.load(Ordering::SeqCst) + 1;
-    navigation
-        .overtaken_read
-        .store(first_read, Ordering::SeqCst);
+    setup.send("up", NAVIGATION_UPDATE, view(5));
 
-    gateway.publish_committed_task_update(&entries_changed(), AppServerTime(3));
-
-    let counts = published_task_counts(&gateway, &connection_id);
-    assert!(
-        counts.iter().all(|count| *count != first_read),
-        "the overtaken read reached clients: {counts:?}"
-    );
-    assert!(
-        counts.windows(2).all(|pair| pair[0] < pair[1]),
-        "entries moved backwards: {counts:?}"
-    );
-    assert!(logs
+    let published: Vec<_> = logs
         .snapshot()
-        .iter()
-        .any(|line| line["event"] == json!("project_entries_projection_superseded")));
+        .into_iter()
+        .filter(|line| line["event"] == "navigation_frame_published")
+        .filter(|line| line["fields"]["client_instance_id"] == "client-navigation")
+        .collect();
+    assert_eq!(published.len(), 2, "{published:?}");
+    assert_eq!(published[0]["level"], "debug");
+    assert_eq!(published[0]["fields"]["section"], "Tasks");
+    assert_eq!(published[0]["fields"]["group_count"], 1);
+    assert_eq!(published[0]["fields"]["row_body_count"], 3);
+    assert_eq!(published[0]["fields"]["order_len"], 5);
+    assert_eq!(published[1]["fields"]["row_body_count"], 0);
+    let messages = setup.drain();
+    assert_eq!(
+        frames_and_replies(&messages),
+        ["frame with 3 rows", "frame with 0 rows", "reply up"],
+        "revealed rows first, then the delta"
+    );
+    let revisions = revisions(&messages);
+    assert!(revisions[0] < revisions[1], "{revisions:?}");
 }

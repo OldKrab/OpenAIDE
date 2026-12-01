@@ -32,10 +32,11 @@ import { reduceSettingsState, type SettingsAgentCollectionEntry } from "./settin
 import {
   reconcileBackgroundTaskSnapshot,
   reconcileTaskSnapshotDependents,
-  replaceTaskSummary,
 } from "./taskSnapshotReconciliation";
 import { reduceTaskInteractionState } from "./taskInteractionReducer";
-import type { AppState, NativeSessionsState, TaskChatScrollState, TaskOpenError } from "./store";
+import { applyLiveTextSignal } from "./liveTextState";
+import { reduceSubagentChatState, type SubagentChatAction } from "./subagentChatReducer";
+import { chatKey, type AppState, type NativeSessionsState, NavigationGroupState, TaskChatScrollState, TaskOpenError } from "./store";
 
 export type SnapshotIntent = "open" | "refresh";
 
@@ -49,8 +50,7 @@ type AppActionPayload =
       archived: boolean;
       tasks: TaskSummary[];
       sessions: AgentListedSession[];
-      hasMoreProjectIds: string[];
-      loadingProjectIds?: string[];
+      groups: NavigationGroupState[];
       refreshing: boolean;
       refreshError?: string;
       recoveryKind?: NativeSessionsState["recoveryKind"];
@@ -86,15 +86,17 @@ type AppActionPayload =
       type: "snapshot";
       snapshot: TaskSnapshot;
       intent: SnapshotIntent;
-      liveText?: { messageId: string; channel: "agent" | "thought"; eventCursor: string };
+      liveText?: { messageId: string; channel: "agent" | "thought"; eventToken: string };
       confirmedPermissionPolicy?: TaskPermissionPolicy;
     }
   | { type: "taskScroll:record"; taskId: string; scrollState: TaskChatScrollState }
-  | { type: "taskChat:liveText"; taskId: string; messageId: string; channel: "agent" | "thought"; eventCursor: string }
+  | SubagentChatAction
+  | { type: "taskChat:liveText"; taskId: string; subagentId?: string; messageId: string; channel: "agent" | "thought"; eventToken: string }
   | { type: "prompt"; prompt: string }
   | { type: "newTask:error:clear" }
   | { type: "projects"; projects: ProjectOption[]; initialProjectId?: string }
   | { type: "worktreeRepository"; repository: import("@openaide/app-server-client").WorktreeRepositorySnapshot }
+  | { type: "worktreeRepository:removed"; repositoryId: string }
   | { type: "terminals"; terminals: import("@openaide/app-server-client").TerminalCollectionSnapshot }
   | { type: "workspace:roots"; roots: WorkspaceRoot[] }
   | { type: "submit:start"; prompt?: string; context?: ComposerAttachment[] }
@@ -172,9 +174,9 @@ type AppActionPayload =
   | { type: "taskOpen:start"; taskId: string }
   | { type: "taskOpen:accepted"; taskId: string }
   | { type: "taskOpen:error"; taskId: string; kind?: TaskOpenError["kind"]; message: string }
-  | { type: "chatPage:start"; taskId: string; requestGeneration: number }
-  | { type: "chatPage:result"; taskId: string; requestGeneration: number; page: MessagePage }
-  | { type: "chatPage:error"; taskId: string; requestGeneration: number; message: string }
+  | { type: "chatPage:start"; taskId: string; subagentId?: string; requestGeneration: number }
+  | { type: "chatPage:result"; taskId: string; subagentId?: string; requestGeneration: number; page: MessagePage }
+  | { type: "chatPage:error"; taskId: string; subagentId?: string; requestGeneration: number; message: string }
   | { type: "toolDetail:start"; taskId: string; artifactId: string }
   | { type: "toolDetail:result"; taskId: string; artifactId: string; details: ActivityToolDetails }
   | { type: "toolDetail:error"; taskId: string; artifactId: string; message: string }
@@ -183,6 +185,7 @@ type AppActionPayload =
   | { type: "question:responding"; requestId: string }
   | { type: "question:error"; requestId: string; message: string }
   | { type: "search:set"; query: string }
+  | { type: "navigation:historyLimit"; projectId: string; historyLimit: number | undefined }
   | { type: "archive:set"; showArchived: boolean }
   | { type: "selection:set"; taskId: string }
   | { type: "selection:clear" }
@@ -243,9 +246,11 @@ type GlobalAction = Extract<
   | { type: "taskChat:liveText" }
   | { type: "projects" }
   | { type: "worktreeRepository" }
+  | { type: "worktreeRepository:removed" }
   | { type: "terminals" }
   | { type: "workspace:roots" }
   | { type: "search:set" }
+  | { type: "navigation:historyLimit" }
   | { type: "archive:set" }
   | { type: "selection:set" }
   | { type: "selection:clear" }
@@ -270,6 +275,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
   const domainState =
     reduceNewTaskState(state, action)
     ?? reduceTaskInteractionState(state, action)
+    ?? reduceSubagentChatState(state, action)
     ?? reduceSettingsState(state, action);
   if (domainState) return domainState;
 
@@ -299,9 +305,11 @@ function isGlobalAction(action: AppAction): action is GlobalAction {
     case "taskChat:liveText":
     case "projects":
     case "worktreeRepository":
+    case "worktreeRepository:removed":
     case "terminals":
     case "workspace:roots":
     case "search:set":
+    case "navigation:historyLimit":
     case "archive:set":
     case "selection:set":
     case "selection:clear":
@@ -349,8 +357,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
       const nextSessions = {
         ...(action.archived ? state.archivedNativeSessions : state.newTask.nativeSessions),
         items: action.sessions,
-        hasMoreProjectIds: action.hasMoreProjectIds,
-        loadingProjectIds: action.loadingProjectIds ?? [],
+        groups: action.groups,
         loaded: true,
         loading: action.refreshing,
         nextCursor: undefined,
@@ -469,16 +476,8 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         });
       }
       const replicaEpoch = action.replicaEpoch ?? state.appServerReplicaEpoch;
-      const reconciled = reconcileBackgroundTaskSnapshot(state, action.snapshot, replicaEpoch);
-      const tasks = replaceTaskSummary(reconciled.tasks, action.snapshot.task) ?? reconciled.tasks;
-      return {
-        ...reconciled,
-        tasks,
-        taskLists: {
-          ...reconciled.taskLists,
-          [taskListKey(reconciled.showArchived)]: tasks,
-        },
-      };
+      // The Navigation view owns the row; the promoted Task's own subscription owns its snapshot.
+      return reconcileBackgroundTaskSnapshot(state, action.snapshot, replicaEpoch);
     }
     case "snapshot": {
       // New Task state belongs to the client-private New Task controller. It must not
@@ -508,21 +507,15 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
       if (reconciliation.state === state) {
         const nextState = settleTaskLiveTextPresentation(state, taskId, action.snapshot.task.status);
         return action.liveText
-          ? applyTaskLiveTextPresentation(state, taskId, action.liveText)
+          ? applyLiveTextSignal(state, taskId, action.liveText)
           : nextState;
       }
       const { snapshot } = reconciliation;
-      const tasks = replaceTaskSummary(state.tasks, snapshot.task) ?? state.tasks;
       const nextState = {
         ...reconciliation.state,
         snapshot,
         showArchived: state.showArchived,
         searchQuery: action.intent === "open" ? "" : state.searchQuery,
-        tasks,
-        taskLists: {
-          ...state.taskLists,
-          [taskListKey(state.showArchived)]: tasks,
-        },
         activeTaskId: snapshot.task.task_id,
         taskOpenError: undefined,
         newTask: {
@@ -533,7 +526,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
       };
       const presentationState = settleTaskLiveTextPresentation(nextState, taskId, snapshot.task.status);
       return action.liveText
-        ? applyTaskLiveTextPresentation(nextState, taskId, action.liveText)
+        ? applyLiveTextSignal(nextState, taskId, action.liveText)
         : presentationState;
     }
     case "taskScroll:record":
@@ -545,7 +538,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         },
       };
     case "taskChat:liveText":
-      return applyTaskLiveTextPresentation(state, action.taskId, action);
+      return applyLiveTextSignal(state, chatKey(action.taskId, action.subagentId), action);
     case "projects": {
       const currentProject = !state.newTask.workspaceRootsSeededProject && state.newTask.selection.projectId
         ? action.projects.find((project) => project.projectId === state.newTask.selection.projectId)
@@ -579,6 +572,10 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
           [action.repository.repositoryId]: action.repository,
         },
       };
+    case "worktreeRepository:removed": {
+      const { [action.repositoryId]: _removed, ...worktreeRepositories } = state.worktreeRepositories;
+      return { ...state, worktreeRepositories };
+    }
     case "terminals":
       return { ...state, terminals: action.terminals };
     case "workspace:roots": {
@@ -610,6 +607,15 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
     }
     case "search:set":
       return { ...state, searchQuery: action.query };
+    case "navigation:historyLimit": {
+      const { [action.projectId]: _previous, ...rest } = state.navigationHistoryLimits;
+      return {
+        ...state,
+        navigationHistoryLimits: action.historyLimit === undefined
+          ? rest
+          : { ...rest, [action.projectId]: action.historyLimit },
+      };
+    }
     case "archive:set":
       return {
         ...state,
@@ -635,26 +641,6 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         newTask: abandonNativeSessionOpening(state.newTask),
       };
   }
-}
-
-function applyTaskLiveTextPresentation(
-  state: AppState,
-  taskId: string,
-  signal: { messageId: string; channel: "agent" | "thought"; eventCursor: string },
-): AppState {
-  return {
-    ...state,
-    taskLiveTextPresentation: {
-      ...state.taskLiveTextPresentation,
-      [taskId]: {
-        ...state.taskLiveTextPresentation[taskId],
-        [signal.channel]: {
-          messageId: signal.messageId,
-          eventCursor: signal.eventCursor,
-        },
-      },
-    },
-  };
 }
 
 function settleTaskLiveTextPresentation(

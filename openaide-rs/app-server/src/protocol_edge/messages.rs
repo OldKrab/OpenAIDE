@@ -1,14 +1,17 @@
 use openaide_app_server_protocol::envelopes::{ErrorEnvelope, RequestMeta};
-use openaide_app_server_protocol::events::AppServerEvent;
 use serde_json::Value;
 
-use crate::client_lifecycle::{ConnectionId, Delivery};
+use crate::client_lifecycle::ConnectionId;
+use crate::dispatcher::Opening;
 use crate::server_requests::{ServerRequestAnswer, ServerRequestDelivery};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InboundProtocolMessage {
     ClientRequest {
+        /// The id handlers see and echo in diagnostics.
         id: String,
+        /// The id exactly as it arrived, so a reply keeps a number a number.
+        wire_id: Value,
         method: String,
         params: Value,
         meta: RequestMeta,
@@ -29,16 +32,12 @@ pub enum GatewayOutcome {
         connection_id: ConnectionId,
         id: String,
         response: GatewayResponse,
-        events: Vec<GatewayEventDelivery>,
+        /// What this request opened. Its reply carries the state, and the dispatcher sends the
+        /// changes it put aside right behind it.
+        opening: Option<Opening>,
         server_requests: Vec<ServerRequestDelivery>,
     },
     Noop,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatewayEventDelivery {
-    pub delivery: Delivery,
-    pub event: AppServerEvent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,15 +46,12 @@ pub enum GatewayResponse {
     Error(Box<ErrorEnvelope>),
 }
 
-pub(crate) fn event_deliveries(
-    outcome: crate::state_sync::PublishOutcome,
-) -> Vec<GatewayEventDelivery> {
-    outcome
-        .deliveries
-        .into_iter()
-        .map(|published| GatewayEventDelivery {
-            delivery: published.delivery,
-            event: published.event,
-        })
-        .collect()
+impl GatewayOutcome {
+    /// The same outcome, whose reply completes `opened`, whether it succeeded or not.
+    pub(crate) fn completing(mut self, opened: Opening) -> Self {
+        if let Self::Respond { opening, .. } = &mut self {
+            *opening = Some(opened);
+        }
+        self
+    }
 }

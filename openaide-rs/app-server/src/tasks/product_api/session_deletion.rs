@@ -28,14 +28,17 @@ impl TaskProductApi {
     ) -> Result<(), ProtocolError> {
         if self.turn_acceptance.session_deletion_unresolved(reference) {
             return Err(conflict_error(
-                "Session deletion outcome is unknown. Retry Delete before starting more work.",
+                "The session is being deleted, or its deletion outcome is unknown. Retry Delete before starting more work.",
             ));
         }
         Ok(())
     }
 
-    /// Agent success precedes local removal. The adoption lock protects unowned identities;
-    /// an adopted Task also uses the same lifecycle gate as Send, Archive and configuration.
+    /// Agent success precedes local removal. The session's own gate is held from start to end,
+    /// so two requests never delete one session at once, and an adopted Task, whose gate is the
+    /// one Send, Archive and configuration use, starts nothing meanwhile. `native_adoption`
+    /// guards every session and is therefore not held while the Agent answers: until then the
+    /// unresolved deletion keeps this session from being adopted or forked.
     pub(super) fn delete_native_session(
         &self,
         client: &ClientInstanceId,
@@ -43,54 +46,36 @@ impl TaskProductApi {
         operation_id: &str,
     ) -> Result<NativeSessionDeleteResult, ProtocolError> {
         let started = std::time::Instant::now();
-        let task_id = match &params.target {
-            NativeSessionDeleteTarget::Task { task_id } => Some(task_id.clone()),
-            _ => None,
+        let (gate, task_id) = match &params.target {
+            NativeSessionDeleteTarget::Task { task_id } => {
+                (task_id.as_str().to_string(), Some(task_id.clone()))
+            }
+            NativeSessionDeleteTarget::NativeSession {
+                agent_id,
+                native_session_id,
+            } => (
+                format!("delete:{}:{native_session_id}", agent_id.as_str()),
+                None,
+            ),
         };
         crate::logging::info(
             "native_session_delete_started",
             serde_json::json!({
                 "operation": "nativeSession/delete", "operation_id": operation_id,
                 "task_id": task_id, "attempt": 1, "confirmed": params.confirmation.is_some(),
-                "stage": "waiting_for_adoption_gate",
+                "stage": "waiting_for_session_gate",
             }),
         );
-        let result = (|| {
-            let _adoption = self
-                .native_adoption
-                .lock()
-                .map_err(|_| super::internal_error("Native Session mutation lock poisoned"))?;
+        let result = self.session_operations.serialize(&gate, || {
             crate::logging::info(
-                "native_session_delete_adoption_gate_acquired",
+                "native_session_delete_gate_acquired",
                 serde_json::json!({
                     "operation_id": operation_id, "task_id": task_id,
                     "duration_ms": started.elapsed().as_millis(),
                 }),
             );
-            let target = self.resolve_delete_target(client, &params.target)?;
-            if let Some(task) = &target.task {
-                let waiting = std::time::Instant::now();
-                crate::logging::info(
-                    "native_session_delete_task_gate_waiting",
-                    serde_json::json!({
-                        "operation_id": operation_id, "task_id": task_id,
-                    }),
-                );
-                self.session_operations.serialize(&task.task_id, || {
-                    crate::logging::info(
-                        "native_session_delete_task_gate_acquired",
-                        serde_json::json!({
-                            "operation_id": operation_id, "task_id": task_id,
-                            "duration_ms": waiting.elapsed().as_millis(),
-                        }),
-                    );
-                    let current = self.resolve_delete_target(client, &params.target)?;
-                    self.delete_resolved_session(current, params, operation_id)
-                })
-            } else {
-                self.delete_resolved_session(target, params, operation_id)
-            }
-        })();
+            self.delete_serialized(client, params, operation_id)
+        });
         crate::logging::info(
             "native_session_delete_completed",
             serde_json::json!({
@@ -102,6 +87,63 @@ impl TaskProductApi {
             }),
         );
         result
+    }
+
+    fn delete_serialized(
+        &self,
+        client: &ClientInstanceId,
+        params: NativeSessionDeleteParams,
+        operation_id: &str,
+    ) -> Result<NativeSessionDeleteResult, ProtocolError> {
+        let (target, first_attempt) = {
+            let _adoption = self.lock_native_adoption()?;
+            let target = self.resolve_delete_target(client, &params.target)?;
+            if let Some(confirmation) = self.delete_confirmation(&target, &params) {
+                return Ok(confirmation);
+            }
+            let first_attempt = self
+                .turn_acceptance
+                .begin_session_deletion(&target.reference);
+            (target, first_attempt)
+        };
+        crate::logging::info(
+            "native_session_delete_target_resolved",
+            serde_json::json!({
+                "operation_id": operation_id, "agent_id": target.reference.agent_id,
+                "session_id": target.reference.session_id,
+            }),
+        );
+        // Send directly: the Agent reports unsupported or missing sessions on Delete.
+        let deleted = self.agent_gateway.delete_session(AgentSessionDelete {
+            agent_id: target.reference.agent_id.clone(),
+            session_id: target.reference.session_id.clone(),
+            operation_id: operation_id.to_string(),
+        });
+        if let Err(error) = deleted {
+            if first_attempt && !matches!(error, RuntimeError::OutcomeUnknown(_)) {
+                self.turn_acceptance
+                    .resolve_session_deletion(&target.reference);
+            }
+            return Err(protocol_error_from_runtime(error));
+        }
+        let _adoption = self.lock_native_adoption()?;
+        self.remove_local_native_session(&target.reference, target.task.as_ref())
+            .or_else(|error| match error {
+                // The Task went while the Agent deleted, so only the session is left to remove.
+                RuntimeError::TaskNotFound(_) => {
+                    self.remove_local_native_session(&target.reference, None)
+                }
+                error => Err(error),
+            })
+            .map_err(protocol_error_from_runtime)?;
+        Ok(NativeSessionDeleteResult::Deleted {
+            reference: NativeSessionReference {
+                agent_id: AgentId::from(target.reference.agent_id),
+                session_id: target.reference.session_id,
+            },
+            project_id: target.project_id,
+            task_id: target.task.map(|task| TaskId::from(task.task_id)),
+        })
     }
 
     fn resolve_delete_target(
@@ -173,19 +215,12 @@ impl TaskProductApi {
         }
     }
 
-    fn delete_resolved_session(
+    /// What the user has to confirm before this session is deleted, unless they did.
+    fn delete_confirmation(
         &self,
-        target: DeletionTarget,
-        params: NativeSessionDeleteParams,
-        operation_id: &str,
-    ) -> Result<NativeSessionDeleteResult, ProtocolError> {
-        crate::logging::info(
-            "native_session_delete_target_resolved",
-            serde_json::json!({
-                "operation_id": operation_id, "agent_id": target.reference.agent_id,
-                "session_id": target.reference.session_id,
-            }),
-        );
+        target: &DeletionTarget,
+        params: &NativeSessionDeleteParams,
+    ) -> Option<NativeSessionDeleteResult> {
         let active = target.task.as_ref().is_some_and(|task| {
             task.active_turn_id.is_some()
                 || matches!(
@@ -207,40 +242,13 @@ impl TaskProductApi {
             (active && !confirmation.active)
                 || confirmation.queued_message_count != queued_message_count
         }) {
-            return Ok(NativeSessionDeleteResult::ConfirmationRequired {
-                title: target.title,
+            return Some(NativeSessionDeleteResult::ConfirmationRequired {
+                title: target.title.clone(),
                 active,
                 queued_message_count,
             });
         }
-        // Send directly: the Agent reports unsupported or missing sessions on Delete.
-        let first_attempt = self
-            .turn_acceptance
-            .begin_session_deletion(&target.reference);
-        let deleted = self.agent_gateway.delete_session(AgentSessionDelete {
-            agent_id: target.reference.agent_id.clone(),
-            session_id: target.reference.session_id.clone(),
-            operation_id: operation_id.to_string(),
-        });
-        if let Err(error) = deleted {
-            if first_attempt && !matches!(error, RuntimeError::OutcomeUnknown(_)) {
-                self.turn_acceptance
-                    .resolve_session_deletion(&target.reference);
-            }
-            return Err(protocol_error_from_runtime(error));
-        }
-        self.remove_local_native_session(&target.reference, target.task.as_ref())
-            .map_err(protocol_error_from_runtime)?;
-        self.task_notifier
-            .navigation_project_entries_changed(target.project_id.as_str().to_string());
-        Ok(NativeSessionDeleteResult::Deleted {
-            reference: NativeSessionReference {
-                agent_id: AgentId::from(target.reference.agent_id),
-                session_id: target.reference.session_id,
-            },
-            project_id: target.project_id,
-            task_id: target.task.map(|task| TaskId::from(task.task_id)),
-        })
+        None
     }
 
     /// Shared local cleanup after explicit Agent success or authoritative missing evidence.

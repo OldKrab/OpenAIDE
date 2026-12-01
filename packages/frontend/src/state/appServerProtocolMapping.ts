@@ -1,7 +1,9 @@
 import type {
   AgentSummary,
   ProjectSummary,
-  TaskNavigationSnapshot as ProtocolTaskNavigationSnapshot,
+  NavigationReplica,
+  NavigationRow as ProtocolNavigationRow,
+  SubagentHistorySnapshot as ProtocolSubagentHistory,
   TaskSnapshot as ProtocolTaskSnapshot,
   TaskStatus as ProtocolTaskStatus,
   TaskSummary as ProtocolTaskSummary,
@@ -9,11 +11,15 @@ import type {
 import type {
   AgentListedSession,
   AgentCommandsCatalog,
+  AgentPlan,
   ChatMessage,
   ConfigOptionsCatalog,
   TaskSnapshot,
   TaskSummary,
 } from "@openaide/app-shell-contracts";
+import { navigationGroupRows } from "@openaide/app-server-client";
+import type { ChatWindow } from "./chatPageMerge";
+import type { NavigationGroupState, NavigationRowState, SubagentChatState } from "./store";
 import {
   mapProtocolChatItem,
   pendingRequestItems,
@@ -38,16 +44,17 @@ export type ProtocolMappingWarning =
   | { kind: "agentLabelMissing"; agentId: string };
 
 export type ProtocolTaskNavigationMapping = {
+  /** One group per Project, in the server's order, each with its rows in the server's order. */
+  groups: NavigationGroupState[];
+  /** Every row's Task in view order, for the lookups that are not per Project. */
   tasks: TaskSummary[];
+  /** Every row's Native Session in view order. */
   sessions: AgentListedSession[];
-  hasMoreProjectIds: string[];
-  loadingProjectIds: string[];
   refreshing: boolean;
   refreshError?: string;
   recoveryKind?: "nodeJsRequired" | "authRequired" | "setupRequired" | "launchFailed";
   recoveryAgentId?: string;
   recoveryAgentLabel?: string;
-  activeTaskId?: string;
   warnings: ProtocolMappingWarning[];
   requiresNativeSurface: boolean;
 };
@@ -80,54 +87,119 @@ export function createProtocolTaskSnapshotMapper() {
   ) => mapProtocolTaskSnapshotWithCache(snapshot, context, chatItems);
 }
 
+/**
+ * Maps a Subagent History replica with the same Chat row projection and per-row identity cache
+ * as a Task's Chat: a row the replica did not change keeps its mapped object.
+ * `createdAt` is the fallback timestamp for rows that carry none, as the Task's update time is
+ * for the Task's own Chat.
+ */
+export function createProtocolSubagentHistoryMapper(createdAt: string) {
+  const chatItems: ChatItemProjectionCache = new WeakMap();
+  return (history: ProtocolSubagentHistory): Required<Pick<SubagentChatState, "window" | "availability">>
+    & Pick<SubagentChatState, "plan"> => {
+    const items = mapChatItemsCached(history.chat.items, createdAt, chatItems);
+    const window: ChatWindow = {
+      items,
+      has_before: history.chat.hasMoreBefore === true,
+      start_cursor: history.chat.startCursor ?? history.startCursor ?? items[0]?.cursor,
+    };
+    return { window, availability: history.availability, plan: mapProtocolPlan(history.currentPlan) };
+  };
+}
+
+function mapProtocolPlan(plan: ProtocolSubagentHistory["currentPlan"]): AgentPlan | undefined {
+  if (!plan) return undefined;
+  return { entries: plan.entries.map(mapProtocolPlanEntry) };
+}
+
+function mapChatItemsCached(
+  protocolItems: ProtocolChatItem[],
+  createdAt: string,
+  cache?: ChatItemProjectionCache,
+): ChatMessage[] {
+  return protocolItems.map((item) => {
+    const cached = cache?.get(item);
+    if (cached) return cached;
+    const mapped = mapProtocolChatItem(item, createdAt);
+    cache?.set(item, mapped);
+    return mapped;
+  });
+}
+
+/**
+ * Maps a Navigation view replica for presentation. App Server owns the order, window and counts,
+ * so this only translates each row and never sorts, filters or limits.
+ */
 export function mapProtocolTaskNavigation(
-  snapshot: ProtocolTaskNavigationSnapshot,
+  navigation: NavigationReplica,
   context: ProtocolMappingContext = {},
 ): ProtocolTaskNavigationMapping {
-  if (!Array.isArray(snapshot?.groups)) {
+  if (!Array.isArray(navigation?.groups)) {
     throw new AppServerCompatibilityError(
       "OpenAIDE received an incompatible App Server response. Reload the VS Code window.",
     );
   }
-  const entries = snapshot.groups.flatMap((group) => group.entries);
-  const taskEntries = entries
-    .filter((entry) => entry.kind === "task")
-    .map((entry) => entry.task);
-  const mapped = taskEntries
-    .map((task) => mapProtocolTaskSummaryWithWarnings(task, 0, context));
-  const sessions = entries.flatMap((entry): AgentListedSession[] => {
-    if (entry.kind !== "nativeSession") return [];
-    return [{
-      agent_id: entry.session.reference.agentId,
-      agent_name: context.agents?.find((agent) => agent.agentId === entry.session.reference.agentId)?.label
-        ?? entry.session.reference.agentId,
-      session_id: entry.session.reference.sessionId,
-      project_id: entry.session.projectId,
-      cwd: entry.session.workspaceRoot,
-      title: entry.session.title ?? undefined,
-      pinned: entry.session.pinned,
-      last_activity: entry.session.lastActivity ?? undefined,
-    }];
-  });
+  const warnings: ProtocolMappingWarning[] = [];
+  const groups = navigation.groups.map((group): NavigationGroupState => ({
+    projectId: group.projectId,
+    label: group.projectLabel,
+    rows: navigationGroupRows(group).map((row): NavigationRowState => {
+      const mapped = mapProtocolNavigationRow(row, context);
+      warnings.push(...mapped.warnings);
+      return mapped.row;
+    }),
+    total: group.total,
+    hidden: group.hidden,
+    undiscovered: group.undiscovered,
+    discovery: group.discovery,
+  }));
+  const rows = groups.flatMap((group) => group.rows);
   return {
-    tasks: mapped.map((item) => item.task),
-    sessions,
-    hasMoreProjectIds: snapshot.groups
-      .filter((group) => group.hasMore)
-      .map((group) => group.projectId),
-    loadingProjectIds: snapshot.groups
-      .filter((group) => group.loading === true)
-      .map((group) => group.projectId),
-    refreshing: snapshot.refresh.state === "refreshing",
-    ...navigationRecovery(snapshot, context),
-    activeTaskId: undefined,
-    warnings: mapped.flatMap((item) => item.warnings),
+    groups,
+    tasks: rows.flatMap((row) => row.kind === "task" ? [row.task] : []),
+    sessions: rows.flatMap((row) => row.kind === "session" ? [row.session] : []),
+    refreshing: groups.some((group) => group.discovery === "loading"),
+    ...navigationRecovery(groups, context),
+    warnings,
     requiresNativeSurface: false,
   };
 }
 
+/**
+ * Maps one Navigation row body, the shape a Navigation frame and a search hit share, to its
+ * presentation row. The one place a protocol Native Session becomes an `AgentListedSession`.
+ */
+export function mapProtocolNavigationRow(
+  row: ProtocolNavigationRow,
+  context: ProtocolMappingContext = {},
+): { row: NavigationRowState; warnings: ProtocolMappingWarning[] } {
+  const { entry } = row;
+  if (entry.kind === "task") {
+    const mapped = mapProtocolTaskSummaryWithWarnings(entry.task, 0, context);
+    return { row: { kind: "task", task: mapped.task, live: row.live }, warnings: mapped.warnings };
+  }
+  return {
+    warnings: [],
+    row: {
+      kind: "session",
+      live: row.live,
+      session: {
+        agent_id: entry.session.reference.agentId,
+        agent_name: context.agents?.find((agent) => agent.agentId === entry.session.reference.agentId)?.label
+          ?? entry.session.reference.agentId,
+        session_id: entry.session.reference.sessionId,
+        project_id: entry.session.projectId,
+        cwd: entry.session.workspaceRoot,
+        title: entry.session.title ?? undefined,
+        pinned: entry.session.pinned,
+        last_activity: entry.session.lastActivity ?? undefined,
+      },
+    },
+  };
+}
+
 function navigationRecovery(
-  snapshot: ProtocolTaskNavigationSnapshot,
+  groups: NavigationGroupState[],
   context: ProtocolMappingContext,
 ) {
   const blocked = context.agents?.find((agent) => (
@@ -154,11 +226,9 @@ function navigationRecovery(
       recoveryAgentLabel: blocked.label,
     };
   }
-  if (blocked?.status === "failed" || snapshot.refresh.state === "failed") {
+  if (blocked?.status === "failed" || groups.some((group) => group.discovery === "failed")) {
     return {
-      refreshError: snapshot.refresh.state === "failed"
-        ? namedRefreshError(blocked?.label, snapshot.refresh.message)
-        : `${blocked?.label ?? "Agent"} history unavailable`,
+      refreshError: `${blocked?.label ?? "Agent"} history unavailable`,
       recoveryKind: "launchFailed" as const,
       recoveryAgentId: blocked?.agentId,
       recoveryAgentLabel: blocked?.label,
@@ -170,11 +240,6 @@ function navigationRecovery(
     recoveryAgentId: undefined,
     recoveryAgentLabel: undefined,
   };
-}
-
-/** A failed refresh's message, led by the Agent it concerns when the message does not name it. */
-function namedRefreshError(label: string | undefined, message: string) {
-  return label && !message.includes(label) ? `${label} history unavailable: ${message}` : message;
 }
 
 export function mapProtocolTaskSnapshot(
@@ -196,13 +261,7 @@ function mapProtocolTaskSnapshotWithCache(
     snapshot.lifecycle === "prepared" ? "New task" : "Untitled task",
   );
   const task = mappedTask.task;
-  const items = snapshot.chat.items.map((item) => {
-    const cached = chatItemCache?.get(item);
-    if (cached) return cached;
-    const mapped = mapProtocolChatItem(item, task.updated_at);
-    chatItemCache?.set(item, mapped);
-    return mapped;
-  });
+  const items = mapChatItemsCached(snapshot.chat.items, task.updated_at, chatItemCache);
   const extraItems = [
     ...sendCapabilityItems(snapshot, task.updated_at),
     ...recoveryItems(snapshot.recovery, task.updated_at),

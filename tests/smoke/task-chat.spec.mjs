@@ -76,7 +76,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
     await expect(page.getByText("Message received while the Task was away").first()).toBeVisible();
     // The returning client resumes its retained copy instead of a complete baseline.
-    await expect.poll(() => taskSubscriptionOutcomes(taskPath.split("/").at(-1))).toContain("missedChanges");
+    await expect.poll(() => taskSubscriptionOutcomes(taskPath.split("/").at(-1))).toContain("deltas");
     await expect.poll(distanceFromEnd).toBeLessThanOrEqual(2);
     const settledDistances = await list.evaluate(async (element) => {
       const distances = [];

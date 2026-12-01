@@ -6,100 +6,13 @@
 //! announced has not started, so its run starts when it does.
 
 use crate::protocol::errors::RuntimeError;
-use crate::protocol::model::{
-    ActivityStatus, ActivityStep, AgentMessageRole, ChatMessage, ChatTiming, NormalizedMessage,
-    ObservedSpan,
-};
+use crate::protocol::model::{AgentMessageRole, NormalizedMessage, ObservedSpan};
 use crate::storage::records::StoredMessage;
 use crate::task_events::CommittedChatChange;
 
 use super::TaskMutationContext;
 
-/// Timing for a row entering Chat: a user message records when it was accepted,
-/// and work that is still in progress records its start.
-pub(super) fn first_observation(message: &NormalizedMessage) -> ChatTiming {
-    let observed_at = || message.created_at().to_string();
-    ChatTiming {
-        sent_at: matches!(message, NormalizedMessage::User { .. }).then(observed_at),
-        run: (message.is_in_progress() && !message.is_awaiting_start()).then(|| ObservedSpan {
-            started_at: observed_at(),
-            ended_at: None,
-        }),
-        closed_turn: None,
-    }
-}
-
-/// Timing for a row whose message an Agent update is replacing. The start is
-/// never invented here: a row without one stays untimed even if it reports
-/// running again, unless this process saw it announced and now sees it start.
-pub(super) fn carried_over(
-    existing: &ChatTiming,
-    existing_message: &NormalizedMessage,
-    replacement: &NormalizedMessage,
-    now: &str,
-) -> ChatTiming {
-    let mut timing = existing.clone();
-    if timing.run.is_none()
-        && existing_message.is_awaiting_start()
-        && replacement.is_in_progress()
-        && !replacement.is_awaiting_start()
-    {
-        timing.run = Some(ObservedSpan {
-            started_at: now.to_string(),
-            ended_at: None,
-        });
-        return timing;
-    }
-    if let Some(run) = &mut timing.run {
-        if replacement.is_in_progress() {
-            run.ended_at = None;
-        } else if run.ended_at.is_none() {
-            run.ended_at = Some(now.to_string());
-        }
-    }
-    timing
-}
-
-/// Settles a running Activity and its running steps, closing its observed run.
-pub(super) fn finish_running_activity(
-    chat: &mut ChatMessage,
-    status: ActivityStatus,
-    now: &str,
-) -> bool {
-    let NormalizedMessage::Activity {
-        status: activity_status,
-        steps,
-        ..
-    } = &mut chat.message
-    else {
-        return false;
-    };
-    if *activity_status != ActivityStatus::Running {
-        return false;
-    }
-    *activity_status = status;
-    for step in steps {
-        match step {
-            ActivityStep::Tool {
-                status: step_status,
-                ..
-            }
-            | ActivityStep::Command {
-                status: step_status,
-                ..
-            }
-            | ActivityStep::Subagent {
-                status: step_status,
-                ..
-            } if *step_status == ActivityStatus::Running => *step_status = status,
-            _ => {}
-        }
-    }
-    if let Some(run) = &mut chat.timing.run {
-        run.ended_at.get_or_insert_with(|| now.to_string());
-    }
-    true
-}
+pub(super) use crate::storage::chat_timing::{finish_running_activity, first_observation};
 
 impl TaskMutationContext<'_> {
     /// Records the active turn's duration on the Agent answer that closed it.

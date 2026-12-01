@@ -46,7 +46,7 @@ pub(super) fn commit_existing_task(
     )
 }
 
-pub(super) use retention::purge_task_if_retention_expired;
+pub(super) use retention::{purge_files, purge_task_if_retention_expired};
 
 fn commit_existing_task_with_session_policy(
     target: &TaskMutations,
@@ -139,13 +139,25 @@ pub(super) fn create_task_with_validation_and_writer(
         Err(RuntimeError::TaskNotFound(_)) => {}
         Err(error) => return Err(error),
     }
+    let started = std::time::Instant::now();
     validate(&TaskCreationValidationContext::new(&target.store))?;
     let facts = persist_new_task(target, &mut task, initial_messages, write_task)?;
+    let persisted_ms = started.elapsed().as_millis() as u64;
     notify_task_changed(target, &facts);
+    let snapshot_started = std::time::Instant::now();
     let snapshot = match options.response_snapshot_tail_limit {
         Some(limit) => Some(build_snapshot(&target.store, &task_id, limit)?),
         None => None,
     };
+    crate::logging::info(
+        "task_create_committed",
+        serde_json::json!({
+            "task_id": task_id,
+            "validate_and_persist_ms": persisted_ms,
+            "snapshot_ms": snapshot_started.elapsed().as_millis() as u64,
+            "total_ms": started.elapsed().as_millis() as u64,
+        }),
+    );
     Ok(TaskCommitResult {
         outcome: TaskCommitOutcome::Committed(facts),
         response_snapshot: snapshot,
@@ -634,7 +646,7 @@ fn persist_changed_projection(
     changes: ProjectionChanges,
 ) -> Result<TaskCommitFacts, RuntimeError> {
     let ProjectionChanges {
-        mut chat,
+        chat,
         mut tool_details,
         artifact_replacements,
         terminal_appends,
@@ -658,11 +670,6 @@ fn persist_changed_projection(
         .revision
         .checked_add(1)
         .ok_or_else(|| RuntimeError::Internal("Task revision overflow".to_string()))?;
-    if projection.task.message_history_version != original.message_history_version
-        && chat.is_empty()
-    {
-        chat.push(CommittedChatChange::Replace);
-    }
     let fields = changed_fields(original, &projection.task);
     let has_messages = !projection.messages.is_empty();
     let projected = crate::snapshots::task_snapshot::project_committed_task_state(
@@ -670,13 +677,13 @@ fn persist_changed_projection(
         has_messages,
     )
     .map_err(|error| RuntimeError::Internal(error.message))?;
-    let navigation = navigation_change(original, &projection.task, fields.summary, &projected.task);
+    let navigation = navigation_change(original, &projection.task, fields, &projected.task);
     let committed_task = projection.task.clone();
     let journal_operations = journal_operations(projection, &chat)?;
     // Build every fallible publication value before the durability barrier.
     // Once the receipt resolves, the remaining path only installs revision
     // facts and returns already-owned data.
-    let changes = project_committed_changes(target, &projected, projection, fields, chat)?;
+    let mut changes = project_committed_changes(target, &projected, projection, fields, chat)?;
     let committed = target
         .store
         .task_journal()
@@ -697,6 +704,9 @@ fn persist_changed_projection(
             ),
         )?
         .wait()?;
+    if !changes.chat.is_empty() {
+        changes.chat_version = committed.chat_version;
+    }
     for detail in &mut tool_details {
         if let Some(change) = committed
             .artifact_changes
@@ -779,6 +789,7 @@ fn project_committed_changes(
         current_plan: fields.current_plan.then(|| task.current_plan.clone()),
         message_queue: fields.message_queue.then(|| task.message_queue.clone()),
         chat: projected_chat,
+        chat_version: None,
         removed: fields.removed,
     })
 }

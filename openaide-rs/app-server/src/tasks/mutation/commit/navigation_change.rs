@@ -1,38 +1,27 @@
-use crate::storage::records::{TaskLifecycle, TaskRecord};
-use crate::task_events::CommittedNavigationChange;
+use openaide_app_server_protocol::snapshot::TaskSummary;
 
-/// Projects one durable Task mutation onto the smallest safe Navigation event.
+use super::ChangedFields;
+use crate::navigation::TaskRow;
+use crate::storage::records::TaskRecord;
+
+/// The Task's Navigation row after a commit that changed anything Navigation reads of it. Also
+/// for a Task Navigation does not show: it still owns its Native Session.
 pub(super) fn navigation_change(
     original: &TaskRecord,
     task: &TaskRecord,
-    summary_changed: bool,
-    summary: &openaide_app_server_protocol::snapshot::TaskSummary,
-) -> Option<CommittedNavigationChange> {
-    let original_visible = navigation_member(original);
-    let task_visible = navigation_member(task);
-    let membership_or_order_changed = original_visible != task_visible
-        || original.lifecycle != task.lifecycle
-        || original.last_activity != task.last_activity
-        || original.tombstoned != task.tombstoned;
-    match (original_visible, task_visible) {
-        (_, true) if membership_or_order_changed => {
-            Some(CommittedNavigationChange::ProjectEntriesChanged {
-                project_id: summary.project_id.clone(),
-            })
-        }
-        (true, false) => Some(CommittedNavigationChange::ProjectEntriesChanged {
-            project_id: summary.project_id.clone(),
-        }),
-        (true, true) if summary_changed => Some(CommittedNavigationChange::TaskUpdated(Box::new(
-            summary.clone(),
-        ))),
-        _ => None,
-    }
+    fields: ChangedFields,
+    summary: &TaskSummary,
+) -> Option<Box<TaskRow>> {
+    let changed = fields.summary
+        || fields.lifecycle
+        || original.pinned != task.pinned
+        || original.worktree_id != task.worktree_id
+        || original.project_root != task.project_root
+        || original.tombstoned != task.tombstoned
+        || original.agent_session_id != task.agent_session_id;
+    changed.then(|| navigation_row(task, summary))
 }
 
-pub(super) fn navigation_member(task: &TaskRecord) -> bool {
-    matches!(
-        task.lifecycle,
-        TaskLifecycle::Open | TaskLifecycle::Archived
-    ) && !task.tombstoned
+pub(super) fn navigation_row(task: &TaskRecord, summary: &TaskSummary) -> Box<TaskRow> {
+    Box::new(TaskRow::new(task, summary.clone()))
 }

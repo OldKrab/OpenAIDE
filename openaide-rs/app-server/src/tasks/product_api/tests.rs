@@ -59,6 +59,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[path = "adopt_native_session_tests.rs"]
+mod adopt_native_session_tests;
+
 #[path = "native_catalog_refresh_tests.rs"]
 mod native_catalog_refresh_tests;
 
@@ -1582,6 +1585,16 @@ fn task_preparation_resolves_custom_agent_secrets_through_typed_server_requests(
     )
     .unwrap();
 
+    // The client holds the key; it never subscribes to the Task.
+    let delivery = Delivery {
+        client_instance_id: ClientInstanceId::from("client-1"),
+        connection_id: ConnectionId::new("connection-1"),
+    };
+    server_requests.observe_responder_available(delivery.clone(), AppServerTime::now());
+    server_requests.declare_secret_keys(
+        delivery.client_instance_id.clone(),
+        vec!["openaide.agent.custom.agent.env.TOKEN".to_string()],
+    );
     let created = api
         .create_for_test(TaskAcquireParams {
             project_id: project_id_for_workspace("/tmp/openaide-unit-workspace/app"),
@@ -1589,27 +1602,16 @@ fn task_preparation_resolves_custom_agent_secrets_through_typed_server_requests(
             workspace_root: None,
         })
         .unwrap();
+    let pending = crate::test_sync::wait_for("the routed secret request", || {
+        server_requests
+            .pending_for_client(&delivery.client_instance_id)
+            .into_iter()
+            .next()
+    });
     let task_id = created.task.task_id.clone();
-    wait_until(|| !server_requests.pending_for_task(&task_id).is_empty());
-    let delivery = Delivery {
-        client_instance_id: ClientInstanceId::from("client-1"),
-        connection_id: ConnectionId::new("connection-1"),
-        request_capabilities: vec![crate::client_lifecycle::RequestCapability::Permission],
-    };
-    let deliveries = server_requests.observe_subscription_added(
-        delivery.clone(),
-        task_id.clone(),
-        AppServerTime::now(),
-    );
-    assert_eq!(deliveries.len(), 1);
-    assert_eq!(deliveries[0].envelope.method, "secret/read");
-    assert_eq!(
-        deliveries[0].envelope.params["key"],
-        "openaide.agent.custom.agent.env.TOKEN"
-    );
     server_requests.handle_response(
         delivery.client_instance_id,
-        deliveries[0].envelope.request_id.clone(),
+        pending.request_id.clone(),
         ServerRequestAnswer::Result(serde_json::json!({ "value": "resolved-secret" })),
         AppServerTime::now(),
     );
@@ -3341,7 +3343,7 @@ fn targeted_native_catalog_refresh_discovers_sessions_for_a_newly_added_project(
         .add_project(&workspace_root.to_string_lossy())
         .unwrap();
 
-    api.request_native_session_catalog_load_more(project.project_id.as_str(), 20);
+    request_discovery(&api, project.project_id.as_str(), 20);
 
     wait_until(|| {
         api.native_session_catalog().entries().iter().any(|entry| {
@@ -3449,14 +3451,14 @@ fn targeted_native_catalog_refresh_assigns_sessions_to_the_most_specific_project
         .add_project(&child_root.to_string_lossy())
         .unwrap();
 
-    api.request_native_session_catalog_load_more(parent.project_id.as_str(), 20);
+    request_discovery(&api, parent.project_id.as_str(), 20);
     wait_until(|| agent.list_calls.load(Ordering::SeqCst) >= 1);
     assert!(api
         .native_session_catalog()
         .project(parent.project_id.as_str())
         .is_empty());
 
-    api.request_native_session_catalog_load_more(child.project_id.as_str(), 20);
+    request_discovery(&api, child.project_id.as_str(), 20);
     wait_until(|| {
         api.native_session_catalog()
             .project(child.project_id.as_str())
@@ -3466,7 +3468,7 @@ fn targeted_native_catalog_refresh_assigns_sessions_to_the_most_specific_project
 }
 
 #[test]
-fn load_more_continues_past_a_page_containing_only_archived_sessions() {
+fn deepening_continues_past_a_page_containing_only_archived_sessions() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let mut archived_task = task_record("task-archived", "/tmp/openaide-unit-workspace/app");
@@ -3499,7 +3501,7 @@ fn load_more_continues_past_a_page_containing_only_archived_sessions() {
         api.native_session_catalog().archive(&reference).unwrap();
     }
 
-    api.request_native_session_catalog_load_more(project_id.as_str(), 1);
+    request_discovery(&api, project_id.as_str(), 1);
     wait_until(|| {
         agent
             .requested_cursors()
@@ -3546,12 +3548,9 @@ fn project_load_stops_after_the_requested_navigation_window() {
     )
     .unwrap();
 
-    api.request_native_session_catalog_load_more(project.project_id.as_str(), 7);
+    request_discovery(&api, project.project_id.as_str(), 7);
 
-    wait_until(|| {
-        !api.native_session_catalog()
-            .project_refreshing(project.project_id.as_str())
-    });
+    wait_until(|| !project_is_loading(&api, project.project_id.as_str()));
     for agent_id in BUILT_IN_AGENT_METADATA.map(|agent| agent.id) {
         assert_eq!(
             agent.requested_cursors_for(agent_id),
@@ -3564,13 +3563,16 @@ fn project_load_stops_after_the_requested_navigation_window() {
             .len(),
         10 * BUILT_IN_AGENT_METADATA.len()
     );
-    assert!(api
-        .native_session_catalog()
-        .project_has_more(project.project_id.as_str()));
+    assert!(
+        api.native_session_catalog()
+            .discovery()
+            .project(project.project_id.as_str())
+            .undiscovered
+    );
 }
 
 #[test]
-fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
+fn navigation_refresh_is_bounded_and_a_deeper_target_advances_agent_history() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().join("state")).unwrap();
     let workspace_root = temp.path().join("bounded-navigation-project");
@@ -3602,8 +3604,11 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
     )
     .unwrap();
 
+    api.native_session_catalog()
+        .discovery()
+        .replace_demand([(project.project_id.as_str().to_string(), 20)].into());
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
-    wait_until(|| !api.native_session_catalog().refreshing());
+    wait_until(|| !api.native_catalog_refresh.is_running());
 
     for agent_id in BUILT_IN_AGENT_METADATA.map(|agent| agent.id) {
         assert_eq!(
@@ -3616,15 +3621,15 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
             ]
         );
     }
-    assert!(api
-        .native_session_catalog()
-        .project_has_more(project.project_id.as_str()));
+    assert!(
+        api.native_session_catalog()
+            .discovery()
+            .project(project.project_id.as_str())
+            .undiscovered
+    );
 
-    api.request_native_session_catalog_load_more(project.project_id.as_str(), 30);
-    wait_until(|| {
-        !api.native_session_catalog()
-            .project_refreshing(project.project_id.as_str())
-    });
+    request_discovery(&api, project.project_id.as_str(), 30);
+    wait_until(|| !project_is_loading(&api, project.project_id.as_str()));
 
     for agent_id in BUILT_IN_AGENT_METADATA.map(|agent| agent.id) {
         assert!(agent
@@ -3635,7 +3640,7 @@ fn navigation_refresh_is_bounded_and_load_more_advances_agent_history() {
 }
 
 #[test]
-fn exhausted_project_load_more_does_not_restart_agent_history() {
+fn exhausted_project_deepening_does_not_restart_agent_history() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().join("state")).unwrap();
     let workspace_root = temp.path().join("exhausted-project");
@@ -3667,21 +3672,18 @@ fn exhausted_project_load_more_does_not_restart_agent_history() {
     )
     .unwrap();
 
-    api.request_native_session_catalog_load_more(project.project_id.as_str(), 100);
-    wait_until(|| {
-        !api.native_session_catalog()
-            .project_refreshing(project.project_id.as_str())
-    });
+    request_discovery(&api, project.project_id.as_str(), 100);
+    wait_until(|| !project_is_loading(&api, project.project_id.as_str()));
     let calls_after_exhaustion = agent.requested_cursors().len();
-    assert!(!api
-        .native_session_catalog()
-        .project_has_more(project.project_id.as_str()));
-
-    api.request_native_session_catalog_load_more(project.project_id.as_str(), 110);
-    wait_until(|| {
+    assert!(
         !api.native_session_catalog()
-            .project_refreshing(project.project_id.as_str())
-    });
+            .discovery()
+            .project(project.project_id.as_str())
+            .undiscovered
+    );
+
+    request_discovery(&api, project.project_id.as_str(), 110);
+    wait_until(|| !project_is_loading(&api, project.project_id.as_str()));
 
     assert_eq!(agent.requested_cursors().len(), calls_after_exhaustion);
 }
@@ -3743,6 +3745,7 @@ fn native_catalog_refresh_requests_coalesce_with_one_trailing_run() {
     )
     .unwrap();
 
+    api.demand_every_project_for_test(20);
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
     // Entry is synchronized by the counter; independent contexts may all enter
     // before this thread wakes, while block_list holds their responses.
@@ -3750,7 +3753,7 @@ fn native_catalog_refresh_requests_coalesce_with_one_trailing_run() {
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
     agent.block_list.store(false, Ordering::SeqCst);
 
-    wait_until(|| !api.native_session_catalog().refreshing());
+    wait_until(|| !api.native_catalog_refresh.is_running());
     assert_eq!(
         agent.list_calls.load(Ordering::SeqCst),
         2 * BUILT_IN_AGENT_METADATA.len()
@@ -3773,7 +3776,7 @@ fn background_native_session_refresh_logs_completion() {
     .unwrap();
 
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
-    wait_until(|| !api.native_session_catalog().refreshing());
+    wait_until(|| !api.native_catalog_refresh.is_running());
 
     assert!(diagnostic_logs
         .snapshot()
@@ -4353,7 +4356,6 @@ fn catalog_refresh_marks_newer_history_for_explicit_reload() {
         notifier,
     )
     .unwrap();
-    let task_subscription_presence = api.task_subscription_presence();
 
     api.open_for_test(TaskOpenParams {
         task_id: "task-existing".into(),
@@ -4367,10 +4369,6 @@ fn catalog_refresh_marks_newer_history_for_explicit_reload() {
         client_mutation_id: "mutation-before-session-refresh".into(),
     })
     .unwrap();
-    task_subscription_presence.subscribe_for_test(
-        ClientInstanceId::from("client-open-task"),
-        TaskId::from("task-existing"),
-    );
     while updates.try_recv().is_ok() {}
     *agent.listed_sessions.lock().unwrap() = vec![AgentListedSession {
         session_id: "native-session".to_string(),
@@ -4449,17 +4447,12 @@ fn catalog_refresh_defers_session_replacement_when_an_option_change_started_firs
         TaskUpdateNotifier::disabled(),
     )
     .unwrap();
-    let task_subscription_presence = api.task_subscription_presence();
 
     api.open_for_test(TaskOpenParams {
         task_id: "task-existing".into(),
     })
     .unwrap();
     wait_until(|| agent.resumes.load(Ordering::SeqCst) == 1);
-    task_subscription_presence.subscribe_for_test(
-        ClientInstanceId::from("client-open-task"),
-        TaskId::from("task-existing"),
-    );
 
     let config_api = api.clone();
     let config_thread = std::thread::spawn(move || {
@@ -4542,7 +4535,6 @@ fn catalog_refresh_does_not_block_a_later_option_change() {
         notifier,
     )
     .unwrap();
-    let task_subscription_presence = api.task_subscription_presence();
 
     api.open_for_test(TaskOpenParams {
         task_id: "task-existing".into(),
@@ -4550,10 +4542,6 @@ fn catalog_refresh_does_not_block_a_later_option_change() {
     .unwrap();
     wait_until(|| agent.resumes.load(Ordering::SeqCst) == 1);
     wait_until(|| !api.history_sync.has_in_flight_generation("task-existing"));
-    task_subscription_presence.subscribe_for_test(
-        ClientInstanceId::from("client-open-task"),
-        TaskId::from("task-existing"),
-    );
     while updates.try_recv().is_ok() {}
     *agent.listed_sessions.lock().unwrap() = vec![AgentListedSession {
         session_id: "native-session".to_string(),
@@ -4900,7 +4888,7 @@ fn failed_native_session_listing_is_not_cached() {
 }
 
 #[test]
-fn background_native_session_failure_is_published_as_failed_refresh_state() {
+fn background_native_session_failure_marks_the_project_discovery_failed() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     store
@@ -4913,40 +4901,36 @@ fn background_native_session_failure_is_published_as_failed_refresh_state() {
         fail_list: true,
         ..Default::default()
     });
-    let (notifier, updates) = TaskUpdateNotifier::channel();
     let api = TaskProductApi::new(
         store.clone(),
         Arc::new(StorageProjectResolver::new(store)),
         AgentRegistry::default_built_ins(),
         agent,
-        notifier,
+        TaskUpdateNotifier::disabled(),
     )
     .unwrap();
 
+    let project_id = project_id_for_workspace("/tmp/openaide-unit-workspace/app");
+    api.native_session_catalog()
+        .discovery()
+        .replace_demand([(project_id.as_str().to_string(), 20)].into());
+
     api.request_native_session_catalog_refresh(NativeCatalogRefreshRequester::ClientRefresh);
 
-    assert!(matches!(
-        updates
-            .recv_timeout(crate::test_sync::WATCHDOG)
-            .unwrap()
-            .kind,
-        TaskUpdateKind::NavigationRefreshStateChanged {
-            refresh: openaide_app_server_protocol::snapshot::TaskNavigationRefreshState::Refreshing
-        }
-    ));
-    assert!(matches!(
-        updates
-            .recv_timeout(crate::test_sync::WATCHDOG)
-            .unwrap()
-            .kind,
-        TaskUpdateKind::NavigationRefreshStateChanged {
-            refresh: openaide_app_server_protocol::snapshot::TaskNavigationRefreshState::Failed { .. }
-        }
-    ));
-    assert!(matches!(
-        api.native_session_catalog().refresh_state(),
-        openaide_app_server_protocol::snapshot::TaskNavigationRefreshState::Failed { .. }
-    ));
+    wait_until(|| {
+        !api.native_catalog_refresh.is_running()
+            && api
+                .native_session_catalog()
+                .discovery()
+                .project(project_id.as_str())
+                .failed
+    });
+    assert!(
+        !api.native_session_catalog()
+            .discovery()
+            .project(project_id.as_str())
+            .loading
+    );
 }
 
 #[test]
@@ -8220,14 +8204,119 @@ fn reset_task_history_settles_active_work_and_closes_without_deleting_native_ses
     api.send(send_params("task-existing", "hello")).unwrap();
     wait_until(|| agent.prompts.load(Ordering::SeqCst) == 1);
 
-    let reset = api.reset_local_task_history().unwrap();
+    api.reset_local_task_history().unwrap();
 
-    assert_eq!(reset.len(), 1);
-    assert_eq!(reset[0].task_id, TaskId::from("task-existing"));
     assert!(store.task_journal().list_task_records().is_empty());
     assert_eq!(api.shutdown_blockers().unwrap().active_turns, 0);
     assert_eq!(agent.prompt_completions.load(Ordering::SeqCst), 1);
     assert_eq!(agent.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_task_history_reset_settles_only_the_tasks_it_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    for task_id in ["task-removed", "task-created-since"] {
+        let task = task_record(task_id, "/tmp/openaide-unit-workspace/app");
+        store.write_task(&task).unwrap();
+    }
+    let agent = Arc::new(RecordingAgent {
+        block_prompt: true,
+        ..RecordingAgent::default()
+    });
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        agent.clone(),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    api.send(send_params("task-removed", "hello")).unwrap();
+    api.send(send_params("task-created-since", "hello"))
+        .unwrap();
+    wait_until(|| agent.prompts.load(Ordering::SeqCst) == 2);
+
+    api.turn_runner
+        .settle_for_task_history_reset(|task_id| task_id == "task-removed")
+        .unwrap();
+
+    let running = api.turn_runner.active_turns();
+    assert_eq!(running.len(), 1);
+    assert!(running
+        .iter()
+        .all(|(task_id, _)| task_id == "task-created-since"));
+    api.turn_runner
+        .settle_for_task_history_reset(|_| true)
+        .unwrap();
+}
+
+#[test]
+fn bulk_archive_leaves_a_task_that_changed_while_it_waited() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let cutoff = crate::time::activity_millis("2026-01-03T00:00:00.000Z").unwrap();
+    let mut used = task_record("task-used", "/tmp/openaide-unit-workspace/app");
+    used.last_activity = "2026-01-04T00:00:00.000Z".to_string();
+    let mut archived = task_record("task-archived", "/tmp/openaide-unit-workspace/app");
+    archived.last_activity = "2026-01-01T00:00:00.000Z".to_string();
+    archived.lifecycle = TaskLifecycle::Archived;
+    let mut old = task_record("task-old", "/tmp/openaide-unit-workspace/app");
+    old.last_activity = "2026-01-01T00:00:00.000Z".to_string();
+    for task in [&used, &archived, &old] {
+        store.write_task(task).unwrap();
+    }
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(RecordingAgent::default()),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    let client = ClientInstanceId::from("client-a");
+    let archive = |task_id: &str| api.archive_older_task(&client, &TaskId::from(task_id), cutoff);
+
+    for task_id in ["task-used", "task-archived"] {
+        let error = archive(task_id).unwrap_err();
+        assert_eq!(error.code, ProtocolErrorCode::Conflict, "{task_id}");
+    }
+    let error = archive("task-removed").unwrap_err();
+    assert_eq!(error.code, ProtocolErrorCode::NotFound);
+    archive("task-old").unwrap();
+}
+
+#[test]
+fn removing_a_project_waits_for_the_commit_that_is_running() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let root = "/tmp/openaide-unit-workspace/app";
+    store
+        .write_task(&task_record("task-existing", root))
+        .unwrap();
+    let projects = ConfiguredProjectRoots::default();
+    projects.enable_persistence(store.clone()).unwrap();
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(RecordingAgent::default()),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+
+    let commit = api.mutations.lock();
+    let remover = api.clone();
+    let removal = std::thread::spawn(move || {
+        let project_id = crate::projects::project_id_for_workspace(root);
+        remover.remove_project(&projects, &project_id).unwrap()
+    });
+    crate::test_sync::observe_absence();
+    assert!(!store.read_task("task-existing").unwrap().tombstoned);
+    drop(commit);
+
+    assert_eq!(removal.join().unwrap(), 1);
+    assert!(store.read_task("task-existing").unwrap().tombstoned);
 }
 
 #[test]
@@ -8738,6 +8827,12 @@ fn set_config_option_applies_to_running_task_live_session() {
         .snapshot()
         .into_iter()
         .filter(|entry| entry["fields"]["task_id"] == "task-config-diagnostics")
+        .filter(|entry| {
+            entry["event"]
+                .as_str()
+                .unwrap()
+                .starts_with("task_config_option_")
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         config_events
@@ -9622,7 +9717,7 @@ fn corrupt_chat_snapshot(state_root: &std::path::Path, task_id: &str) {
     let path = state_root
         .join("task-store-v1/tasks")
         .join(task_id)
-        .join("chat.snapshot");
+        .join("chat.log");
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -9764,6 +9859,7 @@ struct RecordingAgent {
     filter_listed_sessions_by_cwd: bool,
     listed_sessions: Mutex<Vec<AgentListedSession>>,
     replayed_messages: Mutex<Vec<NormalizedMessage>>,
+    replayed_subagents: Mutex<Vec<crate::agent::events::AgentReplayedSubagentEvent>>,
     fail_start: bool,
     fail_attach: bool,
     fail_close: bool,
@@ -10105,7 +10201,7 @@ impl AgentRuntime for RecordingAgent {
         Ok(AgentLoadedSession {
             session,
             replayed_messages: self.replayed_messages.lock().unwrap().clone(),
-            replayed_subagents: Vec::new(),
+            replayed_subagents: self.replayed_subagents.lock().unwrap().clone(),
         })
     }
 
@@ -10705,6 +10801,21 @@ impl AgentRuntime for ConfigMutatingStartAgent {
     ) -> Result<crate::agent::AgentPromptOutcome, RuntimeError> {
         Ok(crate::agent::AgentPromptOutcome::EndTurn)
     }
+}
+
+/// Publishes what a Tasks view's history limit would, then asks discovery to reach it.
+fn request_discovery(api: &TaskProductApi, project_id: &str, target: usize) {
+    api.native_session_catalog()
+        .discovery()
+        .replace_demand([(project_id.to_string(), target)].into());
+    api.request_native_session_discovery_deepening(project_id);
+}
+
+fn project_is_loading(api: &TaskProductApi, project_id: &str) -> bool {
+    api.native_session_catalog()
+        .discovery()
+        .project(project_id)
+        .loading
 }
 
 fn wait_until(condition: impl Fn() -> bool) {
