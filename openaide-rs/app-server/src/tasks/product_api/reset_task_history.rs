@@ -9,13 +9,13 @@ use super::{protocol_error_from_runtime, TaskProductApi};
 
 impl TaskProductApi {
     /// Settles runtime ownership before removing only OpenAIDE's local Task data. Settling waits
-    /// for Agents and holds nothing shared meanwhile, so what began since is settled after the
-    /// removal.
+    /// for Agents and holds nothing shared meanwhile, so what the removed Tasks began since is
+    /// settled after the removal. A Task created after it is left alone.
     pub(super) fn reset_local_task_history(&self) -> Result<(), ProtocolError> {
         let started_at = std::time::Instant::now();
         crate::logging::info("task_history_reset_started", serde_json::json!({}));
         self.turn_runner
-            .settle_for_task_history_reset()
+            .settle_for_task_history_reset(|_| true)
             .map_err(protocol_error_from_runtime)?;
         let settled = self.store.task_journal().list_task_records();
         let mut closed = HashSet::new();
@@ -27,13 +27,19 @@ impl TaskProductApi {
         }
 
         let removed = self.remove_local_task_history()?;
-        self.turn_acceptance.clear();
-        self.history_sync.clear_task_state();
+        for task in &removed {
+            self.turn_acceptance.retire_for_idle_task(&task.task_id);
+            self.history_sync.clear_task_state(&task.task_id);
+        }
+        let removed_ids = removed
+            .iter()
+            .map(|task| task.task_id.as_str())
+            .collect::<HashSet<_>>();
         let late_sessions = removed
             .iter()
             .filter_map(session_key)
             .filter(|session| !closed.contains(session));
-        self.settle_after_removal(late_sessions);
+        self.settle_after_removal(&removed_ids, late_sessions);
         crate::logging::info(
             "task_history_reset_completed",
             serde_json::json!({
@@ -61,8 +67,15 @@ impl TaskProductApi {
     }
 
     /// The history is already gone, so a Turn or session that is hard to stop fails nothing.
-    fn settle_after_removal(&self, sessions: impl Iterator<Item = AgentSessionKey>) {
-        let settled = self.turn_runner.settle_for_task_history_reset().is_ok();
+    fn settle_after_removal(
+        &self,
+        removed: &HashSet<&str>,
+        sessions: impl Iterator<Item = AgentSessionKey>,
+    ) {
+        let settled = self
+            .turn_runner
+            .settle_for_task_history_reset(|task_id| removed.contains(task_id))
+            .is_ok();
         let (mut session_count, mut failed_count) = (0, 0);
         for session in sessions {
             session_count += 1;

@@ -96,6 +96,38 @@ fn disabling_an_agent_with_a_running_task_requires_confirmation() {
 }
 
 #[test]
+fn agents_disabled_at_once_all_stay_disabled() {
+    let catalog_store = test_catalog_store();
+    let api = AgentProductApi::new(
+        AgentRegistry::default_built_ins(),
+        catalog_store.clone(),
+        Arc::new(ShutdownRecordingAgent(Default::default())),
+        AgentStatusCache::default(),
+    );
+    let agents = ["codex", "claude-code", "opencode"];
+    let start = std::sync::Barrier::new(agents.len());
+
+    std::thread::scope(|scope| {
+        for agent_id in agents {
+            let (api, start) = (&api, &start);
+            scope.spawn(move || {
+                start.wait();
+                api.set_enabled(AgentSetEnabledParams {
+                    agent_id: AgentId::from(agent_id),
+                    enabled: false,
+                    confirmation: AgentActiveWorkConfirmation::default(),
+                })
+                .unwrap();
+            });
+        }
+    });
+
+    for registry in [api.registry.current(), catalog_store.registry().unwrap()] {
+        assert!(agents.iter().all(|agent| registry.require(agent).is_err()));
+    }
+}
+
+#[test]
 fn saving_a_custom_agent_as_unavailable_stops_its_process_and_requires_confirmation() {
     let catalog_store = test_catalog_store();
     let shutdowns = Arc::new(Mutex::new(Vec::new()));

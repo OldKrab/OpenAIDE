@@ -76,6 +76,7 @@ fn a_request_that_may_wait_leaves_the_protocol_lock() {
     };
     let mutation = json!({ "taskId": "task-1", "clientMutationId": "mutation-1" });
     let session = json!({ "agentId": "codex", "nativeSessionId": "session-1" });
+    let message = json!({ "text": "Hello", "attachments": [] });
     let target = json!({ "kind": "task", "taskId": "task-1" });
     let cases = [
         ("state/subscribe", json!({ "scope": target })),
@@ -85,6 +86,60 @@ fn a_request_that_may_wait_leaves_the_protocol_lock() {
                 &mutation,
                 json!({ "configId": "model", "value": { "type": "id", "value": "fast" } }),
             ),
+        ),
+        ("task/open", json!({ "taskId": "task-1" })),
+        ("task/markRead", mutation.clone()),
+        (
+            "task/chatPage",
+            json!({ "taskId": "task-1", "beforeCursor": "message-1", "limit": 10 }),
+        ),
+        (
+            "task/composerHistory",
+            json!({ "scope": { "kind": "task", "taskId": "task-1" } }),
+        ),
+        (
+            "task/acquire",
+            json!({ "projectId": "project", "agentId": "codex" }),
+        ),
+        (
+            "task/acquireInWorktree",
+            json!({ "projectId": "project", "agentId": "codex", "worktreeId": "worktree" }),
+        ),
+        ("task/send", with(&mutation, json!({ "message": message }))),
+        (
+            "task/queueAppend",
+            with(&mutation, json!({ "message": message })),
+        ),
+        (
+            "task/queueTake",
+            with(
+                &mutation,
+                json!({ "queuedMessageId": "q", "queueRevision": 1 }),
+            ),
+        ),
+        (
+            "task/queueMove",
+            with(
+                &mutation,
+                json!({ "queuedMessageId": "q", "queueRevision": 1, "targetIndex": 0 }),
+            ),
+        ),
+        (
+            "task/archiveOlder",
+            json!({ "cutoff": target, "preview": true }),
+        ),
+        ("support/recoverStuckSessions", json!({})),
+        (
+            "agent/authenticate",
+            json!({ "agentId": "codex", "methodId": "browser" }),
+        ),
+        (
+            "agent/updateCustomMetadata",
+            json!({ "agentId": "custom", "label": "Agent", "icon": "bot", "enabled": true }),
+        ),
+        (
+            "agent/listSessions",
+            json!({ "agentId": "codex", "projectId": "project" }),
         ),
         ("task/cancel", mutation.clone()),
         ("task/archive", mutation.clone()),

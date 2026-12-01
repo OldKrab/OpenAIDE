@@ -112,7 +112,10 @@ impl RpcGateway {
         if let Err(error) = self.project_context_from_snapshot(&params.project_id) {
             return self.error(connection_id, id, meta, error);
         }
-        let removed_task_count = match self.project_roots.remove_project(&params.project_id) {
+        let removed_task_count = match self
+            .task_history
+            .remove_project(&self.project_roots, &params.project_id)
+        {
             Ok(count) => count,
             Err(error) => return self.error(connection_id, id, meta, error),
         };

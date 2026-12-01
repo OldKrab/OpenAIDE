@@ -8213,6 +8213,113 @@ fn reset_task_history_settles_active_work_and_closes_without_deleting_native_ses
 }
 
 #[test]
+fn a_task_history_reset_settles_only_the_tasks_it_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    for task_id in ["task-removed", "task-created-since"] {
+        let task = task_record(task_id, "/tmp/openaide-unit-workspace/app");
+        store.write_task(&task).unwrap();
+    }
+    let agent = Arc::new(RecordingAgent {
+        block_prompt: true,
+        ..RecordingAgent::default()
+    });
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        agent.clone(),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    api.send(send_params("task-removed", "hello")).unwrap();
+    api.send(send_params("task-created-since", "hello"))
+        .unwrap();
+    wait_until(|| agent.prompts.load(Ordering::SeqCst) == 2);
+
+    api.turn_runner
+        .settle_for_task_history_reset(|task_id| task_id == "task-removed")
+        .unwrap();
+
+    let running = api.turn_runner.active_turns();
+    assert_eq!(running.len(), 1);
+    assert!(running
+        .iter()
+        .all(|(task_id, _)| task_id == "task-created-since"));
+    api.turn_runner
+        .settle_for_task_history_reset(|_| true)
+        .unwrap();
+}
+
+#[test]
+fn bulk_archive_leaves_a_task_that_changed_while_it_waited() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let cutoff = crate::time::activity_millis("2026-01-03T00:00:00.000Z").unwrap();
+    let mut used = task_record("task-used", "/tmp/openaide-unit-workspace/app");
+    used.last_activity = "2026-01-04T00:00:00.000Z".to_string();
+    let mut archived = task_record("task-archived", "/tmp/openaide-unit-workspace/app");
+    archived.last_activity = "2026-01-01T00:00:00.000Z".to_string();
+    archived.lifecycle = TaskLifecycle::Archived;
+    let mut old = task_record("task-old", "/tmp/openaide-unit-workspace/app");
+    old.last_activity = "2026-01-01T00:00:00.000Z".to_string();
+    for task in [&used, &archived, &old] {
+        store.write_task(task).unwrap();
+    }
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(RecordingAgent::default()),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+    let client = ClientInstanceId::from("client-a");
+    let archive = |task_id: &str| api.archive_older_task(&client, &TaskId::from(task_id), cutoff);
+
+    for task_id in ["task-used", "task-archived"] {
+        let error = archive(task_id).unwrap_err();
+        assert_eq!(error.code, ProtocolErrorCode::Conflict, "{task_id}");
+    }
+    let error = archive("task-removed").unwrap_err();
+    assert_eq!(error.code, ProtocolErrorCode::NotFound);
+    archive("task-old").unwrap();
+}
+
+#[test]
+fn removing_a_project_waits_for_the_commit_that_is_running() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let root = "/tmp/openaide-unit-workspace/app";
+    store
+        .write_task(&task_record("task-existing", root))
+        .unwrap();
+    let projects = ConfiguredProjectRoots::default();
+    projects.enable_persistence(store.clone()).unwrap();
+    let api = TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(RecordingAgent::default()),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+
+    let commit = api.mutations.lock();
+    let remover = api.clone();
+    let removal = std::thread::spawn(move || {
+        let project_id = crate::projects::project_id_for_workspace(root);
+        remover.remove_project(&projects, &project_id).unwrap()
+    });
+    crate::test_sync::observe_absence();
+    assert!(!store.read_task("task-existing").unwrap().tombstoned);
+    drop(commit);
+
+    assert_eq!(removal.join().unwrap(), 1);
+    assert!(store.read_task("task-existing").unwrap().tombstoned);
+}
+
+#[test]
 fn support_recovery_retires_an_accepted_turn_still_starting_its_session() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();

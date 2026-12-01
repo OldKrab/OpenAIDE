@@ -1,4 +1,5 @@
 use std::env;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
@@ -43,6 +44,8 @@ pub struct ProtocolEdgeStdioDispatcher {
     attachment_runtime: crate::attachment_runtime::AttachmentRuntime,
     connection_id: ConnectionId,
     next_tick: u64,
+    /// Set while a line is handled. The lines behind it, heartbeats among them, are unread.
+    busy: Arc<AtomicBool>,
     concurrent_reads: crate::protocol_edge::concurrent_reads::ConcurrentReads,
     worktree_updates: Option<WorktreeUpdateReceiver>,
     agent_status_updates: Option<AgentStatusUpdateReceiver>,
@@ -183,6 +186,7 @@ impl ProtocolEdgeStdioDispatcher {
             // The published local-HTTP endpoint expires clients using wall-clock
             // milliseconds, so stdio activity must use the same time domain.
             next_tick: AppServerTime::now().0,
+            busy: Default::default(),
             concurrent_reads: Default::default(),
             worktree_updates: Some(output.worktree_updates),
             agent_status_updates: Some(output.agent_status_updates),
@@ -231,6 +235,7 @@ impl ProtocolEdgeStdioDispatcher {
         StdioOutbound {
             gateway: self.gateway.clone(),
             connection_id: self.connection_id.clone(),
+            busy: self.busy.clone(),
         }
     }
 
@@ -248,9 +253,11 @@ impl ProtocolEdgeStdioDispatcher {
             Value::Array(values) => values,
             value => vec![value],
         };
+        self.busy.store(true, Ordering::SeqCst);
         for value in values {
             self.dispatch_value(value);
         }
+        self.busy.store(false, Ordering::SeqCst);
     }
 
     /// Claims `line` when it is one read-only request that may run beside the ordered
@@ -349,6 +356,7 @@ impl ConcurrentRead {
 pub struct StdioOutbound {
     gateway: SharedRpcGateway,
     connection_id: ConnectionId,
+    busy: Arc<AtomicBool>,
 }
 
 impl StdioOutbound {
@@ -365,10 +373,16 @@ impl StdioOutbound {
             })
     }
 
-    /// Queues the server requests the stdio client can now answer, then flushes.
+    /// Queues the server requests the stdio client can now answer, then flushes. While one of
+    /// the client's lines is handled it can't be heard, so it isn't silent and stays live.
     pub fn flush_with_server_requests<R>(&self, write: impl FnOnce(Vec<String>) -> R) -> R {
-        self.gateway
-            .queue_deliverable_server_requests(&self.connection_id, AppServerTime::now());
+        let now = AppServerTime::now();
+        if self.busy.load(Ordering::SeqCst) {
+            self.gateway.observe_link_activity(&self.connection_id, now);
+        } else {
+            self.gateway
+                .queue_deliverable_server_requests(&self.connection_id, now);
+        }
         self.flush(write)
     }
 

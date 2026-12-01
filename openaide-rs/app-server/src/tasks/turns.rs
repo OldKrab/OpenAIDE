@@ -691,20 +691,24 @@ impl TurnRunner {
         if let Err(error) = self.agent.shutdown() {
             first_error.get_or_insert(error);
         }
-        if let Err(error) = self.wait_for_active_turns_to_exit() {
+        if let Err(error) = self.wait_for_active_turns_to_exit(|_| true) {
             first_error.get_or_insert(error);
         }
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Settles every active turn without shutting down the reusable Agent runtime.
-    pub(crate) fn settle_for_task_history_reset(&self) -> Result<(), RuntimeError> {
+    /// Settles the active turns of these Tasks without shutting down the reusable Agent runtime.
+    pub(crate) fn settle_for_task_history_reset(
+        &self,
+        settles: impl Fn(&str) -> bool,
+    ) -> Result<(), RuntimeError> {
         let active_turns = self
             .active_turns
             .turns
             .lock()
             .expect("active turn registry poisoned")
             .iter()
+            .filter(|(_, active)| settles(&active.task_id))
             .map(|(turn_id, active)| (turn_id.clone(), active.clone()))
             .collect::<Vec<_>>();
         for (_, active) in &active_turns {
@@ -716,7 +720,7 @@ impl TurnRunner {
                 first_error.get_or_insert(error);
             }
         }
-        if let Err(error) = self.wait_for_active_turns_to_exit() {
+        if let Err(error) = self.wait_for_active_turns_to_exit(settles) {
             first_error.get_or_insert(error);
         }
         first_error.map_or(Ok(()), Err)
@@ -767,14 +771,20 @@ impl TurnRunner {
         TaskTransitions::new(self.mutations.clone(), self.server_requests.clone())
     }
 
-    fn wait_for_active_turns_to_exit(&self) -> Result<(), RuntimeError> {
+    fn wait_for_active_turns_to_exit(
+        &self,
+        awaits: impl Fn(&str) -> bool,
+    ) -> Result<(), RuntimeError> {
+        let running = |turns: &HashMap<String, ActiveTurn>| {
+            turns.values().any(|active| awaits(&active.task_id))
+        };
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut active_turns = self
             .active_turns
             .turns
             .lock()
             .expect("active turn registry poisoned");
-        while !active_turns.is_empty() {
+        while running(&active_turns) {
             let now = Instant::now();
             if now >= deadline {
                 return Err(RuntimeError::Internal(
@@ -787,7 +797,7 @@ impl TurnRunner {
                 .wait_timeout(active_turns, deadline.saturating_duration_since(now))
                 .expect("active turn registry wait poisoned");
             active_turns = next;
-            if timeout.timed_out() && !active_turns.is_empty() {
+            if timeout.timed_out() && running(&active_turns) {
                 return Err(RuntimeError::Internal(
                     "timed out waiting for active turns to stop during shutdown".to_string(),
                 ));

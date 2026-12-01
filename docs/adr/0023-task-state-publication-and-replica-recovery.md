@@ -28,7 +28,7 @@ Command normalization preserves all supported command-input information rather t
 
 ## Native Session Catalog
 
-_Superseded in part by [ADR-0086](0086-state-sync-global-state-navigation-views-and-entity-subscriptions.md): discovery depth is a count target derived from the current Navigation views, `taskNavigation/loadMore` and depth high-water marks are removed, and the trusted-descending cutoff below, which was never implemented, no longer applies. Catalog pages only mark their Project changed._
+_Superseded in part by [ADR-0086](0086-state-sync-global-state-navigation-views-and-entity-subscriptions.md): discovery depth is a count target derived from the current Navigation views, `taskNavigation/loadMore` and depth high-water marks are removed, and the trusted-descending cutoff below, which was never implemented, no longer applies. Catalog pages hand Navigation the sessions they found._
 
 `NativeSessionCatalog` is the only owner of ACP `session/list`. It durably stores successful observations by Agent identity and Native Session identity, with Project and canonical Task Workspace context. The Task Navigation snapshot merges those observations with durable Tasks into one activity-sorted list and excludes sessions already bound to a Task.
 

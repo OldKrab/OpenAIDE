@@ -177,6 +177,26 @@ fn initialize_succeeds_through_protocol_edge_stdio() {
 }
 
 #[test]
+fn a_stdio_client_stays_live_while_its_own_request_is_handled() {
+    let (_temp, mut dispatcher) = dispatcher();
+    dispatcher.handle_line(&init_request("1", "client-1"));
+    let gateway = dispatcher.shared_gateway();
+    let liveness_ends = AppServerTime(AppServerTime::now().0 + 30_001);
+    let expired_by_silence = |busy: bool| {
+        dispatcher.busy.store(busy, Ordering::SeqCst);
+        gateway.observe_link_activity(&dispatcher.connection_id, AppServerTime(1));
+        dispatcher
+            .outbound()
+            .flush_with_server_requests(|lines| lines);
+        gateway.expire_inactive_clients(AppServerTime(liveness_ends.0 - 2_000));
+        !gateway.connection_is_initialized(&dispatcher.connection_id)
+    };
+
+    assert!(!expired_by_silence(true));
+    assert!(expired_by_silence(false));
+}
+
+#[test]
 fn real_time_liveness_poll_does_not_detach_an_active_stdio_client() {
     let (_temp, mut dispatcher) = dispatcher();
     dispatcher.handle_line(&init_request("1", "client-1"));

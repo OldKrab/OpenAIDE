@@ -38,6 +38,7 @@ pub(crate) struct AgentProductApi {
     statuses: AgentStatusCache,
     store: crate::storage::Store,
     auth_provenance: AgentAuthProvenanceStore,
+    catalog_changes: Arc<std::sync::Mutex<()>>,
 }
 
 pub(crate) trait AgentProbeWorkflow: Send + Sync {
@@ -132,6 +133,7 @@ impl AgentProductApi {
             statuses,
             store,
             auth_provenance,
+            catalog_changes: Default::default(),
         }
     }
 

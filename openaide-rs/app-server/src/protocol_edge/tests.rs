@@ -4390,6 +4390,14 @@ impl TaskOpenWorkflow for RejectingTaskOpen {
 struct FixedTaskHistory;
 
 impl TaskHistoryWorkflow for FixedTaskHistory {
+    fn remove_project(
+        &self,
+        projects: &ConfiguredProjectRoots,
+        project_id: &openaide_app_server_protocol::ids::ProjectId,
+    ) -> Result<u64, openaide_app_server_protocol::errors::ProtocolError> {
+        projects.remove_project(project_id)
+    }
+
     fn composer_history_for_client(
         &self,
         _client_instance_id: &ClientInstanceId,
@@ -4465,6 +4473,14 @@ impl TaskSetConfigOptionWorkflow for FixedTaskSetConfigOption {
 struct RejectingTaskHistory;
 
 impl TaskHistoryWorkflow for RejectingTaskHistory {
+    fn remove_project(
+        &self,
+        projects: &ConfiguredProjectRoots,
+        project_id: &openaide_app_server_protocol::ids::ProjectId,
+    ) -> Result<u64, openaide_app_server_protocol::errors::ProtocolError> {
+        projects.remove_project(project_id)
+    }
+
     fn composer_history_for_client(
         &self,
         _client_instance_id: &ClientInstanceId,

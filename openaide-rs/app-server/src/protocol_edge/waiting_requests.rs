@@ -30,6 +30,7 @@ impl RpcGateway {
         self.waiting_relay_request(request, params)
     }
 
+    /// The requests that read files or a whole Chat.
     fn waiting_read(&mut self, request: Request, params: Value) -> Claim {
         Claim::Break(match request.method.as_str() {
             STATE_SUBSCRIBE => self.handle_subscribe(request, params),
@@ -42,6 +43,32 @@ impl RpcGateway {
                 self.handle_file_viewer_read(request, params)
             }
             TASK_IMAGE => self.handle_task_image(request, params),
+            TASK_OPEN => {
+                let open = self.task_open.clone();
+                self.outside(request, params, move |client, params| {
+                    open.open_for_client(client, params)
+                        .map(|()| TaskOpenResult {})
+                })
+            }
+            TASK_MARK_READ => {
+                let open = self.task_open.clone();
+                self.outside(request, params, move |client, params| {
+                    open.mark_read_for_client(client, params)
+                        .map(|()| TaskMarkReadResult {})
+                })
+            }
+            TASK_CHAT_PAGE => {
+                let history = self.task_history.clone();
+                self.outside(request, params, move |client, params| {
+                    history.chat_page_for_client(client, params)
+                })
+            }
+            TASK_COMPOSER_HISTORY => {
+                let history = self.task_history.clone();
+                self.outside(request, params, move |client, params| {
+                    history.composer_history_for_client(client, params)
+                })
+            }
             TASK_NAVIGATION_SEARCH => {
                 let search = self.navigation_search.clone();
                 self.outside(request, params, move |_, params| search.search(params))
@@ -105,6 +132,19 @@ impl RpcGateway {
                         .resolve_config_preferences_for_client(client, params)
                         .map(|task| TaskResolveConfigPreferencesResult { task })
                 })
+            }
+            TASK_ACQUIRE => {
+                let acquire = self.task_acquire.clone();
+                self.outside_then(
+                    request,
+                    params,
+                    move |client, params| {
+                        acquire
+                            .acquire_for_client(client, params)
+                            .map(|task| TaskAcquireResult { task })
+                    },
+                    |gateway, client, _| gateway.release_if_gone(client),
+                )
             }
             TASK_ACQUIRE_IN_WORKTREE => {
                 let acquire = self.task_acquire.clone();

@@ -16,9 +16,8 @@ use openaide_app_server_protocol::methods::{
     PROJECT_REFRESH, PROJECT_REMOVE, PROJECT_RENAME, SETTINGS_GET_AGENT_DETAILS,
     SETTINGS_GET_MCP_SERVERS, SETTINGS_GET_PREFERENCES, SETTINGS_GET_RUNTIME, SETTINGS_GET_SKILLS,
     SETTINGS_GET_SKILL_DETAILS, SETTINGS_UPDATE_NEW_TASK_DEFAULTS, SETTINGS_UPDATE_PREFERENCES,
-    SETTINGS_UPDATE_RUNTIME, SHELL_RESOLVE_FILE_REVEAL, STATE_UNSUBSCRIBE, TASK_ACQUIRE,
-    TASK_ATTENTION_WAIT, TASK_CHAT_PAGE, TASK_CLOSE_PLAN, TASK_COMPOSER_HISTORY, TASK_LIST,
-    TASK_MARK_READ, TASK_NAVIGATION_REFRESH, TASK_OPEN, TASK_RESTORE, TASK_SEARCH_FILES,
+    SETTINGS_UPDATE_RUNTIME, SHELL_RESOLVE_FILE_REVEAL, STATE_UNSUBSCRIBE, TASK_ATTENTION_WAIT,
+    TASK_CLOSE_PLAN, TASK_LIST, TASK_NAVIGATION_REFRESH, TASK_RESTORE, TASK_SEARCH_FILES,
     TASK_SET_PERMISSION_POLICY, TASK_SET_PINNED, TASK_SET_TITLE, TASK_TOOL_IMAGE_PREVIEW,
     WORKSPACE_CREATE_DIRECTORY, WORKSPACE_LIST_DIRECTORY, WORKSPACE_LIST_ROOTS,
 };
@@ -269,17 +268,12 @@ impl RpcGateway {
             PROJECT_RENAME => self.handle_project_rename(connection_id, id, params, meta),
             PROJECT_REMOVE => self.handle_project_remove(connection_id, id, params, meta),
             PROJECT_REFRESH => self.handle_project_refresh(connection_id, id, params, meta),
-            TASK_ACQUIRE => self.handle_task_acquire(connection_id, id, params, meta, now),
             TASK_SEARCH_FILES => self.handle_task_search_files(connection_id, id, params, meta),
             openaide_app_server_protocol::methods::TASK_STOP_BACKGROUND_COMMAND => {
                 self.handle_task_stop_background_command(connection_id, id, params, meta)
             }
             openaide_app_server_protocol::methods::TASK_STOP_SUBAGENT => {
                 self.handle_task_stop_subagent(connection_id, id, params, meta)
-            }
-            TASK_CHAT_PAGE => self.handle_task_chat_page(connection_id, id, params, meta),
-            TASK_COMPOSER_HISTORY => {
-                self.handle_task_composer_history(connection_id, id, params, meta)
             }
             TASK_SET_PERMISSION_POLICY => {
                 self.handle_task_set_permission_policy(connection_id, id, params, meta)
@@ -294,8 +288,6 @@ impl RpcGateway {
             TASK_RESTORE => self.handle_task_restore(connection_id, id, params, meta),
             TASK_LIST => self.handle_task_list(connection_id, id, params, meta),
             TASK_ATTENTION_WAIT => self.handle_task_attention_wait(connection_id, id, params, meta),
-            TASK_OPEN => self.handle_task_open(connection_id, id, params, meta),
-            TASK_MARK_READ => self.handle_task_mark_read(connection_id, id, params, meta, now),
             _ => self.error(
                 connection_id,
                 id,

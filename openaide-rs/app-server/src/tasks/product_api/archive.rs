@@ -1,4 +1,4 @@
-use openaide_app_server_protocol::errors::ProtocolError;
+use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
 use openaide_app_server_protocol::ids::{AgentId, ClientInstanceId, ProjectId, TaskId};
 use openaide_app_server_protocol::snapshot::NativeSessionReference;
 use openaide_app_server_protocol::task::{
@@ -52,7 +52,7 @@ impl TaskProductApi {
                 );
                 let entry = self.native_catalog.entry(&reference).ok_or_else(|| {
                     openaide_app_server_protocol::errors::ProtocolError {
-                        code: openaide_app_server_protocol::errors::ProtocolErrorCode::NotFound,
+                        code: ProtocolErrorCode::NotFound,
                         message: "The cutoff Native Session was not found".to_string(),
                         recoverable: false,
                         target: None,
@@ -213,11 +213,15 @@ impl TaskProductApi {
         drop(native_mutation);
         if !preview {
             for task_id in eligible_task_ids.clone() {
-                match self.archive_older_task(client_instance_id, &task_id) {
+                match self.archive_older_task(client_instance_id, &task_id, cutoff_activity) {
                     Ok(()) => archived_task_ids.push(task_id),
+                    // Removed, archived or used by somebody else meanwhile. The Tasks already
+                    // archived have to be reported, so this one ends nothing.
                     Err(error)
-                        if error.code
-                            == openaide_app_server_protocol::errors::ProtocolErrorCode::Conflict =>
+                        if matches!(
+                            error.code,
+                            ProtocolErrorCode::Conflict | ProtocolErrorCode::NotFound
+                        ) =>
                     {
                         protected.push(TaskArchiveOlderProtectedTask {
                             task_id,
@@ -251,14 +255,18 @@ impl TaskProductApi {
         Ok(result)
     }
 
-    fn archive_older_task(
+    pub(super) fn archive_older_task(
         &self,
         client_instance_id: &ClientInstanceId,
         task_id: &TaskId,
+        cutoff_activity: i128,
     ) -> Result<(), ProtocolError> {
         self.session_operations.serialize(task_id.as_str(), || {
             let task = self.read_task_for_client(task_id.as_str(), client_instance_id)?;
-            if self.bulk_archive_protection(&task).is_some() {
+            let still_older = matches!(task.lifecycle, TaskLifecycle::Open)
+                && crate::time::activity_millis(&task.last_activity)
+                    .is_some_and(|activity| activity < cutoff_activity);
+            if !still_older || self.bulk_archive_protection(&task).is_some() {
                 return Err(conflict_error(
                     "The Task changed and is no longer archived in bulk",
                 ));

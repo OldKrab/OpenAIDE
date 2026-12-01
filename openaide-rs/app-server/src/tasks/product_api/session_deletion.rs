@@ -28,7 +28,7 @@ impl TaskProductApi {
     ) -> Result<(), ProtocolError> {
         if self.turn_acceptance.session_deletion_unresolved(reference) {
             return Err(conflict_error(
-                "Session deletion outcome is unknown. Retry Delete before starting more work.",
+                "The session is being deleted, or its deletion outcome is unknown. Retry Delete before starting more work.",
             ));
         }
         Ok(())
@@ -128,6 +128,13 @@ impl TaskProductApi {
         }
         let _adoption = self.lock_native_adoption()?;
         self.remove_local_native_session(&target.reference, target.task.as_ref())
+            .or_else(|error| match error {
+                // The Task went while the Agent deleted, so only the session is left to remove.
+                RuntimeError::TaskNotFound(_) => {
+                    self.remove_local_native_session(&target.reference, None)
+                }
+                error => Err(error),
+            })
             .map_err(protocol_error_from_runtime)?;
         Ok(NativeSessionDeleteResult::Deleted {
             reference: NativeSessionReference {

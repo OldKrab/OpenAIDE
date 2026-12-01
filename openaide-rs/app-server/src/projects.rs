@@ -173,6 +173,7 @@ impl ConfiguredProjectRoots {
         Ok(renamed)
     }
 
+    /// The caller holds the Task lock, since this writes the Project's Tasks.
     pub fn remove_project(&self, project_id: &ProjectId) -> Result<u64, ProtocolError> {
         let removed_task_count = self.tombstone_project_tasks(project_id)?;
         let mut state = self

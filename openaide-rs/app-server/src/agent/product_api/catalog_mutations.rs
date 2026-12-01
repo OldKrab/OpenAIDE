@@ -8,11 +8,14 @@ use openaide_app_server_protocol::agent::{
 };
 use openaide_app_server_protocol::errors::{ProtocolError, ProtocolErrorCode};
 
-use crate::agent::registry::AgentCatalogRecord;
+use crate::agent::catalog_store::AgentCatalogStore;
+use crate::agent::registry::{AgentCatalogRecord, AgentRegistry};
 use crate::agent_identity::{
     generated_custom_agent_id, normalized_existing_custom_agent_id, normalized_icon,
     normalized_label, valid_env_name, AgentIdentityValidationError,
 };
+
+use crate::protocol::errors::RuntimeError;
 
 use super::{protocol_error_from_runtime, AgentProductApi};
 
@@ -51,11 +54,7 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
         let agent_id = requested_or_generated_custom_agent_id(params.agent_id.clone(), "agentId")?;
         ensure_custom_id_available(self, &agent_id, "agentId")?;
         let record = custom_catalog_record(agent_id.as_str(), CustomLaunchParams::Create(params))?;
-        let registry = self
-            .catalog_store
-            .save_custom(record)
-            .map_err(protocol_error_from_runtime)?;
-        self.registry.replace(registry);
+        self.change_catalog(|catalog| catalog.save_custom(record))?;
         self.statuses.clear(agent_id.as_str());
         Ok(AgentCreateCustomResult {
             agent_id,
@@ -78,16 +77,14 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
                 params.confirmation.accepted_active_work_interruption,
             )?;
         }
-        let registry = self
-            .catalog_store
-            .update_custom_metadata(
+        self.change_catalog(|catalog| {
+            catalog.update_custom_metadata(
                 agent_id.as_str(),
                 label,
                 normalized_icon(params.icon),
                 params.enabled,
             )
-            .map_err(protocol_error_from_runtime)?;
-        self.registry.replace(registry);
+        })?;
         self.statuses.clear(agent_id.as_str());
         if !params.enabled {
             self.retire_agent_process(agent_id.as_str(), "agent/updateCustomMetadata");
@@ -122,11 +119,7 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
         ensure_custom_id_available(self, &new_agent_id, "targetAgentId")?;
         let record =
             custom_catalog_record(new_agent_id.as_str(), CustomLaunchParams::Replace(params))?;
-        let registry = self
-            .catalog_store
-            .replace_custom(old_agent_id.as_str(), record)
-            .map_err(protocol_error_from_runtime)?;
-        self.registry.replace(registry);
+        self.change_catalog(|catalog| catalog.replace_custom(old_agent_id.as_str(), record))?;
         let removed_cached_status = self.statuses.clear(old_agent_id.as_str());
         self.statuses.clear(new_agent_id.as_str());
         Ok(AgentReplaceCustomResult {
@@ -154,11 +147,7 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
             &removed_secret_env,
             "expectedSecretEnv",
         )?;
-        let registry = self
-            .catalog_store
-            .delete_custom(agent_id.as_str())
-            .map_err(protocol_error_from_runtime)?;
-        self.registry.replace(registry);
+        self.change_catalog(|catalog| catalog.delete_custom(agent_id.as_str()))?;
         self.statuses.clear(agent_id.as_str());
         Ok(AgentDeleteCustomResult {
             agent_id,
@@ -178,11 +167,7 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
                 params.confirmation.accepted_active_work_interruption,
             )?;
         }
-        let registry = self
-            .catalog_store
-            .set_enabled(agent_id.as_str(), params.enabled)
-            .map_err(protocol_error_from_runtime)?;
-        self.registry.replace(registry);
+        self.change_catalog(|catalog| catalog.set_enabled(agent_id.as_str(), params.enabled))?;
         self.statuses.clear(agent_id.as_str());
         if !params.enabled {
             self.retire_agent_process(agent_id.as_str(), "agent/setEnabled");
@@ -194,6 +179,21 @@ impl AgentCatalogMutationWorkflow for AgentProductApi {
 }
 
 impl AgentProductApi {
+    /// One change at a time from reading the catalog to replacing the registry: these requests
+    /// run beside each other, and the one that saves last would drop the other's change.
+    fn change_catalog(
+        &self,
+        change: impl FnOnce(&AgentCatalogStore) -> Result<AgentRegistry, RuntimeError>,
+    ) -> Result<(), ProtocolError> {
+        let _changing = self
+            .catalog_changes
+            .lock()
+            .expect("Agent catalog change lock poisoned");
+        let registry = change(&self.catalog_store).map_err(protocol_error_from_runtime)?;
+        self.registry.replace(registry);
+        Ok(())
+    }
+
     /// Disabling stops the Agent process, so it interrupts the Agent's running Tasks.
     /// Only the App Server knows that set; the Frontend asks for the acknowledgement.
     /// An Agent that is already disabled has no process to stop, so repeating the change
@@ -220,6 +220,10 @@ impl AgentProductApi {
     /// Retires the process so re-enabling probes a new one instead of adopting this one.
     /// Disabling is already durable, so a failed stop must not become an RPC error.
     fn retire_agent_process(&self, agent_id: &str, operation: &'static str) {
+        // Another client may have enabled the Agent again since.
+        if self.registry.require(agent_id).is_ok() {
+            return;
+        }
         // Authenticate holds the per-Agent process lock for the whole device-code flow.
         // Interrupt it first (that path deliberately skips the lock) so retirement cannot
         // wait behind a sign-in the user just disabled the Agent out of.

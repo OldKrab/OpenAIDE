@@ -31,7 +31,7 @@ use super::{
 };
 
 /// A client request waiting this long for the protocol lock is user-visible latency:
-/// every request and publication on this gateway is serialized behind one mutex.
+/// every request takes it, if only to be admitted and answered.
 const SLOW_LOCK_WAIT: Duration = Duration::from_millis(100);
 
 mod uploads;
