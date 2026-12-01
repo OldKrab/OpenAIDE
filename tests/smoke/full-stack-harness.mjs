@@ -61,11 +61,11 @@ export async function startFullStackHarness({ agentArgs = [], frontend = "web", 
       secretEnv: [],
       enabled: true,
     });
-    for (const agent of initialized.snapshot?.agents?.agents ?? []) {
+    for (const agent of initialized.snapshot.global.agents.agents) {
       await setup.request("agent/setEnabled", { agentId: agent.agentId, enabled: false });
     }
     if (agentArgs.includes("--active-writer")) {
-      const projectId = initialized.snapshot?.projects?.projects?.[0]?.projectId;
+      const projectId = initialized.snapshot.global.projects.projects[0]?.projectId;
       if (!projectId) throw new Error("Desktop Native Session smoke scenario requires a Project");
       await setup.request("agent/listSessions", {
         agentId: "custom.openaide-smoke-agent",
