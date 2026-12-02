@@ -353,9 +353,12 @@ System Back gives the shared UI first refusal: dismiss the top popup or drawer,
 return from a Settings section to its index, then return to the workspace. Closing
 Settings does not push another copy of the previous workspace into history. Android
 13+ uses the platform Back callback; older versions retain the Activity callback.
-The left-edge swipe accepts starts within 40 CSS pixels and leaves vertical scrolling
-and zooming to the browser. Touch handling is set on the actual scrolling surfaces,
-not only their parent shell. System-reserved edge gestures remain Android-owned.
+A rightward swipe that starts anywhere on the workspace opens navigation, because
+with gesture navigation Android keeps both screen edges for its own Back and never
+passes an edge swipe to the page. Swipes that start on dialogs, text fields, drag
+grips, opt-out pages such as the terminal, or content scrolled sideways stay with
+that content. Vertical scrolling and zooming stay with the browser. Touch handling
+is set on the actual scrolling surfaces, not only their parent shell.
 
 With a debug APK, run `node apps/android/scripts/check-navigation-device.mjs` after
 forwarding WebView DevTools to port 9222. It checks real Android Back presses, the

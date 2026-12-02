@@ -105,15 +105,17 @@ try {
   assert.equal(await evaluate(workspace, 'location.pathname'), '/new-task');
   console.log('PASS: ' + (rendererOnly ? 'Renderer Back' : 'Android Back') + ' goes from Settings section to index to workspace.');
 
-  for (const [startX,startY] of [[6,220],[20,360],[36,450],[6,500],[36,280]]) {
-    await swipe(startX,startY,210,startY+7);
-    await waitFor(() => drawerIs(true), 'Edge swipe did not open navigation');
+  // DevTools touches reach the renderer directly, so edge starts here bypass Android's Back zone;
+  // the mid-screen starts are the ones a real finger uses under gesture navigation.
+  for (const [startX,startY] of [[6,220],[36,450],[120,300],[160,420],[90,500]]) {
+    await swipe(startX,startY,startX+200,startY+7);
+    await waitFor(() => drawerIs(true), `Swipe from x=${startX} did not open navigation`);
     await back();
     await waitFor(() => drawerIs(false), 'Drawer did not close after swipe');
   }
   await swipe(20,400,24,230);
   assert.equal(await drawerIs(false), true);
-  console.log('PASS: Five edge swipes open the menu; vertical gestures do not.');
+  console.log('PASS: Rightward swipes from the edge and mid-screen open the menu; vertical gestures do not.');
 
   await workspace.call('Emulation.setDeviceMetricsOverride', {width:1100,height:800,deviceScaleFactor:1,mobile:false});
   await waitFor(() => evaluate(workspace, `getComputedStyle(document.querySelector('.mobile-workbench-bar')).display === 'none'`), 'Wide layout did not restore desktop navigation');
