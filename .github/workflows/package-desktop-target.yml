@@ -117,7 +117,6 @@ jobs:
           # Tauri otherwise omits Finder layout in CI, producing an unstyled DMG.
           TAURI_BUNDLER_DMG_IGNORE_CI: ${{ inputs.target == 'darwin-arm64' && 'true' || '' }}
           OPENAIDE_DESKTOP_UPDATE_ENABLED_BUILD: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates && '1' || '' }}
-          OPENAIDE_DESKTOP_UPDATE_ORIGIN: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates && 'https://oldkrab.github.io/OpenAIDE/' || '' }}
           OPENAIDE_DESKTOP_UPDATE_RELEASE_PUBLIC_KEY: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates && vars.DESKTOP_UPDATE_RELEASE_PUBLIC_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates && secrets.DESKTOP_UPDATE_RELEASE_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates && secrets.DESKTOP_UPDATE_RELEASE_PRIVATE_KEY_PASSWORD || '' }}

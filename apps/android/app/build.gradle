@@ -140,9 +140,10 @@ def copySshAppServer = tasks.register('copySshAppServer') {
 
 /**
  * Builds the Rust libraries for phones and generates each one's Kotlin bindings from
- * that same library, so the two cannot disagree: the SSH client (openaide-rs/android-ssh)
- * and the Remote Device node (openaide-rs/android-remote). Each library is built on its
- * own, so the features one enables in a shared crate do not reach the other.
+ * that same library, so the two cannot disagree: the SSH client (openaide-rs/android-ssh),
+ * the Remote Device node (openaide-rs/android-remote), and the release rule the Desktop
+ * App shares (openaide-rs/app-release). Each library is built on its own, so the
+ * features one enables in a shared crate do not reach the other.
  */
 abstract class BuildRustLibraries extends DefaultTask {
     @javax.inject.Inject abstract ExecOperations getExec()
@@ -188,9 +189,9 @@ abstract class BuildRustLibraries extends DefaultTask {
 def repository = rootProject.file('../..')
 def buildRustLibraries = tasks.register('buildRustLibraries', BuildRustLibraries) {
     workspace.set(repository)
-    packages.set(['openaide-android-ssh', 'openaide-android-remote'])
+    packages.set(['openaide-android-ssh', 'openaide-android-remote', 'openaide-app-release'])
     sources.from(new File(repository, 'Cargo.lock'), new File(repository, 'Cargo.toml'))
-    ['android-ssh', 'android-remote', 'remote-client', 'remote-core'].each { crate ->
+    ['android-ssh', 'android-remote', 'app-release', 'remote-client', 'remote-core'].each { crate ->
         sources.from(fileTree(new File(repository, "openaide-rs/${crate}")) { exclude 'target/**' })
     }
     ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })

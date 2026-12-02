@@ -1,27 +1,13 @@
 use crate::desktop_update_security::{sha256_hex, trusted_redirect_url, validate_artifact_url};
 use url::Url;
 
-use crate::desktop_update::{DesktopUpdateConfig, DesktopUpdateError};
+use crate::desktop_update::{
+    DesktopUpdateError, DesktopUpdatePreferences, beta_releases, read_preferences,
+    write_preferences,
+};
 use crate::desktop_update_receipt::{
     ReceiptOutcome, UpdateAttemptReceipt, classify_receipt, read_receipt, write_receipt,
 };
-
-#[test]
-fn feed_endpoint_is_version_and_channel_specific() {
-    let config = DesktopUpdateConfig {
-        origin: Url::parse("https://updates.example.test/").unwrap(),
-        release_public_key: "release-key".to_string(),
-        recovery_public_key: Some("recovery-key".to_string()),
-    };
-
-    let stable = config.endpoint("1.2.3").unwrap().to_string();
-    let prerelease = config.endpoint("1.3.0-beta.2").unwrap().to_string();
-
-    assert!(stable.contains("/v1/stable/"));
-    assert!(stable.ends_with("/1.2.3.json"));
-    assert!(prerelease.contains("/v1/prerelease/"));
-    assert!(prerelease.ends_with("/1.3.0-beta.2.json"));
-}
 
 #[test]
 fn only_immutable_repository_release_urls_are_eligible() {
@@ -48,25 +34,55 @@ fn only_immutable_repository_release_urls_are_eligible() {
 }
 
 #[test]
-fn redirects_stay_on_the_feed_or_github_release_infrastructure() {
+fn redirects_stay_on_github_release_infrastructure() {
     assert!(trusted_redirect_url(
-        &Url::parse("https://updates.example.test/v1/stable/windows/x86_64/1.0.0.json").unwrap(),
-        "updates.example.test",
+        &Url::parse("https://github.com/OldKrab/OpenAIDE/releases/download/v1/app.exe").unwrap()
     ));
     assert!(trusted_redirect_url(
         &Url::parse("https://release-assets.githubusercontent.com/github-production-release-asset")
-            .unwrap(),
-        "updates.example.test",
+            .unwrap()
     ));
     assert!(!trusted_redirect_url(
-        &Url::parse("https://example.test/update.exe").unwrap(),
-        "updates.example.test",
+        &Url::parse("https://oldkrab.github.io/OpenAIDE/v1/stable/windows/x86_64/1.0.0.json")
+            .unwrap()
+    ));
+    assert!(!trusted_redirect_url(
+        &Url::parse("https://example.test/update.exe").unwrap()
+    ));
+    assert!(!trusted_redirect_url(
+        &Url::parse("http://github.com/OldKrab/OpenAIDE/releases/download/v1/app.exe").unwrap()
     ));
     assert!(!trusted_redirect_url(
         &Url::parse("https://user@github.com/OldKrab/OpenAIDE/releases/download/v1/app.exe")
-            .unwrap(),
-        "updates.example.test",
+            .unwrap()
     ));
+}
+
+#[test]
+fn beta_choice_round_trips_and_defaults_from_the_installed_build() {
+    let directory =
+        std::env::temp_dir().join(format!("openaide-update-prefs-{}", uuid::Uuid::new_v4()));
+    let path = directory.join("desktop-update-preferences.json");
+
+    let missing = read_preferences(&path);
+    assert_eq!(missing, DesktopUpdatePreferences::default());
+    // Without a saved choice, a beta build gets betas and a stable build does not.
+    assert_eq!(
+        beta_releases(&missing),
+        env!("CARGO_PKG_VERSION").contains('-')
+    );
+
+    for enabled in [true, false] {
+        let preferences = DesktopUpdatePreferences {
+            beta_releases: Some(enabled),
+        };
+        write_preferences(&path, &preferences).unwrap();
+        assert_eq!(read_preferences(&path), preferences);
+        assert_eq!(beta_releases(&read_preferences(&path)), enabled);
+    }
+    std::fs::write(&path, b"not json").unwrap();
+    assert_eq!(read_preferences(&path), DesktopUpdatePreferences::default());
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

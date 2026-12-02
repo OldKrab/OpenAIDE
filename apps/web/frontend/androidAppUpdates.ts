@@ -5,7 +5,8 @@ import type {
 
 export type AndroidUpdateCommand =
   | { action: "update_check" | "update_download" | "update_cancel" | "update_install" }
-  | { action: "update_notes"; version: string };
+  | { action: "update_notes"; version: string }
+  | { action: "update_beta_releases"; enabled: boolean };
 
 const initialSnapshot: DesktopUpdateSnapshot = {
   revision: -1,
@@ -47,6 +48,7 @@ export function androidAppUpdates(execute: (command: AndroidUpdateCommand) => Pr
         return "started";
       },
       openReleaseNotes: version => execute({ action: "update_notes", version }),
+      setBetaReleases: enabled => execute({ action: "update_beta_releases", enabled }),
     },
   };
 }

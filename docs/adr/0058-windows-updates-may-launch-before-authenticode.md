@@ -1,6 +1,6 @@
 # Windows updates may launch before Authenticode
 
-Status: accepted; the alpha storage assumption in the third paragraph is superseded by [ADR-0078](0078-older-app-servers-rebuild-a-newer-chat-from-its-native-session.md)
+Status: accepted; the alpha storage assumption in the third paragraph is superseded by [ADR-0078](0078-older-app-servers-rebuild-a-newer-chat-from-its-native-session.md); the Pages feed and the separate prerelease channel are superseded by [ADR-0087](0087-app-updates-come-from-github-releases.md)
 
 Windows Desktop releases may use production in-app updates before SignPath
 Foundation Authenticode signing is available. The Tauri updater Release Key

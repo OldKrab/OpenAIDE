@@ -3598,6 +3598,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openaide-app-release"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uniffi",
+]
+
+[[package]]
 name = "openaide-app-server"
 version = "0.0.0"
 dependencies = [

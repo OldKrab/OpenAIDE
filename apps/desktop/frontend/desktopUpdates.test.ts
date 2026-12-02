@@ -49,6 +49,22 @@ describe("Desktop update shell adapter", () => {
     expect(invoke.mock.calls.every((call) => call.length === 1)).toBe(true);
   });
 
+  it("saves the beta choice natively and publishes the snapshot it returns", async () => {
+    const invoke = vi.fn(async (command: string) =>
+      command === "desktop_set_beta_releases" ? { ...snapshot(5, "checking"), betaReleases: true } : snapshot(1, "idle"));
+    const updates = createDesktopUpdates({
+      invoke,
+      listen: vi.fn(async () => () => undefined),
+      openReleaseNotes: vi.fn(),
+      reload: vi.fn(),
+      session: fakeSession(),
+    });
+    await updates.setBetaReleases(true);
+
+    expect(invoke).toHaveBeenLastCalledWith("desktop_set_beta_releases", { enabled: true });
+    expect(updates.snapshot()).toMatchObject({ revision: 5, kind: "checking", betaReleases: true });
+  });
+
   it("detaches the logical client before installer handoff", async () => {
     const session = fakeSession();
     const invoke = vi.fn(async () => snapshot(2, "applying"));

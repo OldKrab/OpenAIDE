@@ -194,9 +194,12 @@ jobs:
 
   desktop-update-feed:
     name: Publish Windows Desktop update feed
-    # A deploy replaces the whole site and each run writes only its own channel, so a prerelease
-    # would delete the stable feed.
-    # TODO: Deploy both channels together so prereleases can update in-app.
+    # Windows Desktop now reads GitHub Releases directly (ADR-0087). Only installations from
+    # before that change read this Pages feed, so it is published for stable releases only.
+    # TODO: Remove this job, scripts/windows-desktop-update-feed.mjs, scripts/desktop-update-feed.mjs
+    # and release/desktop-update-graph.json after the first stable release built with
+    # openaide-rs/app-release. Pages keeps serving that last deployment, so older
+    # installations still update to that release and read GitHub from then on.
     if: ${{ !contains(github.ref_name, '-') }}
     needs: [validate, github-release]
     runs-on: ubuntu-24.04

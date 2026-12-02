@@ -92,9 +92,12 @@ Before that release:
    installers with the operating system. This GitHub Release is
    the canonical release. Every
    release then reconciles the same downloaded bytes with Open VSX; stable
-   releases also reconcile them with the VS Code Marketplace. Only stable
-   releases deploy the Windows Desktop update feed, because a deploy replaces
-   the whole site. A prerelease is installed from its release page.
+   releases also reconcile them with the VS Code Marketplace. The Windows
+   Desktop and Android apps find updates in GitHub Releases themselves
+   (ADR-0087), so publishing the release makes it an update; a prerelease
+   reaches only devices with **Get beta releases** on. Stable releases still
+   deploy the Pages update feed that older Windows installations read, until
+   the bridge release named in the feed job's TODO.
 7. Confirm that the Release workflow completed successfully. No manual rebuild
    or replacement of its assets is permitted.
 

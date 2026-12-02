@@ -588,6 +588,7 @@ function updates(initial: DesktopUpdateSnapshot) {
     cancelDownload: vi.fn(async () => undefined),
     restartAndUpdate: vi.fn(async () => "started" as const),
     openReleaseNotes: vi.fn(async () => undefined),
+    setBetaReleases: vi.fn(async () => undefined),
   };
   return capability;
 }
@@ -650,4 +651,27 @@ it("explains why a development build cannot update", async () => {
   await mountSettings();
 
   expect(row("OpenAIDE 1.0.0").textContent).toContain("development builds");
+});
+
+it("turns beta releases on from the Updates group", async () => {
+  const capability = updates({ revision: 1, installedVersion: "1.0.0", kind: "idle", betaReleases: false });
+  useShell({ desktopUpdates: capability });
+  await mountSettings();
+
+  const beta = row("Get beta releases");
+  expect(beta.textContent).toContain("Only stable versions are offered.");
+  await click("Get beta releases");
+
+  expect(capability.setBetaReleases).toHaveBeenCalledWith(true);
+});
+
+it("holds the beta choice while a download runs and hides it when updates are off", async () => {
+  useShell({ desktopUpdates: updates({ revision: 1, installedVersion: "1.0.0", kind: "downloading", betaReleases: true, offer: { version: "1.1.0-beta.1", notes: "", sizeBytes: 10 }, progress: { downloadedBytes: 1, totalBytes: 10 } }) });
+  await mountSettings();
+  expect(row("Get beta releases").querySelector<HTMLButtonElement>("[role=switch]")?.disabled).toBe(true);
+  unmount();
+
+  useShell({ desktopUpdates: updates({ revision: 1, installedVersion: "1.0.0", kind: "unavailable", unavailableReason: "developmentBuild", betaReleases: false }) });
+  await mountSettings();
+  expect(pageText()).not.toContain("Get beta releases");
 });

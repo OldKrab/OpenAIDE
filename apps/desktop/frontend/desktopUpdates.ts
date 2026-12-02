@@ -158,5 +158,8 @@ export function createDesktopUpdates({
       }
     },
     openReleaseNotes,
+    setBetaReleases: async (enabled) => {
+      publish(await invoke("desktop_set_beta_releases", { enabled }));
+    },
   };
 }

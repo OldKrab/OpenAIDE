@@ -18,17 +18,18 @@ pub(crate) fn validate_artifact_url(url: &Url) -> Result<(), DesktopUpdateError>
         .ok_or(DesktopUpdateError::UntrustedArtifact)
 }
 
-pub(crate) fn trusted_redirect_url(url: &Url, feed_host: &str) -> bool {
+/// A release asset address redirects from github.com to GitHub's storage hosts only.
+pub(crate) fn trusted_redirect_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && matches!(
             url.host_str(),
-            Some(host)
-                if host == feed_host
-                    || host == "github.com"
-                    || host == "objects.githubusercontent.com"
-                    || host == "release-assets.githubusercontent.com"
+            Some(
+                "github.com"
+                    | "objects.githubusercontent.com"
+                    | "release-assets.githubusercontent.com"
+            )
         )
 }
 
