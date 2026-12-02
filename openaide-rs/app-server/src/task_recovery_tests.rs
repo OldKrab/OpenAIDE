@@ -17,6 +17,7 @@ fn volatile_recovery_interrupts_active_turns_without_clearing_native_session_ide
             interrupt_active_turn: true,
             mark_live_session_data_stale: false,
             clear_pending_config_change: false,
+            settle_orphaned_wait: false,
         })
     );
 }
@@ -36,6 +37,7 @@ fn volatile_recovery_marks_native_session_catalogs_stale() {
             interrupt_active_turn: false,
             mark_live_session_data_stale: true,
             clear_pending_config_change: false,
+            settle_orphaned_wait: false,
         })
     );
 }
@@ -57,7 +59,31 @@ fn volatile_recovery_retires_an_interrupted_config_mutation() {
             interrupt_active_turn: false,
             mark_live_session_data_stale: false,
             clear_pending_config_change: true,
+            settle_orphaned_wait: false,
         })
+    );
+}
+
+#[test]
+fn volatile_recovery_settles_a_wait_with_no_turn() {
+    // A Question the Agent asked between turns leaves `waiting` without a turn.
+    let mut task = task_record();
+    task.status = TaskStatus::Waiting;
+    assert_eq!(
+        volatile_recovery_plan(&task),
+        Some(VolatileRecoveryPlan {
+            interrupt_active_turn: false,
+            mark_live_session_data_stale: false,
+            clear_pending_config_change: false,
+            settle_orphaned_wait: true,
+        })
+    );
+
+    // With a turn, interrupting it already settles the status.
+    task.active_turn_id = Some("turn-1".to_string());
+    assert_eq!(
+        volatile_recovery_plan(&task).map(|plan| plan.settle_orphaned_wait),
+        Some(false)
     );
 }
 

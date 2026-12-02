@@ -1376,6 +1376,34 @@ fn startup_recovers_active_turn_left_by_previous_product_api_runtime() {
 }
 
 #[test]
+fn startup_settles_a_wait_left_without_a_turn() {
+    // The previous process held a Question the Agent asked between turns.
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut record = task_record("task-stale-wait", "/tmp/openaide-unit-workspace/app");
+    record.status = TaskStatus::Waiting;
+    record.attention = Some(crate::tasks::attention::request_attention(
+        "server-request-1",
+        crate::storage::records::TaskAttentionReason::NeedsAnswer,
+        "1".to_string(),
+    ));
+    store.write_task(&record).unwrap();
+
+    TaskProductApi::new(
+        store.clone(),
+        Arc::new(StorageProjectResolver::new(store.clone())),
+        AgentRegistry::default_built_ins(),
+        Arc::new(crate::agent::mock::MockAgent),
+        TaskUpdateNotifier::disabled(),
+    )
+    .unwrap();
+
+    let recovered = store.read_task("task-stale-wait").unwrap();
+    assert_eq!(recovered.status, TaskStatus::Inactive);
+    assert!(recovered.attention.is_none());
+}
+
+#[test]
 fn create_persists_preparing_and_starts_one_native_session_asynchronously() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
