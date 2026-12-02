@@ -815,11 +815,11 @@ describe("AppSurfaces callback wiring", () => {
     expect(latestMockProps<{ planDrawerOpen?: boolean }>(surfaceMocks.task)?.planDrawerOpen).toBe(true);
   });
 
-  it("ignores an edge swipe that starts on a full-screen page without a navigation button", () => {
+  it("ignores a swipe that starts on a full-screen page without a navigation button", () => {
     stubMobileWindow();
     const tree = render(webControllerFor("task"));
     const shell = tree.root.findByType("main");
-    const page = { closest: (selector: string) => selector === "[data-no-navigation-swipe]" ? {} : null };
+    const page = fakeElement({ matches: "[data-no-navigation-swipe]" });
 
     act(() => {
       shell.props.onPointerDownCapture(pointerEvent({ clientX: 8, clientY: 120, pointerId: 1, target: page }));
@@ -830,16 +830,51 @@ describe("AppSurfaces callback wiring", () => {
     expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
   });
 
-  it("ignores mobile web navigation swipes that do not start at the left edge", () => {
+  it("opens mobile web navigation from a rightward swipe that starts mid-screen", () => {
+    // Android gesture navigation and iOS Safari take swipes that start at the edge for Back.
     stubMobileWindow();
-    const controller = webControllerFor("task");
-    const tree = render(controller);
+    const tree = render(webControllerFor("task"));
     const shell = tree.root.findByType("main");
 
     act(() => {
-      shell.props.onPointerDownCapture(pointerEvent({ clientX: 80, clientY: 120, pointerId: 1 }));
-      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 160, clientY: 122, pointerId: 1 }));
-      shell.props.onPointerUpCapture(pointerEvent({ clientX: 160, clientY: 122, pointerId: 1 }));
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 120, clientY: 300, pointerId: 1 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 290, clientY: 306, pointerId: 1 }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 290, clientY: 306, pointerId: 1 }));
+    });
+
+    expect(tree.root.findByProps({ "aria-label": "Close task navigation" }).props["aria-expanded"]).toBe(true);
+  });
+
+  it("leaves a leftward mid-screen swipe to the page while navigation is closed", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const shell = tree.root.findByType("main");
+    const setPointerCapture = vi.fn();
+
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 300, clientY: 300, pointerId: 1 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 120, clientY: 304, pointerId: 1, setPointerCapture }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 120, clientY: 304, pointerId: 1 }));
+    });
+
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
+  });
+
+  it.each([
+    ["a dialog", fakeElement({ matches: "[role='dialog']" })],
+    ["a text field", fakeElement({ matches: "textarea" })],
+    ["a drag grip that turns off browser touch handling", fakeElement({ touchAction: "none" })],
+    ["content scrolled sideways", fakeElement({ parent: fakeElement({ scrollLeft: 40 }) })],
+  ])("leaves a rightward swipe that starts on %s to that content", (_, target) => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const shell = tree.root.findByType("main");
+
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 120, clientY: 300, pointerId: 1, target }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 290, clientY: 306, pointerId: 1, target }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 290, clientY: 306, pointerId: 1, target }));
     });
 
     expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
@@ -1840,7 +1875,7 @@ function pointerEvent({
   pointerId: number;
   setPointerCapture?: (pointerId: number) => void;
   releasePointerCapture?: (pointerId: number) => void;
-  target?: { closest(selector: string): unknown };
+  target?: object;
   timeStamp?: number;
 }) {
   return {
@@ -1855,6 +1890,27 @@ function pointerEvent({
     pointerId,
     pointerType: "touch",
     timeStamp,
+  };
+}
+
+/** A minimal stand-in for the element a pointer lands on, as the drawer swipe inspects it. */
+function fakeElement({
+  matches,
+  parent = null,
+  scrollLeft = 0,
+  touchAction = "auto",
+}: {
+  matches?: string;
+  parent?: object | null;
+  scrollLeft?: number;
+  touchAction?: string;
+}): object {
+  return {
+    // The real selector lists every surface; the stand-in matches when it names this one.
+    closest: (selector: string) => (matches && selector.split(", ").includes(matches) ? {} : null),
+    ownerDocument: { defaultView: { getComputedStyle: () => ({ touchAction }) } },
+    parentElement: parent,
+    scrollLeft,
   };
 }
 
