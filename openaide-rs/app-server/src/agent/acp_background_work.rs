@@ -491,6 +491,15 @@ impl BackgroundWork {
         self.state().hold_started.is_some()
     }
 
+    /// Whether idle release must leave the session open. A cycle the Agent
+    /// started itself can sit silent for a long time, for example while it
+    /// waits on a Question, and a live command or Subagent still needs the
+    /// session to report back. Closing it would end that work.
+    pub(super) fn keeps_session_open(&self) -> bool {
+        let state = self.state();
+        state.agent_running || !state.live_tasks.is_empty() || !state.running_subagents.is_empty()
+    }
+
     /// What the Task shows of this work: the live commands, and whether they
     /// or running Subagents alone keep the answered turn open. `held` is false
     /// while the prompt or a cycle the Agent started is running.

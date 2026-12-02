@@ -895,10 +895,14 @@ fn session_question_round_trips_and_persists_submitted_history() {
             if content.get("strategy") == Some(&QuestionValue::String("safe".to_string())))));
 }
 
-#[test]
-fn withdrawing_one_question_closes_only_its_own_waiter() {
+/// Opens one Question on `task`, waits until it shows, closes it with `close`,
+/// and returns the stored Task and the persisted Question's resolution message.
+fn close_open_question(
+    task: TaskRecord,
+    close: impl FnOnce(&Store, &TurnCancellation),
+) -> (TaskRecord, Option<String>) {
     let (_dir, store, mutations, server_requests) = test_runtime();
-    store.write_task(&running_task("task_1")).unwrap();
+    store.write_task(&task).unwrap();
     let cancellation = TurnCancellation::new();
     let sink = TaskSessionEventSink::new(
         mutations,
@@ -916,21 +920,72 @@ fn withdrawing_one_question_closes_only_its_own_waiter() {
         std::thread::yield_now();
     }
     assert!(store.read_messages("task_1").unwrap().is_empty());
-    cancellation.cancel();
+    close(&store, &cancellation);
 
     assert_eq!(
         thread.join().unwrap().unwrap(),
         QuestionRequestResponse::Cancel
     );
-    let messages = store.read_messages("task_1").unwrap();
-    assert!(messages.iter().any(|stored| matches!(
-        &stored.chat.message,
-        NormalizedMessage::Question {
-            state: crate::protocol::model::QuestionState::Cancelled,
-            resolution_message: Some(message),
-            ..
-        } if message == "Task stopped while a question was pending."
-    )));
+    let resolution = store
+        .read_messages("task_1")
+        .unwrap()
+        .into_iter()
+        .find_map(|stored| match stored.chat.message {
+            NormalizedMessage::Question {
+                state: crate::protocol::model::QuestionState::Cancelled,
+                resolution_message,
+                ..
+            } => Some(resolution_message),
+            _ => None,
+        })
+        .expect("closed Question is persisted");
+    (store.read_task("task_1").unwrap(), resolution)
+}
+
+#[test]
+fn agent_withdrawing_a_question_returns_the_task_to_its_turn() {
+    let (task, resolution) = close_open_question(running_task("task_1"), |_, cancellation| {
+        cancellation.cancel()
+    });
+
+    assert_eq!(task.status, TaskStatus::Active);
+    assert_eq!(
+        resolution.as_deref(),
+        Some("The Agent closed the question.")
+    );
+}
+
+#[test]
+fn closing_a_question_asked_between_turns_leaves_the_task_idle() {
+    // The Agent can start a cycle of its own after the turn ends and ask from it.
+    let mut idle = running_task("task_1");
+    idle.status = TaskStatus::Inactive;
+    idle.active_turn_id = None;
+    let (task, resolution) = close_open_question(idle, |_, cancellation| cancellation.cancel());
+
+    assert_eq!(task.status, TaskStatus::Inactive);
+    assert!(task.attention.is_none());
+    assert_eq!(
+        resolution.as_deref(),
+        Some("The Agent closed the question.")
+    );
+}
+
+#[test]
+fn stopping_the_task_closes_its_question_as_stopped() {
+    let (task, resolution) = close_open_question(running_task("task_1"), |store, cancellation| {
+        let mut stopping = store.read_task("task_1").unwrap();
+        stopping.status = TaskStatus::Stopping;
+        store.write_task(&stopping).unwrap();
+        cancellation.cancel();
+    });
+
+    // The stop owns the status from here; the closed Question must not undo it.
+    assert_eq!(task.status, TaskStatus::Stopping);
+    assert_eq!(
+        resolution.as_deref(),
+        Some("Task stopped while a question was pending.")
+    );
 }
 
 #[test]

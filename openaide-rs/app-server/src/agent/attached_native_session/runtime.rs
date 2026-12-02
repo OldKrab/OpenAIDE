@@ -386,6 +386,23 @@ pub(super) async fn run(
                 session_idle = *session_idle_policy.borrow_and_update();
             }
             () = &mut idle_deadline, if supports_session_close && idle_close_eligible => {
+                if background_work.keeps_session_open() {
+                    // Silence is not idleness while the Agent still works. Wait a full
+                    // idle period again; any update the work sends restarts it anyway.
+                    crate::logging::info(
+                        "acp_session_idle_close_deferred",
+                        serde_json::json!({
+                            "agent_id": request_agent_id,
+                            "session_id": active_session.session_id().to_string(),
+                            "idle_timeout_ms": session_idle.idle.as_millis(),
+                            "reason_code": "agent_working",
+                        }),
+                    );
+                    idle_deadline
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + session_idle.idle);
+                    continue;
+                }
                 // Autonomous cleanup has no external caller guard. Retain the
                 // process until this request completes or its own deadline expires.
                 let Some(_operation) = process_lifetime.acquire() else { break };

@@ -712,6 +712,18 @@ for line in sys.stdin:
             respond(message, {"stopReason": "end_turn"})
             await_release(".release-late-text")
             notify_text_chunk("session-owned late text")
+        elif prompt_mode == "unowned_cycle_after_response":
+            # The Agent ends the turn, then starts a cycle of its own and goes quiet,
+            # as it does while one of its tools waits on a Question.
+            # The cycle runs beside the read loop, so a close request is still logged.
+            respond(message, {"stopReason": "end_turn"})
+            def run_cycle():
+                await_release(".release-cycle-start")
+                notify("_session/state_changed", {"sessionId": session_id, "state": "requires_action"})
+                notify_text_chunk("waiting on the user")
+                await_release(".release-cycle-end")
+                notify("_session/state_changed", {"sessionId": session_id, "state": "idle"})
+            threading.Thread(target=run_cycle, daemon=True).start()
         elif prompt_mode == "title_during_prompt":
             notify_title("Title from active turn")
             respond(message, {"stopReason": "end_turn"})
@@ -1109,6 +1121,71 @@ fn active_prompt_suspends_native_session_idle_expiration() {
         prompt_handle.join().expect("prompt thread").unwrap(),
         AgentPromptOutcome::Cancelled
     );
+    wait_for_method(&log_path, "session/close");
+}
+
+#[test]
+fn agent_cycle_after_the_turn_suspends_native_session_idle_expiration() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let Some((_runtime, log_path)) = fixture_runtime(&temp, "idle-unowned-cycle") else {
+        return;
+    };
+    let script_path = temp.path().join("fixture_agent.py");
+    let runtime = AcpAgentRuntime::new(AcpAgentConfig {
+        agent_id: "codex".to_string(),
+        command: "python3".to_string(),
+        args: vec![script_path.to_string_lossy().to_string()],
+        env: vec![
+            (
+                "OPENAIDE_ACP_FIXTURE_LOG".to_string(),
+                log_path.to_string_lossy().to_string(),
+            ),
+            (
+                "OPENAIDE_ACP_FIXTURE_SESSION".to_string(),
+                "idle-unowned-cycle".to_string(),
+            ),
+            (
+                "OPENAIDE_ACP_FIXTURE_PROMPT_MODE".to_string(),
+                "unowned_cycle_after_response".to_string(),
+            ),
+        ],
+        secret_env: Vec::new(),
+    })
+    .with_session_idle_timeout(crate::test_sync::NEVER);
+    let session = runtime
+        .start_session(start_request("task-idle-unowned-cycle", cwd_string()))
+        .expect("start session");
+    let session_sink = Arc::new(CapturingSessionSink::default());
+    runtime
+        .attach_session_event_sink(&session.key(), session_sink.clone())
+        .expect("attach session sink");
+    runtime
+        .prompt(
+            AgentPrompt {
+                agent_id: "codex".to_string(),
+                task_id: "task-idle-unowned-cycle".to_string(),
+                session_id: session.session_id.clone(),
+                text: "hello".to_string(),
+                attachments: Vec::new(),
+                cancellation: TurnCancellation::new(),
+            },
+            Arc::new(CapturingEventSink::default()),
+        )
+        .expect("prompt");
+
+    // The text follows the state report, so seeing it means the report was read.
+    release_fixture(&log_path, ".release-cycle-start");
+    crate::test_sync::wait_until("unowned cycle text timed out", || {
+        !session_sink.events().is_empty()
+    });
+    runtime.set_session_idle_timeout(crate::test_sync::EXPIRES);
+    crate::test_sync::outlast(crate::test_sync::EXPIRES);
+    assert!(!read_fixture_methods(&log_path)
+        .iter()
+        .any(|method| method == "session/close"));
+
+    // Once the Agent reports idle, the session expires as usual.
+    release_fixture(&log_path, ".release-cycle-end");
     wait_for_method(&log_path, "session/close");
 }
 
