@@ -81,7 +81,9 @@ impl TaskSessionEventSink {
             .server_requests
             .wait_question_response(&request_id, &cancellation)?;
         let now = now_string();
-        let stopped = cancellation.is_cancelled();
+        // The Agent cancels its own request, for example when its session closes.
+        let withdrawn_by_agent = cancellation.is_cancelled();
+        let mut closed_by = "user";
         let (state, action, content) = match &response {
             QuestionRequestResponse::Submit { content } => (
                 QuestionState::Resolved,
@@ -94,6 +96,17 @@ impl TaskSessionEventSink {
         };
         self.mutations
             .commit_existing_task(&self.task_id, chat_commit_options(), |ctx| {
+                // Stop moves the Task to `stopping` before it closes open requests.
+                let task_stopping = ctx.task().status == TaskStatus::Stopping;
+                let resolution_message = if task_stopping {
+                    closed_by = "task_stop";
+                    Some("Task stopped while a question was pending.")
+                } else if withdrawn_by_agent {
+                    closed_by = "agent";
+                    Some("The Agent closed the question.")
+                } else {
+                    None
+                };
                 ctx.append_message(NormalizedMessage::Question {
                     id: Uuid::new_v4().to_string(),
                     request_id: request_id.as_str().to_string(),
@@ -104,15 +117,16 @@ impl TaskSessionEventSink {
                     action: Some(action),
                     content: content.clone(),
                     error: None,
-                    resolution_message: stopped
-                        .then(|| "Task stopped while a question was pending.".to_string()),
+                    resolution_message: resolution_message.map(str::to_string),
                 })?;
                 // Read broker state inside the ordered Task mutation. A request that
                 // opens concurrently will mark the Task waiting after this commit.
                 let has_pending_request = self
                     .server_requests
                     .has_pending_for_task(&TaskId::from(self.task_id.clone()));
-                if !has_pending_request && !stopped && ctx.task().status == TaskStatus::Waiting {
+                // Only `waiting` is this request's to undo. A stop owns `stopping`, and a
+                // Question the Agent asked between turns leaves the Task idle again.
+                if !has_pending_request && ctx.task().status == TaskStatus::Waiting {
                     ctx.task_mut().status = if ctx.task().active_turn_id.is_some() {
                         TaskStatus::Active
                     } else {
@@ -130,6 +144,18 @@ impl TaskSessionEventSink {
                 task.last_activity = now.clone();
                 Ok(TaskMutationResult::Changed)
             })?;
+        crate::logging::info(
+            "task_question_closed",
+            serde_json::json!({
+                "task_id": self.task_id.as_str(),
+                "request_id": request_id.as_str(),
+                "outcome": match action {
+                    QuestionAction::Submit => "submitted",
+                    QuestionAction::Cancel => "cancelled",
+                },
+                "closed_by": closed_by,
+            }),
+        );
         Ok(response)
     }
 }

@@ -307,12 +307,17 @@ impl AcpHostCapabilityHandlers {
     }
 
     pub(super) fn cancel_elicitation(&self, request_id: &WireRequestId) {
-        if let Some(cancellation) = self
+        let cancellation = self
             .elicitation_cancellations
             .lock()
             .expect("ACP elicitation cancellation lock poisoned")
             .get(request_id)
-        {
+            .cloned();
+        logging::info(
+            "acp_elicitation_cancel_received",
+            json!({ "rpc_request_id": request_id, "matched": cancellation.is_some() }),
+        );
+        if let Some(cancellation) = cancellation {
             cancellation.cancel();
         }
     }
