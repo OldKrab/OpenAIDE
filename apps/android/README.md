@@ -326,8 +326,12 @@ scanner is a separate native screen that returns only the code's text. See
 
 ## App updates
 
-The app updates itself from the newest stable GitHub release; prereleases and
-drafts are never offered. It checks when it starts, at most every 12 hours, and
+The app updates itself from GitHub Releases through the release rule it shares with
+the Windows Desktop App (`openaide-rs/app-release`, ADR-0087): the newest published
+release newer than the installed version. Prereleases count only when **Get beta
+releases** is on in Settings → Updates; that choice is saved on the phone, starts on
+for a beta build, and turning it off never offers an older version. Drafts are never
+offered. It checks when it starts, at most every 12 hours, and
 once a day while closed, through a persisted `JobScheduler` job. A newer version
 posts one notification; tapping it opens Settings → General → Updates. Nothing is
 downloaded or installed until the user taps there.

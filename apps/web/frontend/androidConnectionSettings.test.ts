@@ -85,6 +85,8 @@ describe("Android connection controls", () => {
     await expect(install).resolves.toBe("started");
     void test.capability!.appUpdates.openReleaseNotes("1.1.0");
     expect(JSON.parse(test.port.postMessage.mock.calls[1][0]).command).toEqual({ action: "update_notes", version: "1.1.0" });
+    void test.capability!.appUpdates.setBetaReleases(true);
+    expect(JSON.parse(test.port.postMessage.mock.calls[2][0]).command).toEqual({ action: "update_beta_releases", enabled: true });
   });
   it("reports native route rejection", async () => {
     const test = harness();

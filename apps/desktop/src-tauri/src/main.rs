@@ -32,6 +32,7 @@ mod desktop_ssh_transport;
 mod desktop_support_export;
 mod desktop_update;
 mod desktop_update_receipt;
+mod desktop_update_release;
 mod desktop_update_security;
 mod desktop_update_shutdown;
 #[cfg(test)]
@@ -128,9 +129,7 @@ fn main() {
             app.manage(desktop_ssh::DesktopSshState::new(
                 app.path().app_cache_dir()?,
             ));
-            app.manage(DesktopUpdateState::for_build(
-                app_local_data.join("desktop-update-receipt.json"),
-            ));
+            app.manage(DesktopUpdateState::for_build(&app_local_data));
             app.manage(desktop_quit::DesktopQuitState::default());
             desktop_app_server_hold::install(app);
             desktop_local_attention::install(app);
@@ -201,6 +200,7 @@ fn main() {
             desktop_update::desktop_download_update,
             desktop_update::desktop_cancel_update_download,
             desktop_update::desktop_install_update,
+            desktop_update::desktop_set_beta_releases,
             desktop_update::desktop_update_mark_interactive
         ])
         .run(tauri::generate_context!())

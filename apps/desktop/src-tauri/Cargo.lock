@@ -3687,6 +3687,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openaide-app-release"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "openaide-app-server-protocol"
 version = "0.0.0"
 dependencies = [
@@ -3705,9 +3714,9 @@ dependencies = [
  "libc",
  "objc2-app-kit",
  "objc2-foundation",
+ "openaide-app-release",
  "openaide-remote-client",
  "reqwest",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

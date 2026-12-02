@@ -40,10 +40,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Owns this app's own updates: finding a newer stable release, downloading and verifying
+ * Owns this app's own updates: finding a newer release, downloading and verifying
  * its APK, and handing it to Android's package installer. Nothing installs without the
  * user's tap; a scheduled check only posts a notification. The App Server in Termux is
  * not touched: after the new app starts, setup offers its matching runtime as before.
+ * Which release counts is the shared rule in AppRelease; the user's "Get beta releases"
+ * choice is saved here, per device.
  *
  * State changes on the main thread and is published as the revisioned snapshot the
  * Frontend's update row renders; network and file work runs on one worker thread.
@@ -65,6 +67,7 @@ final class AppUpdates {
     private final AndroidDiagnostics diagnostics = new AndroidDiagnostics();
     private final String unavailableReason;
     private int revision;
+    private boolean betaReleases;
     private String kind = "idle";
     private String error;
     private AppRelease.Offer offer;
@@ -86,6 +89,7 @@ final class AppUpdates {
         boolean debuggable = (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         unavailableReason = debuggable || !"io.openaide.android".equals(context.getPackageName()) ? "developmentBuild" : null;
         if (unavailableReason != null) kind = "unavailable";
+        betaReleases = preferences.getBoolean("beta_releases", AppRelease.betasByDefault(BuildConfig.VERSION_NAME));
         // An APK left from an earlier run is either installed already or stale; a download starts afresh.
         worker.execute(() -> {
             File[] stale = new File(context.getCacheDir(), "app-update").listFiles();
@@ -95,7 +99,8 @@ final class AppUpdates {
 
     JSONObject snapshot() {
         try {
-            JSONObject state = new JSONObject().put("revision", revision).put("installedVersion", BuildConfig.VERSION_NAME).put("kind", kind);
+            JSONObject state = new JSONObject().put("revision", revision).put("installedVersion", BuildConfig.VERSION_NAME).put("kind", kind)
+                .put("betaReleases", betaReleases);
             if (unavailableReason != null) state.put("unavailableReason", unavailableReason);
             if (error != null) state.put("error", error);
             long checked = preferences.getLong("last_checked", 0);
@@ -129,6 +134,7 @@ final class AppUpdates {
             case "update_cancel": cancelled = true; break;
             case "update_install": install(activity); break;
             case "update_notes": openNotes(activity, command.optString("version")); break;
+            case "update_beta_releases": setBetaReleases(command.optBoolean("enabled")); break;
             default: break;
         }
     }
@@ -139,8 +145,33 @@ final class AppUpdates {
     }
 
     /**
-     * Looks for a newer stable release. A `scheduled` check posts one notification per version;
-     * `done` runs later on the main thread once the check settles or is skipped.
+     * Saves whether checks count beta releases, then checks again at once. An offer found
+     * under the old choice no longer applies, so it is dropped with any downloaded APK.
+     * While a check, download or install runs the choice cannot change; Settings disables
+     * the switch then, and the republished snapshot puts it back.
+     */
+    private void setBetaReleases(boolean enabled) {
+        if (enabled == betaReleases || !Arrays.asList("idle", "available", "readyToUpdate", "failed", "unavailable").contains(kind)) {
+            publish();
+            return;
+        }
+        betaReleases = enabled;
+        preferences.edit().putBoolean("beta_releases", enabled).apply();
+        log("app_update_preferences", "outcome=saved beta_releases=" + enabled + " dropped_offer=" + (offer != null));
+        if (unavailableReason != null) { publish(); return; }
+        offer = null;
+        awaitingPermission = false;
+        File stale = apk;
+        apk = null;
+        if (stale != null) worker.execute(stale::delete);
+        set("idle", null);
+        check("preference", null);
+    }
+
+    /**
+     * Looks for a newer release under the user's beta choice. A `scheduled` check posts one
+     * notification per version; `done` runs later on the main thread once the check settles
+     * or is skipped.
      */
     void check(String trigger, Runnable done) {
         if (unavailableReason != null || !Arrays.asList("idle", "available", "failed").contains(kind)) {
@@ -148,12 +179,13 @@ final class AppUpdates {
             return;
         }
         long started = SystemClock.elapsedRealtime();
-        log("app_update_check", "outcome=started trigger=" + trigger);
+        boolean betas = betaReleases;
+        log("app_update_check", "outcome=started trigger=" + trigger + " beta_releases=" + betas);
         set("checking", null);
         worker.execute(() -> {
             AppRelease.Offer found = null;
             String failure = null;
-            try { found = AppRelease.offer(latestRelease(), BuildConfig.VERSION_NAME); }
+            try { found = AppRelease.offer(releases(betas), BuildConfig.VERSION_NAME, betas); }
             catch (AppRelease.Rejected rejected) { failure = rejected.reason; }
             catch (IOException network) { failure = "network"; }
             final AppRelease.Offer result = found;
@@ -164,7 +196,7 @@ final class AppUpdates {
                     log("app_update_check", "outcome=failed trigger=" + trigger + " reason=" + reason + " duration_ms=" + duration);
                     diagnostics.record("app_update_check", "failed", 0, duration);
                     // A scheduled check fails quietly; the Settings row shows only what the user asked for.
-                    if ("user".equals(trigger)) set("failed", reason.equals("network") ? "network" : "invalidManifest");
+                    if ("user".equals(trigger) || "preference".equals(trigger)) set("failed", reason.equals("network") ? "network" : "invalidManifest");
                     else set(offer != null ? "available" : "idle", null);
                 } else {
                     preferences.edit().putLong("last_checked", System.currentTimeMillis()).apply();
@@ -315,8 +347,8 @@ final class AppUpdates {
         log("app_update_notification", "outcome=posted version=" + version);
     }
 
-    private static String latestRelease() throws IOException, AppRelease.Rejected {
-        HttpURLConnection request = (HttpURLConnection) new URL(AppRelease.LATEST).openConnection();
+    private static String releases(boolean betas) throws IOException, AppRelease.Rejected {
+        HttpURLConnection request = (HttpURLConnection) new URL(AppRelease.releasesUrl(betas)).openConnection();
         request.setConnectTimeout(10_000);
         request.setReadTimeout(15_000);
         request.setInstanceFollowRedirects(false);

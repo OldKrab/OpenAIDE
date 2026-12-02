@@ -344,29 +344,17 @@ _Avoid_: Desktop guessing from visible Tasks, force-disconnecting another App Sh
 The user-facing summary of changes in one OpenAIDE release, shown before the user chooses whether to install its Desktop Update.
 _Avoid_: Changelog as the user-facing product term
 
-**Desktop Update Feed**:
-The OpenAIDE-controlled release view that offers each installed Desktop App the next eligible Desktop Update for its platform, channel, and current version.
-_Avoid_: Treating the newest release as eligible for every installation, artifact storage
-
-**Desktop Update Graph**:
-The reviewed release policy that defines each valid Update Edge and from which the deployed Desktop Update Feed is derived.
-_Avoid_: Hand-edited production manifest, inferring eligibility from release order
-
-**Update Edge**:
-One authorized Desktop Update path from a specific installed release to a newer release whose platform, trust, and durable-state compatibility have been proven for that transition.
-_Avoid_: Assuming every older release can jump directly to latest, release existence as update eligibility
+**Beta Releases**:
+A device's choice to be offered prerelease versions of OpenAIDE as updates, not only stable ones. Each app keeps its own choice. Turning it off never moves the app back to an older version; the app waits for a newer stable release.
+_Avoid_: Update channel as a server setting, downgrading to stable
 
 **Storage-Compatible Desktop Update**:
-A Desktop Update whose Update Edge preserves the installed release's durable state without an irreversible migration and retains a proven recovery path through the source release.
+A Desktop Update that preserves the installed release's durable state without an irreversible migration and retains a proven recovery path through the source release.
 _Avoid_: Migration-required update, assuming binary reinstall restores migrated data
 
 **Desktop Update Release Key**:
 A platform-specific signing identity authorized to approve ordinary Desktop Update artifacts through the protected release process.
 _Avoid_: Platform code-signing certificate, sharing one release key across every platform
-
-**Desktop Update Recovery Key**:
-A platform-specific signing identity reserved for restoring Desktop Update trust after loss or compromise of a Desktop Update Release Key. Its private material remains outside the ordinary release process.
-_Avoid_: Backup CI secret, routine release key
 
 **Unattended App Shell**:
 An App Shell that is open but does not currently have user focus. When one App Shell has multiple views, it is unattended only when none has focus; Task-level navigation within a focused App Shell does not make it unattended.

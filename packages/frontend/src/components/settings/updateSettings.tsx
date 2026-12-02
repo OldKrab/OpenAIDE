@@ -7,7 +7,7 @@ import type {
   DesktopUpdateRestartResult,
   DesktopUpdateSnapshot,
 } from "../../services/frontendShell";
-import { SettingsButton } from "./settingsKit";
+import { SettingsButton, SettingsSwitch } from "./settingsKit";
 import type { SettingsGroup, SettingsRow, SettingsTone } from "./settingsModel";
 
 const noSubscription = () => () => undefined;
@@ -126,7 +126,28 @@ export function useUpdateGroup(
       </>
     ),
   };
-  return { id: "updates", title: "Updates", rows: [row] };
+  const rows = [row];
+  if (snapshot.betaReleases !== undefined && snapshot.kind !== "unavailable") {
+    // A choice made mid-check or mid-download would not apply to the running step.
+    const busy = snapshot.kind === "checking" || snapshot.kind === "downloading" || snapshot.kind === "applying";
+    rows.push({
+      id: "beta-releases",
+      label: "Get beta releases",
+      keywords: "beta prerelease preview channel early",
+      description: snapshot.betaReleases
+        ? "Beta versions come first and may be less stable."
+        : "Only stable versions are offered.",
+      control: (
+        <SettingsSwitch
+          checked={snapshot.betaReleases}
+          disabled={busy}
+          label="Get beta releases"
+          onChange={(enabled) => void run(() => capability.setBetaReleases(enabled))}
+        />
+      ),
+    });
+  }
+  return { id: "updates", title: "Updates", rows };
 }
 
 function UpdateAction({

@@ -1,31 +1,25 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::{AbortHandle, Abortable};
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
-use url::Url;
+use tauri_plugin_updater::Update;
 
 use crate::desktop_update_receipt::{
     ReceiptOutcome, UpdateAttemptReceipt, classify_receipt, read_receipt, write_receipt,
 };
-use crate::desktop_update_security::{
-    has_install_capacity, sha256_hex, trusted_redirect_url, validate_artifact_url,
-};
+use crate::desktop_update_release::{FoundUpdate, find_update};
+use crate::desktop_update_security::{has_install_capacity, sha256_hex};
 
 const UPDATE_EVENT: &str = "desktop-update-snapshot";
+/// Matches the shared release rule's Windows installer limit; a download that grows past it stops.
 const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_RELEASE_NOTES_BYTES: usize = 64 * 1024;
-const UPDATE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub(crate) struct DesktopUpdateConfig {
-    pub(crate) origin: Url,
     pub(crate) release_public_key: String,
-    pub(crate) recovery_public_key: Option<String>,
 }
 
 impl DesktopUpdateConfig {
@@ -36,46 +30,48 @@ impl DesktopUpdateConfig {
         {
             return None;
         }
-        let origin = Url::parse(option_env!("OPENAIDE_DESKTOP_UPDATE_ORIGIN")?).ok()?;
         let release_public_key = option_env!("OPENAIDE_DESKTOP_UPDATE_RELEASE_PUBLIC_KEY")?;
-        let recovery_public_key = option_env!("OPENAIDE_DESKTOP_UPDATE_RECOVERY_PUBLIC_KEY");
-        if origin.scheme() != "https"
-            || origin.host_str().is_none()
-            || release_public_key.is_empty()
-        {
+        if release_public_key.is_empty() {
             return None;
         }
         Some(Self {
-            origin,
             release_public_key: release_public_key.to_string(),
-            recovery_public_key: recovery_public_key.map(str::to_string),
         })
     }
+}
 
-    pub(crate) fn endpoint(&self, current_version: &str) -> Result<Url, DesktopUpdateError> {
-        let version =
-            Version::parse(current_version).map_err(|_| DesktopUpdateError::Configuration)?;
-        let channel = if version.pre.is_empty() {
-            "stable"
-        } else {
-            "prerelease"
-        };
-        let target = match std::env::consts::OS {
-            "macos" => "darwin",
-            "windows" => "windows",
-            _ => return Err(DesktopUpdateError::UnsupportedInstallation),
-        };
-        let arch = match std::env::consts::ARCH {
-            "aarch64" => "aarch64",
-            "x86_64" => "x86_64",
-            _ => return Err(DesktopUpdateError::UnsupportedInstallation),
-        };
-        self.origin
-            .join(&format!(
-                "v1/{channel}/{target}/{arch}/{current_version}.json"
-            ))
-            .map_err(|_| DesktopUpdateError::Configuration)
+/// The user's update choices, saved by this Desktop App alone: another device may differ.
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DesktopUpdatePreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) beta_releases: Option<bool>,
+}
+
+pub(crate) fn read_preferences(path: &Path) -> DesktopUpdatePreferences {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn write_preferences(
+    path: &Path,
+    preferences: &DesktopUpdatePreferences,
+) -> std::io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
     }
+    let staged = path.with_extension("json.tmp");
+    std::fs::write(&staged, serde_json::to_vec(preferences)?)?;
+    std::fs::rename(staged, path)
+}
+
+/// Whether this installation gets beta releases: the saved choice, or a beta build's default.
+pub(crate) fn beta_releases(preferences: &DesktopUpdatePreferences) -> bool {
+    preferences.beta_releases.unwrap_or_else(|| {
+        openaide_app_release::betas_by_default(env!("CARGO_PKG_VERSION").to_string())
+    })
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -96,6 +92,8 @@ pub(crate) struct DesktopUpdateSnapshot {
     last_checked_at_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     updated_version: Option<String>,
+    /// Whether checks count prerelease versions; the user's switch in Settings.
+    beta_releases: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
@@ -146,7 +144,6 @@ pub(crate) enum DesktopUpdateError {
     DownloadFailed,
     InstallFailed,
     Configuration,
-    UnsupportedInstallation,
     IncompleteUpdate,
     ShutdownFailed,
 }
@@ -175,11 +172,13 @@ struct DesktopUpdateRuntime {
 pub(crate) struct DesktopUpdateState {
     config: Option<DesktopUpdateConfig>,
     receipt_path: PathBuf,
+    preferences_path: PathBuf,
     runtime: Mutex<DesktopUpdateRuntime>,
 }
 
 impl DesktopUpdateState {
-    pub(crate) fn for_build(receipt_path: PathBuf) -> Self {
+    /// `directory` holds the update receipt and the user's update preferences.
+    pub(crate) fn for_build(directory: &Path) -> Self {
         let config = DesktopUpdateConfig::for_build();
         let unavailable_reason = if config.is_some() {
             None
@@ -190,14 +189,16 @@ impl DesktopUpdateState {
         } else {
             Some(DesktopUpdateUnavailableReason::NotConfigured)
         };
-        Self::new(config, receipt_path, unavailable_reason)
+        Self::new(config, directory, unavailable_reason)
     }
 
     pub(crate) fn new(
         config: Option<DesktopUpdateConfig>,
-        receipt_path: PathBuf,
+        directory: &Path,
         unavailable_reason: Option<DesktopUpdateUnavailableReason>,
     ) -> Self {
+        let preferences_path = directory.join("desktop-update-preferences.json");
+        let beta_releases = beta_releases(&read_preferences(&preferences_path));
         let kind = if config.is_some() {
             DesktopUpdateKind::Idle
         } else {
@@ -205,7 +206,8 @@ impl DesktopUpdateState {
         };
         Self {
             config,
-            receipt_path,
+            receipt_path: directory.join("desktop-update-receipt.json"),
+            preferences_path,
             runtime: Mutex::new(DesktopUpdateRuntime {
                 snapshot: DesktopUpdateSnapshot {
                     revision: 0,
@@ -217,6 +219,7 @@ impl DesktopUpdateState {
                     error: None,
                     last_checked_at_ms: None,
                     updated_version: None,
+                    beta_releases,
                 },
                 candidate: None,
                 bytes: None,
@@ -338,9 +341,10 @@ async fn check_for_update(
 
     let operation_id = format!("desktop-update-check-{}", uuid::Uuid::new_v4());
     let started_at = Instant::now();
-    desktop_log!("desktop_update_check_started operation_id={operation_id}");
-    let update = match check_with_trusted_identity(&app, &config).await {
-        Ok(update) => update,
+    let betas = current.beta_releases;
+    desktop_log!("desktop_update_check_started operation_id={operation_id} beta_releases={betas}");
+    let found = match find_update(&app, &config.release_public_key, betas, &operation_id).await {
+        Ok(found) => found,
         Err(error) => {
             log_terminal("check", &operation_id, "failure", started_at, Some(error));
             return state.fail(&app, error);
@@ -348,7 +352,7 @@ async fn check_for_update(
     };
 
     let checked_at = unix_time_ms();
-    let Some(update) = update else {
+    let Some(found) = found else {
         log_terminal("check", &operation_id, "current", started_at, None);
         return state.mutate(&app, |runtime| {
             runtime.snapshot.kind = DesktopUpdateKind::Idle;
@@ -358,11 +362,12 @@ async fn check_for_update(
             runtime.bytes = None;
         });
     };
-    let candidate = match candidate_from_update(update) {
-        Ok(candidate) => candidate,
-        Err(error) => return state.fail(&app, error),
-    };
+    let candidate = candidate_from_found(found);
     let offer = candidate.offer.clone();
+    desktop_log!(
+        "desktop_update_check_offer operation_id={operation_id} target_version={}",
+        offer.version
+    );
     log_terminal("check", &operation_id, "available", started_at, None);
     state.mutate(&app, |runtime| {
         runtime.snapshot.kind = DesktopUpdateKind::Available;
@@ -372,6 +377,60 @@ async fn check_for_update(
         runtime.candidate = Some(candidate);
         runtime.bytes = None;
     })
+}
+
+/// Saves whether checks count beta releases. An offer found under the old choice no
+/// longer applies, so it is dropped, including a downloaded installer, and the next
+/// check runs at once. While a check, download or install is running the choice
+/// cannot change; Settings disables the switch then.
+#[tauri::command]
+pub(crate) async fn desktop_set_beta_releases(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopUpdateState>,
+    enabled: bool,
+) -> Result<DesktopUpdateSnapshot, String> {
+    let current = state.snapshot()?;
+    if current.beta_releases == enabled
+        || !matches!(
+            current.kind,
+            DesktopUpdateKind::Idle
+                | DesktopUpdateKind::Available
+                | DesktopUpdateKind::ReadyToUpdate
+                | DesktopUpdateKind::Failed
+                | DesktopUpdateKind::Unavailable
+        )
+    {
+        return Ok(current);
+    }
+    let preferences = DesktopUpdatePreferences {
+        beta_releases: Some(enabled),
+    };
+    if let Err(error) = write_preferences(&state.preferences_path, &preferences) {
+        desktop_log!(
+            "desktop_update_preferences_saved outcome=failure error_kind={:?}",
+            error.kind()
+        );
+        return Err("The update preference could not be saved.".to_string());
+    }
+    desktop_log!(
+        "desktop_update_preferences_saved outcome=success beta_releases={enabled} dropped_offer={}",
+        current.offer.is_some()
+    );
+    let unavailable = current.kind == DesktopUpdateKind::Unavailable;
+    let updated = state.mutate(&app, |runtime| {
+        runtime.snapshot.beta_releases = enabled;
+        if !unavailable {
+            runtime.snapshot.kind = DesktopUpdateKind::Idle;
+            runtime.snapshot.offer = None;
+            runtime.snapshot.error = None;
+            runtime.candidate = None;
+            runtime.bytes = None;
+        }
+    })?;
+    if unavailable {
+        return Ok(updated);
+    }
+    check_for_update(app, state.inner()).await
 }
 
 #[tauri::command]
@@ -536,16 +595,6 @@ pub(crate) async fn desktop_install_update(
         state.fail(&app, DesktopUpdateError::InsufficientSpace)?;
         return Err("There is not enough storage to install the update.".to_string());
     }
-    let Some(config) = state.config.clone() else {
-        state.fail(&app, DesktopUpdateError::Configuration)?;
-        return Err("Desktop Update is not configured.".to_string());
-    };
-    if let Err(error) = revalidate_candidate(&app, &config, &candidate).await {
-        state.fail(&app, error)?;
-        return Err(
-            "The update offer changed, was withdrawn, or could not be revalidated.".to_string(),
-        );
-    }
     state.mutate(&app, |runtime| {
         runtime.snapshot.kind = DesktopUpdateKind::Applying;
         runtime.snapshot.error = None;
@@ -625,127 +674,18 @@ pub(crate) fn desktop_update_mark_interactive(
     }
 }
 
-async fn check_with_key(
-    app: &AppHandle,
-    endpoint: Url,
-    public_key: &str,
-) -> Result<Option<Update>, DesktopUpdateError> {
-    let feed_host = endpoint.host_str().unwrap_or_default().to_string();
-    app.updater_builder()
-        .endpoints(vec![endpoint])
-        .map_err(|_| DesktopUpdateError::Configuration)?
-        .pubkey(public_key)
-        .timeout(UPDATE_TIMEOUT)
-        .configure_client(move |client| {
-            let feed_host = feed_host.clone();
-            client.redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() >= 5 {
-                    return attempt.stop();
-                }
-                if trusted_redirect_url(attempt.url(), &feed_host) {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-        })
-        .build()
-        .map_err(|_| DesktopUpdateError::Configuration)?
-        .check()
-        .await
-        .map_err(|_| DesktopUpdateError::Network)
-}
-
-async fn check_with_trusted_identity(
-    app: &AppHandle,
-    config: &DesktopUpdateConfig,
-) -> Result<Option<Update>, DesktopUpdateError> {
-    let mut endpoint = config.endpoint(env!("CARGO_PKG_VERSION"))?;
-    endpoint
-        .query_pairs_mut()
-        .append_pair("check", &unix_time_ms().to_string());
-    let mut update = check_with_key(app, endpoint.clone(), &config.release_public_key).await?;
-    if update
-        .as_ref()
-        .and_then(signing_identity)
-        .is_some_and(|identity| identity == "recovery")
-    {
-        let recovery_key = config
-            .recovery_public_key
-            .as_deref()
-            .ok_or(DesktopUpdateError::InvalidManifest)?;
-        update = match check_with_key(app, endpoint, recovery_key).await? {
-            Some(candidate) if signing_identity(&candidate).as_deref() == Some("recovery") => {
-                Some(candidate)
-            }
-            _ => return Err(DesktopUpdateError::InvalidManifest),
-        };
-    }
-    Ok(update)
-}
-
-async fn revalidate_candidate(
-    app: &AppHandle,
-    config: &DesktopUpdateConfig,
-    expected: &Candidate,
-) -> Result<(), DesktopUpdateError> {
-    let update = check_with_trusted_identity(app, config)
-        .await?
-        .ok_or(DesktopUpdateError::InvalidManifest)?;
-    let fresh = candidate_from_update(update)?;
-    let unchanged = fresh.offer.version == expected.offer.version
-        && fresh.offer.size_bytes == expected.offer.size_bytes
-        && fresh.expected_sha256 == expected.expected_sha256
-        && fresh.update.download_url == expected.update.download_url
-        && fresh.update.signature == expected.update.signature
-        && signing_identity(&fresh.update) == signing_identity(&expected.update);
-    unchanged
-        .then_some(())
-        .ok_or(DesktopUpdateError::InvalidManifest)
-}
-
-fn signing_identity(update: &Update) -> Option<String> {
-    update
-        .raw_json
-        .get("signingIdentity")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-}
-
-fn candidate_from_update(update: Update) -> Result<Candidate, DesktopUpdateError> {
-    let identity = signing_identity(&update).ok_or(DesktopUpdateError::InvalidManifest)?;
-    if identity != "release" && identity != "recovery" {
-        return Err(DesktopUpdateError::InvalidManifest);
-    }
-    validate_artifact_url(&update.download_url)?;
-    let size_bytes = update
-        .raw_json
-        .get("artifactSize")
-        .and_then(serde_json::Value::as_u64)
-        .filter(|size| *size > 0 && *size <= MAX_ARTIFACT_BYTES)
-        .ok_or(DesktopUpdateError::ArtifactTooLarge)?;
-    let expected_sha256 = update
-        .raw_json
-        .get("artifactSha256")
-        .and_then(serde_json::Value::as_str)
-        .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or(DesktopUpdateError::InvalidManifest)?
-        .to_ascii_lowercase();
-    let notes = update.body.clone().unwrap_or_default();
-    if notes.len() > MAX_RELEASE_NOTES_BYTES {
-        return Err(DesktopUpdateError::InvalidManifest);
-    }
-    let offer = DesktopUpdateOffer {
-        version: update.version.clone(),
-        notes,
-        size_bytes,
-        published_at: update.date.map(|date| date.to_string()),
-    };
-    Ok(Candidate {
+fn candidate_from_found(found: FoundUpdate) -> Candidate {
+    let FoundUpdate { update, offer } = found;
+    Candidate {
         update,
-        offer,
-        expected_sha256,
-    })
+        offer: DesktopUpdateOffer {
+            version: offer.version,
+            notes: offer.notes,
+            size_bytes: offer.size_bytes,
+            published_at: offer.published_at,
+        },
+        expected_sha256: offer.sha256,
+    }
 }
 
 fn unix_time_ms() -> u64 {

@@ -1,5 +1,7 @@
 # Desktop Updates have platform release and recovery keys
 
+Status: partly superseded by [ADR-0087](0087-app-updates-come-from-github-releases.md); updates come from GitHub Releases through a shared rule, with no feed, Update Graph, Recovery Key, or install-time revalidation. The Release Key and signed updater artifacts remain.
+
 Each supported Desktop platform has one protected-CI Desktop Update Release Key for ordinary releases and one offline Desktop Update Recovery Key whose public half ships in the app. A product-owned update domain serves the version-aware Desktop Update Feed from GitHub Pages so installations that missed a key-transition release can receive a trusted bridge before later updates; GitHub Releases retains the immutable updater artifacts, which remain independently protected by platform code signing.
 
 The feed offers one approved release to every eligible installation rather than assigning clients to randomized rollout buckets. Update checks disclose only channel, current version, platform, and architecture; OpenAIDE sends no installation identity or product data.

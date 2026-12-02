@@ -72,6 +72,8 @@ export type DesktopUpdateSnapshot = {
     | "shutdownFailed";
   lastCheckedAtMs?: number;
   updatedVersion?: string;
+  /** Whether checks count prerelease versions; this device's own choice. Absent: the shell has no such choice. */
+  betaReleases?: boolean;
 };
 
 /** Fixed native updater operations; callers cannot provide trust or transport configuration. */
@@ -88,6 +90,8 @@ export type DesktopUpdateCapability = {
   cancelDownload(): Promise<void>;
   restartAndUpdate(options?: { stopActiveWork?: boolean }): Promise<DesktopUpdateRestartResult>;
   openReleaseNotes(version: string): Promise<void>;
+  /** Saves whether checks count beta releases; the shell drops an offer found under the old choice and checks again. */
+  setBetaReleases(enabled: boolean): Promise<void>;
 };
 
 export type DesktopUpdateRestartResult = "started" | "activeWork" | "otherClients";
