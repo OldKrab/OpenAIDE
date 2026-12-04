@@ -1,7 +1,9 @@
 import { ComposerPreferencesStatus } from "./ComposerPreferencesStatus";
 import { ComposerContextUsageControl } from "./ContextUsageIndicator";
-import { ComposerSchedule } from "./ComposerSchedule";
-import { ArrowUp, CircleAlert, CircleStop, ListPlus, LoaderCircle, X } from "lucide-react";
+import { ComposerSendRow } from "./ComposerSendRow";
+import { CircleAlert, LoaderCircle, X } from "lucide-react";
+import { usePhone } from "./usePhone";
+import { useAgentTurn } from "./useAgentTurn";
 import { useEffect, useId, useRef, useState } from "react";
 import { useComposerFileDrop } from "./useComposerFileDrop";
 import type { AgentCommandsCatalog, AgentSlashCommand, ComposerSubmitShortcut, ConfigOptionCurrentValue, ConfigOptionsCatalog, IsolationKind } from "@openaide/app-shell-contracts";
@@ -19,7 +21,6 @@ import {
 } from "./composerDraftPolicy";
 import { composerCanSubmit, type ComposerAvailability } from "./composerAvailability";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
-import { IconButton } from "./ComposerPrimitives";
 import { shouldInsertComposerNewline, shouldQueueComposerKey, shouldSubmitComposerKey } from "./composerKeymap";
 import {
   commandCatalogKey,
@@ -33,7 +34,7 @@ import { appendQuoteToDraft } from "./quoteSelection";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
 import { useComposerHistory } from "./useComposerHistory";
 import { useSendAfterUploads } from "./useSendAfterUploads";
-import { keepTextEntryFocusOnTap, releaseTextEntryWhenKeyboardHides, usesMobileComposerBehavior } from "./mobileComposerBehavior";
+import { releaseTextEntryWhenKeyboardHides, usesMobileComposerBehavior } from "./mobileComposerBehavior";
 import { agentIntegrationInstallingLabel } from "./agentActivityPresentation";
 import { useBackNavigation } from "./useBackNavigation";
 import {
@@ -55,6 +56,8 @@ type ComposerProps = {
   configLocked?: boolean;
   configOptions?: ConfigOptionsCatalog;
   error?: string;
+  /** A failed option change, also shown inside the phone's Options panel. */
+  optionError?: string;
   fileBrowser?: TaskFileBrowserCallbacks;
   focusRequestKey?: number | string;
   historyScopeKey?: string;
@@ -99,6 +102,7 @@ export function Composer({
   configLocked = false,
   configOptions,
   error,
+  optionError,
   fileBrowser,
   focusRequestKey,
   historyScopeKey,
@@ -132,6 +136,7 @@ export function Composer({
   showIsolationSelector,
 }: ComposerProps) {
   const disabled = !availability.canEdit;
+  const phone = usePhone();
   const [openMenu, setOpenMenu] = useState<ComposerMenu | undefined>();
   const [slashPicker, setSlashPicker] = useState<SlashPickerState | undefined>();
   const [fileMentionToken, setFileMentionToken] = useState<FileMentionToken | undefined>();
@@ -344,8 +349,7 @@ export function Composer({
   };
 
   const sendable = canSubmit || canSendAfterUploads;
-  const showStopAction = Boolean(onCancel && !sendable);
-  const showSendAction = !onCancel || sendable;
+  const agentTurn = useAgentTurn(Boolean(onCancel));
   const blockedStatus = !canSubmit && availability.submissionBlockedMessage
     ? composerBlockedStatus(availability.submissionBlockedMessage)
     : undefined;
@@ -474,6 +478,9 @@ export function Composer({
       ref={composerRef}
       className="composer"
       aria-label="Message composer"
+      // Wider than a phone: mouse-sized controls (composer-desktop.css); a phone has its own layout.
+      data-desktop={phone ? undefined : true}
+      data-agent={agentTurn}
       data-file-drop={fileDropActive ? true : undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -677,6 +684,7 @@ export function Composer({
           agents={agents}
           configLocked={configLocked || optimisticConfigChange !== undefined}
           configChangeLabel={configChangeLabel}
+          optionError={optionError}
           configOptions={presentedConfigOptions}
           configLoadingLabel={configLoadingLabel}
           disabled={disabled}
@@ -729,56 +737,22 @@ export function Composer({
               <LoaderCircle aria-hidden="true" size={13} /> {blockedStatus.label}
             </span>
           ) : null}
-          {availability.submitting ? (
-            <span aria-label={availability.submitPendingLabel} className="composer-submit-pending">
-              <LoaderCircle size={14} aria-hidden="true" />
-              <span>Sending…</span>
-            </span>
-          ) : null}
-          {showStopAction && onCancel ? (
-            <IconButton
-              ariaLabel={cancelLabel}
-              className="composer-stop-button"
-              icon={<CircleStop size={14} />}
-              onClick={onCancel}
-              onMouseDown={keepTextEntryFocusOnTap}
-            />
-          ) : null}
-          {onAddToQueue && hasDraftContent && !availability.submitting ? (
-            <IconButton
-              ariaLabel="Add to queue"
-              className="composer-queue-button"
-              disabled={!canAddToQueue}
-              icon={<ListPlus size={15} />}
-              keyShortcuts="Control+Shift+Enter Meta+Shift+Enter"
-              onClick={onAddToQueue}
-              title="Add to queue (Ctrl/Cmd+Shift+Enter)"
-            />
-          ) : null}
-          {onSchedule && hasDraftContent && !availability.submitting ? (
-            <ComposerSchedule disabled={!canAddToQueue} onSchedule={onSchedule} />
-          ) : null}
-          {sendAfterUploads.waiting ? (
-            <button
-              aria-label="Cancel sending after upload"
-              className="composer-submit-pending composer-send-after-uploads"
-              onClick={() => sendAfterUploads.cancel("cancelled")}
-              title="Sends when the upload finishes. Click to cancel."
-              type="button"
-            >
-              <LoaderCircle size={14} aria-hidden="true" />
-              <span>Sends after upload</span>
-              <X aria-hidden="true" className="composer-send-after-uploads-cancel" size={13} />
-            </button>
-          ) : !availability.submitting && showSendAction ? (
-            <IconButton
-              ariaLabel={availability.submitActionLabel}
-              className="composer-send-button"
-              disabled={!sendable}
-              icon={<ArrowUp size={15} />}
-              onClick={requestSend}
-            />
-          ) : null}
+          <ComposerSendRow
+            cancelLabel={cancelLabel}
+            canQueue={canAddToQueue}
+            hasDraft={hasDraftContent}
+            onAddToQueue={onAddToQueue}
+            onCancel={onCancel}
+            onCancelWaiting={() => sendAfterUploads.cancel("cancelled")}
+            onSchedule={onSchedule}
+            onSend={requestSend}
+            phone={phone}
+            sendable={sendable}
+            sendLabel={availability.submitActionLabel}
+            sendingLabel={availability.submitPendingLabel ?? "Sending"}
+            submitting={availability.submitting}
+            waiting={sendAfterUploads.waiting}
+          />
         </div>
       </div>
     </section>

@@ -1,0 +1,148 @@
+/*
+ * The phone Composer's busy moments. The row holds the same pieces whether or not the
+ * Agent works: Add context, Options, usage, and Send or Stop. A draft adds one quiet button beside
+ * Send for the other ways to send (Add to queue, Send later), so Options keeps its whole label.
+ * Usage is one button for the Task's context and the account's limits.
+ */
+@media (max-width: 760px) {
+  /* 8px between the two, so a thumb aimed at one does not land on the other. */
+
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .composer-send-options-button[aria-expanded="true"] {
+    background: var(--oa-raised);
+  }
+
+  /* Send arrives with the draft the same way the chevron does, so the two read as one pair. */
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .composer-actions:has(.composer-send-options-slot:not([data-leaving])) {
+    gap: 2px;
+  }
+
+  /*
+   * A draft adds a button, so the ring alone carries the context while one is written (its label
+   * keeps the number), and Options keeps its whole label at 412px. The number folds away and comes
+   * back on the same 200 ms as the button beside Send grows and shrinks, so the row moves as one
+   * instead of snapping when either ends. A limit warning keeps its words, name included, because
+   * "9% left" alone would read as the context.
+   */
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .context-usage-compact:not(.usage-alert) {
+    transition: gap 200ms cubic-bezier(0.23, 1, 0.32, 1), padding-inline 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .context-usage-compact:not(.usage-alert) > span {
+    max-width: 5ch;
+    overflow: hidden;
+    transition: max-width 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease-out;
+  }
+
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .composer-actions:has(.composer-send-options-slot:not([data-leaving])) .context-usage-compact:not(.usage-alert) {
+    min-width: 40px;
+    justify-content: center;
+    gap: 0;
+    padding-inline: 0;
+  }
+
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .composer-actions:has(.composer-send-options-slot:not([data-leaving])) .context-usage-compact:not(.usage-alert) > span {
+    max-width: 0;
+    opacity: 0;
+  }
+
+  body[data-shell="web"] .task-surface:not(.new-task-surface) .composer-footer:has(.composer-send-options-slot:not([data-leaving])) .composer-pill {
+    padding-inline: 6px;
+  }
+
+  /* Usage: the ring is the Task's context; words in a warning colour mean an account limit. */
+  /* The warning tone, darkened in the light theme until the small words reach 4.5:1 on the card. */
+  body[data-shell="web"] .task-surface .context-usage-compact.usage-alert > span {
+    color: var(--account-limit-tone);
+    font-weight: 600;
+  }
+
+  body[data-shell="web"] .task-surface .context-usage-compact {
+    gap: 6px;
+    white-space: nowrap;
+  }
+}
+
+/* The send options list, in the add menu's row style: icon, what it does, then when it sends. */
+.oa-popup-surface.composer-send-options:not(.composer-schedule) {
+  padding: 6px;
+}
+
+.composer-send-options-list {
+  display: grid;
+  gap: 2px;
+}
+
+.composer-send-option {
+  min-height: 56px;
+  border: 0;
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-text);
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px 12px;
+  text-align: left;
+  font: inherit;
+}
+
+.composer-send-option svg {
+  color: color-mix(in oklch, var(--oa-text) 70%, var(--oa-muted));
+}
+
+.composer-send-option span {
+  display: grid;
+  gap: 2px;
+}
+
+.composer-send-option strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.composer-send-option small {
+  color: var(--oa-muted);
+  font-size: 13px;
+}
+
+.composer-send-option:active,
+.composer-send-option:focus-visible {
+  background: var(--oa-raised);
+  outline: none;
+}
+
+.composer-send-options-back {
+  min-height: 48px;
+  margin: -6px -6px 4px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--oa-muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 15px;
+}
+
+/* One panel, two readings: the context first, then the account's limits under a hairline. */
+.oa-popup-surface.usage-popup .account-limits-panel {
+  border-top: 1px solid var(--oa-border);
+  padding-top: 4px;
+}
+
+.oa-popup-surface.usage-popup .context-usage-panel + .account-limits-panel .context-usage-panel-header button {
+  display: none;
+}
+
+.oa-popup-surface.usage-popup .account-limits-panel .context-usage-panel-header {
+  min-height: 36px;
+}
+
+
+
+/* Light theme: the warning hue kept, its lightness lowered so "5h: 9% left" reads at 4.5:1. */
+body[data-theme="light"] .task-surface .context-usage-compact.usage-alert > span {
+  color: oklch(from var(--account-limit-tone) min(l, 0.5) c h);
+}

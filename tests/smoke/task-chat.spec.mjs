@@ -163,12 +163,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await send(page, "smoke:hold");
     await expect(page.getByLabel("Task chat").getByText("Waiting for steering", { exact: true })).toBeVisible();
     await editor.fill("Ordinary queued follow-up");
-    await page.getByRole("button", { name: "Add to queue", exact: true }).click();
+    await addToQueue(page, "click");
     const ordinary = queue.locator("li").filter({ hasText: "Ordinary queued follow-up" });
     await expect(ordinary).toBeVisible();
     await ordinary.getByRole("button", { name: "Delete queued message" }).click();
     await expect(ordinary).toHaveCount(0);
-    await page.getByLabel("Stop task").click();
+    await pressStop(page, "click");
     await expect(queue).toContainText("Paused after interrupted work");
     const schedule = queue.locator("time");
     expect(await schedule.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -707,14 +707,14 @@ test("keeps the Composer focused through touch taps on Chat, blank space, and St
     await expect(page.getByLabel("Task chat").getByText("Waiting for steering", { exact: true })).toBeVisible();
     await editor.tap();
     await editor.pressSequentially("Touch queued follow-up");
-    await page.getByRole("button", { name: "Add to queue", exact: true }).tap();
+    await addToQueue(page, "tap");
     const queue = page.getByRole("region", { name: "Queued messages", exact: true });
     await expect(queue).toContainText("Touch queued follow-up");
     await expect(editor).not.toBeFocused();
 
     await editor.tap();
     await expect(editor).toBeFocused();
-    await page.getByLabel("Stop task").tap();
+    await pressStop(page, "tap");
     await expect(queue).toContainText("Paused after interrupted work");
     await expect(editor).toBeFocused();
   } finally {
@@ -751,7 +751,7 @@ test("releases the Composer when the app reports the software keyboard hidden, s
   }
 });
 
-test("uses a mobile context button and keeps the desktop meter on the rounded edge", async ({ page }) => {
+test("keeps the context in one usage button in the Composer row on a phone and on a computer", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await openPreparedNewTask(page);
   await send(page, "smoke:context-usage-curve");
@@ -769,16 +769,17 @@ test("uses a mobile context button and keeps the desktop meter on the rounded ed
   expect(placeholderOffset).toEqual([true, true, true]);
   await editor.fill(Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n"));
 
-  const mobileMeter = page.locator(".context-usage-compact");
+  const mobileMeter = page.locator(".composer-actions .context-usage-compact");
   await expect(mobileMeter).toBeVisible();
-  await expect(page.locator(".context-usage-edge")).toHaveCount(0);
   const mobileBounds = await mobileMeter.boundingBox();
   const mobileComposer = await composer.boundingBox();
-  expect(mobileBounds.width).toBeGreaterThanOrEqual(44);
   // The meter leaves the Composer footer at its controls' height, and its hit area still spans
   // the 44px touch target.
   const mobileFooter = await page.locator(".composer-footer").boundingBox();
-  const sendButton = await page.locator(".composer-send-button").boundingBox();
+  const sendButton = await page.locator(".composer-send-circle").boundingBox();
+  // With a draft the meter gives its number's room to the send options and keeps its ring as wide
+  // as the round controls.
+  expect(mobileBounds.width).toBeGreaterThanOrEqual(sendButton.width);
   expect(mobileFooter.height).toBe(sendButton.height);
   // The Composer card sits 8px from the screen's sides and bottom edge, and the shaped end controls
   // sit the same 12px inside its bottom and side edges.
@@ -814,7 +815,7 @@ test("uses a mobile context button and keeps the desktop meter on the rounded ed
   expect(mobileBounds.x).toBeGreaterThanOrEqual(mobileComposer.x);
   expect(mobileBounds.x + mobileBounds.width).toBeLessThanOrEqual(mobileComposer.x + mobileComposer.width);
   await mobileMeter.click();
-  const mobileDetails = page.getByRole("dialog", { name: "Context usage details" });
+  const mobileDetails = page.getByRole("dialog", { name: "Usage details" });
   await expect(mobileDetails).toBeVisible();
   const mobileDetailsBounds = await mobileDetails.boundingBox();
   expect(mobileDetailsBounds.x).toBeGreaterThanOrEqual(0);
@@ -824,77 +825,23 @@ test("uses a mobile context button and keeps the desktop meter on the rounded ed
   await expect(mobileDetails).toHaveCount(0);
   await expect(editor).toContainText("line 80");
   await page.setViewportSize({ width: 1_200, height: 800 });
-  const meterEdge = page.locator(".context-usage-edge");
-  await expect(meterEdge).toBeVisible();
-  const geometry = await composer.evaluate((element) => ({
-    height: element.getBoundingClientRect().height,
-    radius: getComputedStyle(element).borderTopRightRadius,
-  }));
-  const edgeGeometry = await measureContextEdge(meterEdge, Number.parseFloat(geometry.radius));
-
-  expect(geometry.height).toBeGreaterThan(initialHeight);
-  expect(edgeGeometry.height).toBe(geometry.height);
-  expect(edgeGeometry.viewBoxHeight).toBe(geometry.height);
-  expect(edgeGeometry.width).toBe(20);
-  expect(edgeGeometry.straightThickness).toBeCloseTo(1.5, 1);
-  expect(edgeGeometry.cornerEndThickness).toBeGreaterThan(0.1);
-  expect(edgeGeometry.cornerEndThickness).toBeLessThan(0.75);
-  expect(edgeGeometry.cornerThicknesses).toEqual(
-    edgeGeometry.cornerThicknesses.toSorted((a, b) => b - a),
-  );
-  expect(edgeGeometry.cornerThicknesses).toEqual([
-    expect.closeTo(1.3, 1),
-    expect.closeTo(0.88, 1),
-    expect.closeTo(0.45, 1),
-    expect.closeTo(0.26, 1),
-  ]);
-
-  const meter = page.locator(".context-usage-meter");
-  await meter.hover();
-  const tooltip = page.getByRole("tooltip", { name: "context 12%" });
-  await expect(tooltip).toBeVisible();
-  // The Chat column leaves no room beside the Composer at this width, so the readout stays inside.
-  await expect(tooltip).toHaveAttribute("data-side", "inside");
-  const composerBounds = await composer.boundingBox();
-  expect(composerBounds).not.toBeNull();
-  // Visibility can become observable while the hover transform is still settling.
-  await expect.poll(async () => {
-    const tooltipBounds = await tooltip.boundingBox();
-    const currentEdgeBounds = await meterEdge.boundingBox();
-    if (!tooltipBounds || !currentEdgeBounds) return 0;
-    return currentEdgeBounds.x + currentEdgeBounds.width - tooltipBounds.x - tooltipBounds.width;
-  }).toBeGreaterThan(4);
-  const settledTooltipBounds = await tooltip.boundingBox();
-  const settledEdgeBounds = await meterEdge.boundingBox();
-  expect(settledTooltipBounds).not.toBeNull();
-  expect(settledEdgeBounds).not.toBeNull();
-  const tooltipGap = settledEdgeBounds.x + settledEdgeBounds.width
-    - settledTooltipBounds.x - settledTooltipBounds.width;
-  expect(tooltipGap).toBeLessThan(9);
-  // Level with the 12% fill, but never lower than the send control allows.
-  expect(settledTooltipBounds.y + settledTooltipBounds.height / 2).toBeCloseTo(
-    composerBounds.y + Math.min(composerBounds.height * 0.88, composerBounds.height - 60),
-    0,
-  );
-
-  await page.setViewportSize({ width: 1_200, height: 800 });
-  const desktopGeometry = await composer.evaluate((element) => ({
-    height: element.getBoundingClientRect().height,
-    radius: getComputedStyle(element).borderTopRightRadius,
-  }));
-  const desktopEdgeGeometry = await measureContextEdge(
-    meterEdge,
-    Number.parseFloat(desktopGeometry.radius),
-  );
-  expect(desktopEdgeGeometry.height).toBe(desktopGeometry.height);
-  expect(desktopEdgeGeometry.viewBoxHeight).toBe(desktopGeometry.height);
-  expect(desktopEdgeGeometry.width).toBe(20);
-  expect(desktopEdgeGeometry.straightThickness).toBeCloseTo(1.5, 1);
-  expect(desktopEdgeGeometry.cornerEndThickness).toBeGreaterThan(0.1);
-  expect(desktopEdgeGeometry.cornerEndThickness).toBeLessThan(0.75);
-  expect(desktopEdgeGeometry.cornerThicknesses).toEqual(
-    desktopEdgeGeometry.cornerThicknesses.toSorted((a, b) => b - a),
-  );
+  // A computer keeps the same button in the row, at mouse size, and opens the details right above it.
+  const desktopMeter = page.locator(".composer[data-desktop] .composer-actions .context-usage-compact");
+  await expect(desktopMeter).toBeVisible();
+  await expect(desktopMeter).toHaveText("12%");
+  const composerHeight = await composer.evaluate((element) => element.getBoundingClientRect().height);
+  expect(composerHeight).toBeGreaterThan(initialHeight);
+  await desktopMeter.click();
+  const desktopDetails = page.getByRole("dialog", { name: "Usage details" });
+  await expect(desktopDetails).toBeVisible();
+  await expect(desktopDetails).toContainText("12% used");
+  const meterBounds = await desktopMeter.boundingBox();
+  const desktopDetailsBounds = await desktopDetails.boundingBox();
+  expect(desktopDetailsBounds.y + desktopDetailsBounds.height).toBeLessThanOrEqual(meterBounds.y);
+  expect(desktopDetailsBounds.x + desktopDetailsBounds.width).toBeLessThanOrEqual(1_200);
+  await page.keyboard.press("Escape");
+  await expect(desktopDetails).toHaveCount(0);
+  await expect(editor).toContainText("line 80");
 });
 
 test("keeps collapsed tool rows equally spaced with and without details", async ({ page }) => {
@@ -1745,50 +1692,24 @@ test("renders, validates, submits, and persists an Agent question", async ({ pag
   await expect(page.getByLabel("Task status: Idle")).toBeVisible();
 });
 
-async function measureContextEdge(meterEdge, radius) {
-  return meterEdge.evaluate((element, curveRadius) => {
-    const path = element.querySelector(".context-usage-edge-track");
-    if (!(element instanceof SVGSVGElement) || !(path instanceof SVGGeometryElement)) {
-      throw new Error("Context edge SVG geometry is missing");
-    }
+/**
+ * Presses Stop. On a phone, Send turns into Stop once the draft is sent or queued, and that Stop
+ * ignores presses for its first 400 ms, so a second tap meant for Send cannot stop the Agent.
+ */
+async function pressStop(page, action) {
+  // timing: expiry — waits out the 400 ms guard; the Agent is held at its steering gate, so nothing else changes meanwhile.
+  await page.waitForTimeout(500);
+  await page.getByLabel("Stop task")[action]();
+}
 
-    const containsPoint = (x, y) => {
-      const point = element.createSVGPoint();
-      point.x = x;
-      point.y = y;
-      return path.isPointInFill(point);
-    };
-    const filledRun = (start, end, pointAt) => {
-      const step = 0.01;
-      let first;
-      let last;
-      for (let position = start; position <= end; position += step) {
-        const [x, y] = pointAt(position);
-        if (!containsPoint(x, y)) continue;
-        first ??= position;
-        last = position;
-      }
-      return first === undefined ? 0 : last - first + step;
-    };
-
-    const bounds = element.getBoundingClientRect();
-    const curveStartX = 20 - curveRadius;
-    const radialThickness = (progress) => {
-      const angle = progress * Math.PI / 2;
-      return filledRun(curveRadius - 2, curveRadius, (sampleRadius) => [
-        curveStartX + sampleRadius * Math.cos(angle),
-        curveRadius - sampleRadius * Math.sin(angle),
-      ]);
-    };
-    return {
-      height: bounds.height,
-      width: bounds.width,
-      viewBoxHeight: element.viewBox.baseVal.height,
-      straightThickness: filledRun(0, 20, (x) => [x, bounds.height / 2]),
-      cornerEndThickness: filledRun(0, curveRadius, (y) => [curveStartX + 0.05, y]),
-      cornerThicknesses: [0.25, 0.5, 0.75, 0.95].map(radialThickness),
-    };
-  }, radius);
+/**
+ * Opens the ways to send other than now and picks Add to queue. They sit behind the dot on Send on
+ * a computer and behind the circle beside Send on a phone, which also holds Stop while the Agent works.
+ */
+async function addToQueue(page, action) {
+  const options = /^Add to queue(,| or)/;
+  await page.getByRole("button", { name: options })[action]();
+  await page.getByRole("dialog", { name: options }).getByRole("button", { name: /^Add to queue/ })[action]();
 }
 
 /** Samples every animation frame so transient virtual-row collisions cannot self-heal unnoticed. */
@@ -1861,7 +1782,8 @@ async function openPreparedNewTask(page) {
     .toHaveAttribute("contenteditable", "plaintext-only");
   // Drafting is allowed before preparation finishes. Wait for the fixture's live
   // session catalog before clicking controls whose capabilities are still loading.
-  const mode = page.getByRole("button", { name: /^(Balanced|Verbose)$/ });
+  // A computer shows the mode itself; a phone keeps every option behind one chip that counts them.
+  const mode = page.getByRole("button", { name: /^(Balanced|Verbose|Options · 1)$/ });
   await expect(mode).toBeVisible();
   await expect(mode).toBeEnabled();
   await expect(page.getByLabel("Send message")).toBeDisabled();

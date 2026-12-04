@@ -8,14 +8,9 @@
 }
 
 .composer-context-host .composer-actions {
-  /* Keep actions outside the 16px edge meter without doubling composer padding. */
+  /* Holds the row's right end 3 px in from the card's padding, which keeps Send's dot clear of the
+     rounded corner (composer-desktop-send.css). */
   margin-right: 3px;
-}
-
-.context-usage-interaction {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
 }
 
 .context-usage-compact {
@@ -87,63 +82,6 @@
   height: 44px;
 }
 
-.context-usage-meter {
-  --context-usage-color: var(--oa-focus);
-  width: 16px;
-  height: 100%;
-  position: absolute;
-  right: -1px;
-  top: 0;
-  z-index: 1;
-  border: 0;
-  background: transparent;
-  cursor: default;
-  padding: 0;
-  pointer-events: auto;
-}
-
-.context-usage-meter:focus-visible {
-  outline: 1px solid var(--oa-focus);
-  outline-offset: 2px;
-}
-
-.context-usage-edge {
-  width: 20px;
-  height: 100%;
-  position: absolute;
-  inset: 0 0 0 auto;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.context-usage-edge-track,
-.context-usage-edge-fill {
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-  color: var(--context-usage-color);
-}
-
-.context-usage-edge-track {
-  fill: color-mix(in oklch, var(--oa-muted) 28%, transparent);
-}
-
-.context-usage-edge-fill {
-  clip-path: inset(calc(100% - var(--context-usage-percent)) 0 0 0);
-  fill: var(--context-usage-color);
-  opacity: .52;
-  transition:
-    clip-path 180ms cubic-bezier(.22, 1, .36, 1),
-    fill 180ms ease-out,
-    opacity 140ms ease-out;
-}
-
-.context-usage-meter:hover .context-usage-edge-fill,
-.context-usage-meter:focus-visible .context-usage-edge-fill {
-  opacity: .68;
-}
-
 .context-usage-meter-high,
 .context-usage-panel-high {
   --context-usage-color: var(--oa-warning);
@@ -152,72 +90,6 @@
 .context-usage-meter-critical,
 .context-usage-panel-critical {
   --context-usage-color: var(--oa-danger);
-}
-
-/*
- * The same readout the account limit meters raise: a name and a value coming into focus from the
- * line they describe, level with the fill where the Composer has room. Its backdrop is the Composer's own surface, so it reads
- * as lettering on the Composer rather than a box, and still covers a draft line beneath it.
- */
-.context-usage-tooltip {
-  position: absolute;
-  right: 7px;
-  /* Level with the fill, but held clear of the rounded corner above and the send control below. */
-  top: clamp(16px, calc(100% - var(--context-usage-percent)), calc(100% - 60px));
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  border-radius: 4px;
-  background: color-mix(in oklch, var(--oa-panel) 76%, var(--oa-bg));
-  color: var(--oa-muted);
-  padding: 1px 4px;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 12px;
-  letter-spacing: .02em;
-  white-space: nowrap;
-  opacity: 0;
-  filter: blur(3px);
-  pointer-events: none;
-  transform: translate(5px, -50%);
-  transition:
-    opacity 140ms ease,
-    filter 140ms ease,
-    transform 140ms ease;
-}
-
-.context-usage-tooltip b {
-  color: var(--context-usage-color, var(--oa-text));
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.context-usage-meter:hover .context-usage-tooltip,
-.context-usage-meter:focus-visible .context-usage-tooltip {
-  opacity: 1;
-  filter: none;
-  transform: translate(0, -50%);
-  transition:
-    opacity 220ms ease,
-    filter 260ms ease,
-    transform 320ms cubic-bezier(.16, 1, .3, 1);
-}
-
-/*
- * With room in the Chat column the readout stands outside the Composer, right beside the fill it
- * reads, where it covers neither the draft nor a control.
- */
-.context-usage-tooltip[data-side="outside"] {
-  right: auto;
-  left: calc(100% + 6px);
-  top: clamp(8px, calc(100% - var(--context-usage-percent)), calc(100% - 8px));
-  background: none;
-  padding: 0;
-  transform: translate(-5px, -50%);
-}
-
-.context-usage-meter:is(:hover, :focus-visible) .context-usage-tooltip[data-side="outside"] {
-  transform: translate(0, -50%);
 }
 
 /* Opening the details replays the reading: the bar fills from empty to what is used. */
@@ -234,9 +106,11 @@
   border: 1px solid var(--oa-border);
   border-radius: 10px;
   background: var(--oa-panel);
+  /* A shadow is dark in both themes. Mixed from the text colour it turned light in the
+     dark theme and drew a pale glow round every popup; there the border carries the edge instead. */
   box-shadow:
-    0 8px 24px color-mix(in oklch, var(--oa-text) 14%, transparent),
-    0 2px 6px color-mix(in oklch, var(--oa-text) 8%, transparent);
+    0 8px 24px oklch(0 0 0 / var(--oa-popup-shadow-strength, 0.14)),
+    0 2px 6px oklch(0 0 0 / calc(var(--oa-popup-shadow-strength, 0.14) * 0.6));
   color: var(--oa-text);
   padding: 12px;
   pointer-events: auto;
@@ -382,10 +256,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .context-usage-edge-fill,
-  .context-usage-horizontal-track span,
-  .context-usage-tooltip {
-    filter: none;
+  .context-usage-horizontal-track span {
     transition: none;
   }
 

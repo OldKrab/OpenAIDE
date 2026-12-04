@@ -9,11 +9,6 @@
   left: 0;
 }
 
-.composer-model-menu {
-  --oa-popup-content-max-height: 320px;
-  max-height: 320px;
-}
-
 .composer-file-browser-popover {
   --oa-popup-content-max-height: min(320px, calc(100dvh - 24px));
   width: min(430px, calc(100vw - 32px));

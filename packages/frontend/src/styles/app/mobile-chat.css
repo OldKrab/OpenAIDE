@@ -199,8 +199,7 @@
     padding-inline: 12px;
   }
 
-  .composer-footer > .composer-icon-button,
-  .composer-footer > .composer-submit-pending {
+  .composer-footer > .composer-icon-button {
     grid-column: 2;
     justify-self: end;
   }
@@ -231,8 +230,7 @@
   }
 
   .composer-pill,
-  .composer-boolean-control,
-  .composer-submit-pending {
+  .composer-boolean-control {
     min-height: 30px;
   }
 
@@ -246,17 +244,11 @@
 
   .composer-controls .composer-icon-button,
   .composer-actions .composer-icon-button,
-  .composer-submit-pending,
   .composer-footer > .composer-icon-button {
     min-height: 36px;
     min-width: 36px;
     width: 36px;
     height: 36px;
-  }
-
-  .composer-submit-pending {
-    width: auto;
-    padding-inline: 6px;
   }
 
   .new-task-context-controls .composer-pill {
@@ -277,7 +269,8 @@
   }
 
   /* A disabled button swallows the tap's mouse events and still takes focus from the Composer. */
-  .composer-icon-button:disabled {
+  .composer-icon-button:disabled,
+  .composer-send-circle:disabled {
     pointer-events: none;
   }
 }

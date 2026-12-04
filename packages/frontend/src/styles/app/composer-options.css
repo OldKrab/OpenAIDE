@@ -386,13 +386,6 @@
   cursor: pointer;
 }
 
-.composer-overflow-menu-row:hover:not(:disabled) small,
-.composer-overflow-menu-row:focus-visible small,
-.composer-overflow-menu-row:hover:not(:disabled) .composer-menu-end-icon,
-.composer-overflow-menu-row:focus-visible .composer-menu-end-icon {
-  color: var(--oa-text);
-}
-
 .composer-preferences-status.composer-footer-status {
   max-width: 100%;
   width: 100%;

@@ -55,7 +55,12 @@ test("shows live preferences and explicit recovery at wide and narrow widths", a
     await editor.fill("smoke:basic");
     await harness.release("session-new");
     await expect(page.getByText("Applying your preferences…", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Balanced → Verbose, updating Agent option", { exact: true }).filter({ visible: true })).toHaveAttribute("aria-disabled", "true");
+    if (width > 760) {
+      await expect(page.getByLabel("Balanced → Verbose, updating Agent option", { exact: true }).filter({ visible: true })).toHaveAttribute("aria-disabled", "true");
+    } else {
+      // A phone keeps the option behind one chip, which says the change is still being applied.
+      await expect(page.getByRole("button", { name: "Options · 1, updating Agent option", exact: true })).toHaveAttribute("aria-busy", "true");
+    }
     await expect(page.getByLabel("Send message", { exact: true })).toBeDisabled();
     await expect(editor).toBeEditable();
     await page.screenshot({ path: info.outputPath(`preferences-${width}-applying.png`) });
@@ -65,7 +70,17 @@ test("shows live preferences and explicit recovery at wide and narrow widths", a
     await page.screenshot({ path: info.outputPath(`preferences-${width}-failed.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.getByRole("button", { name: action, exact: true }).click();
-    await expect(page.getByRole("button", { name: action === "Retry" ? "Verbose" : "Balanced", exact: true })).toBeEnabled();
+    const kept = action === "Retry" ? "Verbose" : "Balanced";
+    if (width > 760) {
+      await expect(page.getByRole("button", { name: kept, exact: true })).toBeEnabled();
+    } else {
+      const chip = page.getByRole("button", { name: "Options · 1", exact: true });
+      await expect(chip).toBeEnabled();
+      await chip.click();
+      await expect(page.getByRole("dialog", { name: "Options" }).getByRole("menuitemradio", { name: kept })).toHaveAttribute("aria-checked", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog", { name: "Options" })).toBeHidden();
+    }
     await expect(page.getByLabel("Send message", { exact: true })).toBeEnabled();
     await page.getByLabel("Send message", { exact: true }).click();
     await expect(page.getByLabel("Task chat", { exact: true })).toBeVisible();

@@ -43,6 +43,11 @@ type AnchoredPopupProps = {
   onOpenChange: (open: boolean) => void;
   open: boolean;
   placement?: Placement;
+  /**
+   * `shrink` lets the surface leave the way it came, scaling back toward its opener while
+   * it fades, instead of the default near-instant fade. Its CSS sets the transform origin.
+   */
+  exit?: "shrink";
   trigger: (props: PopupTriggerProps) => ReactNode;
 };
 
@@ -324,6 +329,7 @@ function BrowserAnchoredPopup({
   anchorRef,
   children,
   className,
+  exit,
   label,
   onOpenChange,
   open,
@@ -367,6 +373,11 @@ function BrowserAnchoredPopup({
   const click = useClick(context);
   const dismiss = useDismiss(context, {
     outsidePress: (event) => {
+      // Floating UI asks before it checks the target, so a press on this popup's own trigger
+      // arrives here too. Leave it alone: its click must reach the trigger, which then closes
+      // the popup. Swallowing it left the popup open on every second tap of its button.
+      const trigger = refs.domReference.current;
+      if (trigger && event.target instanceof Node && trigger.contains(event.target)) return false;
       swallowTouchDismissClick(event);
       return true;
     },
@@ -375,8 +386,8 @@ function BrowserAnchoredPopup({
   const role = useRole(context, { role: surfaceRole });
   const { getFloatingProps, getReferenceProps } = useInteractions([click, dismiss, role]);
   const transition = useTransitionStyles(context, {
-    close: { opacity: 0 },
-    duration: { close: 45, open: 45 },
+    close: exit === "shrink" && !prefersReducedMotion() ? { opacity: 0, scale: "0.96" } : { opacity: 0 },
+    duration: { close: exit === "shrink" ? 130 : 45, open: 45 },
     initial: { opacity: 0 },
     open: { opacity: 1 },
   });
@@ -502,4 +513,8 @@ function moveMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
   const direction = event.key === "ArrowDown" ? 1 : -1;
   const fallbackIndex = direction === 1 ? -1 : 0;
   items[(currentIndex === -1 ? fallbackIndex : currentIndex + direction + items.length) % items.length].focus();
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }

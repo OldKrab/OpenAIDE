@@ -1,0 +1,426 @@
+/*
+ * The phone's Options panel, one row per Agent option in the form its values call for:
+ * a switch, segments with a travelling thumb, or a row that opens its list under itself with a
+ * travelling marker. Its movement rules are composer-phone-motion.css's; reduced motion is handled
+ * there too.
+ */
+/* Computers draw the same rows in their option menus, so these rules hold at every width;
+   composer-desktop-options.css sets the mouse density. Only the panel carries these classes. */
+@media all {
+  /* ---- The Options panel ---------------------------------------------------------------------- */
+  body[data-shell="web"] .oa-popup-surface.composer-options-popup {
+    --oa-popup-content-max-height: min(620px, calc(100dvh - 96px));
+    width: min(360px, calc(100vw - 16px));
+    padding: 6px;
+    overscroll-behavior: contain;
+  }
+
+  /*
+   * The shared menu styles every span as a one-line grid cell (part-07.css). The panel undoes that
+   * for its own text, and every panel rule below starts at `.composer-options-panel` so it outranks
+   * the shared one.
+   */
+  /* `:where` keeps this at two classes: above the shared rule, below every panel rule that follows. */
+  /* Text kept only for screen readers keeps its own clipping: let it wrap and overflow and a 1 px
+     column of words makes the panel scroll. */
+  .oa-popup-surface .composer-options-panel :where(span, small):where(:not(.visually-hidden)) {
+    display: inline;
+    min-width: 0;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .composer-options-panel {
+    display: grid;
+    gap: 2px;
+  }
+
+  .composer-options-panel .rolling-text {
+    display: inline-grid;
+    overflow-x: visible;
+    overflow-y: clip;
+  }
+
+  .composer-options-panel .rolling-text > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-options-panel .composer-option-label {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+    text-align: left;
+  }
+
+  .composer-options-panel .composer-option-label > span {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--oa-text);
+    overflow-wrap: break-word;
+  }
+
+  .composer-options-panel .composer-option-label > small {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--oa-muted);
+  }
+
+  /* One row per option: 52 px tall, its name on the left, what is set on the right. */
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-summary,
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-switch,
+  .composer-options-panel .composer-option-fixed {
+    width: 100%;
+    min-height: 52px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--oa-text);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    font: inherit;
+    text-align: left;
+  }
+
+  .composer-options-panel .composer-option-fixed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  /* The option's name keeps whole words; a long or pending value gives way first, with an ellipsis. */
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-summary {
+    grid-template-columns: fit-content(60%) minmax(0, 1fr) auto;
+  }
+
+  .composer-options-panel .composer-option-summary > .composer-option-value {
+    justify-self: end;
+    max-width: 100%;
+  }
+
+  /* Chrome counts break-word's breaks into the min-content width, so the name breaks at spaces only. */
+  .composer-options-panel .composer-option-summary > .composer-option-label {
+    min-width: min-content;
+  }
+
+  /* Any text an Agent sends may be one long word (an identifier, a path): it breaks rather than
+     running out of its row. break-word, not anywhere, so a column's minimum width stays a whole word. */
+  .oa-popup-surface .composer-options-panel {
+    overflow-wrap: break-word;
+  }
+
+  /* Values stay on one line, every inner span included (the reset above would let them wrap). */
+  .composer-options-panel .composer-option-value :where(span) {
+    white-space: nowrap;
+  }
+
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-summary:focus-visible,
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-switch:focus-visible,
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-value-row:focus-visible,
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-segment:focus-visible {
+    outline: 2px solid var(--oa-focus);
+    outline-offset: -2px;
+  }
+
+  .composer-options-panel .composer-option-value {
+    min-width: 0;
+    /* Room for "GPT-5.2 Codex → GPT-5.2 mini" while a change is pending; option names are short. */
+    max-width: 66vw;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    color: color-mix(in oklch, var(--oa-text) 70%, var(--oa-muted));
+    white-space: nowrap;
+  }
+
+  /* While the Agent answers: the confirmed value, an arrow, the asked-for value, a spinner. It comes
+     in after a moment, so a change confirmed at once never flashes it. */
+  .composer-options-panel .composer-option-pending {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--oa-muted);
+    white-space: nowrap;
+    animation: composer-late-in 160ms ease-out 300ms both;
+  }
+
+  /* The value asked for is the news: it keeps its size, and the confirmed value gives way. */
+  .composer-options-panel .composer-option-pending-target {
+    flex: none;
+    min-width: auto;
+    font-size: 15px;
+    color: var(--oa-text);
+  }
+
+  .composer-options-panel .composer-option-chevron {
+    color: var(--oa-muted);
+    transition: rotate 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .composer-options-panel .composer-option-list-row[data-open] .composer-option-chevron {
+    rotate: 180deg;
+  }
+
+  /* An opened row becomes a group on a quiet tone: its name on top, its values under it. */
+  .composer-options-panel .composer-option-list-row {
+    border-radius: 12px;
+    transition: background-color 200ms ease-out;
+  }
+
+  .composer-options-panel .composer-option-list-row[data-open] {
+    background: color-mix(in oklch, var(--oa-text) 5%, transparent);
+  }
+
+  .composer-options-panel .composer-option-unfold {
+    overflow: clip;
+  }
+
+  .composer-options-panel .composer-option-unfold[data-closing] {
+    pointer-events: none;
+  }
+
+  /* Values line up with the option names above them: one left edge through the panel. */
+  .composer-options-panel .composer-option-values {
+    position: relative;
+    max-height: calc(5.5 * 56px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 0 4px;
+    display: grid;
+    gap: 2px;
+  }
+
+  .composer-options-panel .composer-option-value-group {
+    display: grid;
+    gap: 2px;
+  }
+
+  .composer-options-panel .composer-option-group {
+    display: block;
+    padding: 10px 12px 4px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--oa-muted);
+  }
+
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-value-row {
+    position: relative;
+    z-index: 1;
+    min-height: 48px;
+    padding: 7px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--oa-text);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 20px;
+    align-items: center;
+    gap: 10px;
+    font: inherit;
+  }
+
+  /* The weight never changes with the choice: the travelling surface and the check mark it, so the
+     text does not jump before the surface arrives. */
+  .composer-options-panel .composer-option-value-row .composer-option-label > span {
+    font-weight: 400;
+  }
+
+  .composer-options-panel .composer-option-check {
+    display: grid;
+    place-items: center;
+    color: var(--oa-focus);
+  }
+
+  /* The chosen value's lifted surface, shared by lists and segments; it travels, it never blinks. */
+  .composer-options-panel .composer-option-marker,
+  .composer-options-panel .composer-segment-thumb {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    border-radius: 10px;
+    background: var(--oa-bg);
+    box-shadow: 0 1px 2px color-mix(in oklch, black 12%, transparent), inset 0 0 0 1px color-mix(in oklch, var(--oa-text) 14%, transparent);
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  /* A few short values side by side: the option's name, then segments on a quiet track. */
+  /* One column the panel's width: a track wider than the room overflows itself, where SegmentRow
+     measures it and turns the option into a list, instead of stretching the panel off the screen. */
+  .composer-options-panel .composer-option-segmented {
+    padding: 8px 12px 10px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .composer-options-panel .composer-option-segmented-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .composer-options-panel .composer-segments {
+    min-width: 0;
+    position: relative;
+    padding: 2px;
+    border-radius: 12px;
+    background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+    display: grid;
+    gap: 2px;
+  }
+
+  .composer-options-panel .composer-segment-thumb {
+    border-radius: 10px;
+  }
+
+  /* The chosen segment's description under the track, cross-faded on a pick (see SegmentRow). */
+  .oa-popup-surface .composer-options-panel .composer-segment-captions {
+    display: grid;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--oa-muted);
+  }
+
+  .oa-popup-surface .composer-options-panel .composer-segment-captions > span {
+    display: block;
+    grid-area: 1 / 1;
+    opacity: 0;
+    text-wrap: pretty;
+    transition: opacity 160ms ease-out;
+  }
+
+  .oa-popup-surface .composer-options-panel .composer-segment-captions > span[data-shown] {
+    opacity: 1;
+  }
+
+  /* 44 px segments on a 48 px track: the whole track is the touch area. */
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-segment {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: color-mix(in oklch, var(--oa-text) 72%, var(--oa-muted));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-segment::after {
+    content: "";
+    position: absolute;
+    inset: -2px 0;
+  }
+
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-segment[aria-checked="true"] {
+    color: var(--oa-text);
+  }
+
+  /* A switch: the knob slides; on is the accent, because on is a state, and states may use colour. */
+  .composer-options-panel .composer-switch {
+    display: block;
+    position: relative;
+    width: 44px;
+    height: 26px;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--oa-text) 22%, transparent);
+    transition: background-color 200ms ease-out;
+  }
+
+  .composer-options-panel .composer-switch > span {
+    display: block;
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--oa-bg);
+    box-shadow: 0 1px 2px color-mix(in oklch, black 22%, transparent);
+    transition: translate 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .composer-options-panel .composer-switch[data-on] {
+    background: var(--oa-focus);
+  }
+
+  .composer-options-panel .composer-switch[data-on] > span {
+    translate: 18px 0;
+  }
+
+  /* Locked after the Task started: the values stay readable, a little quieter. While a change is
+     pending nothing dims, because a flash of grey on every pick would read as an error. */
+  .composer-options-panel:not([data-pending]) [aria-disabled="true"]:is(.composer-option-switch, .composer-option-value-row, .composer-segment, .composer-option-fixed) {
+    opacity: 0.6;
+  }
+
+  .composer-options-panel [aria-disabled="true"] {
+    cursor: default;
+  }
+
+  /* The shared menu paints hovered and checked items; here the travelling surface marks the choice. */
+  .oa-popup-surface.composer-options-popup .composer-options-panel :is(.composer-option-summary, .composer-option-switch, .composer-option-value-row, .composer-segment):is(:hover, :focus-visible, [aria-checked="true"]) {
+    background: transparent;
+  }
+
+  .oa-popup-surface.composer-options-popup .composer-options-panel .composer-option-summary > svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  .composer-options-panel .composer-options-status-line {
+    margin: 4px 12px 6px;
+    font-size: 13px;
+    color: var(--oa-muted);
+  }
+
+  /* A change the Agent refused is said where the person made it, not only behind the panel. */
+  .composer-options-panel .composer-options-error {
+    margin: 4px 12px 6px;
+    display: grid;
+    grid-template-columns: 15px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--oa-danger);
+  }
+
+  .composer-options-panel .composer-options-error > svg {
+    margin-top: 1px;
+  }
+}
+
+/* In the dark a lifted thing is lighter than what it sits on. */
+body[data-theme="dark"] .composer-options-panel .composer-option-marker,
+body[data-theme="dark"] .composer-options-panel .composer-segment-thumb {
+  background: color-mix(in oklch, var(--oa-text) 16%, var(--oa-panel));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--oa-text) 30%, transparent);
+}
+
+body[data-theme="dark"] .composer-options-panel .composer-switch > span {
+  background: oklch(0.98 0.006 250);
+}

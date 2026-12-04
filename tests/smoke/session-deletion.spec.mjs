@@ -90,7 +90,8 @@ async function prepare(page) {
     await agent.click();
     await page.getByRole("menu", { name: "Agent" }).getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click();
   }
-  await expect(page.getByRole("button", { name: "Balanced", exact: true })).toBeEnabled();
+  // A phone keeps every option behind one chip that counts them.
+  await expect(page.getByRole("button", { name: /^(Balanced|Options · 1)$/ })).toBeEnabled();
 }
 async function send(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);

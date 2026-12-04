@@ -1,12 +1,10 @@
 import { X } from "lucide-react";
 import {
-  type CSSProperties,
   type ReactNode,
   createContext,
   useContext,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -15,39 +13,16 @@ import type {
   TaskContextUsage,
 } from "@openaide/app-shell-contracts";
 import type { AgentAccountLimits } from "@openaide/app-server-client";
-import { AccountLimitsIndicator } from "./AccountLimitsIndicator";
+import { AccountLimitsDetails, AccountLimitsIndicator, LimitsGlance, limitsAlert, limitsGlanceLabel, limitsGlanceLines, useMinuteClock } from "./AccountLimitsIndicator";
 import { PopupPanel } from "./Popup";
-import { useBackNavigation } from "./useBackNavigation";
-
-/** Width the hover readout needs beside the Composer before it may leave the Composer. */
-const READOUT_ROOM_PX = 96;
+import { RollingDigits } from "./RollingDigits";
+import { usePhone } from "./usePhone";
 
 type UsageTone = "normal" | "high" | "critical";
 const ContextUsageControl = createContext<ReactNode>(null);
 
 export function ComposerContextUsageControl() {
   return useContext(ContextUsageControl);
-}
-
-/**
- * Whether the Chat column leaves room to the right of the Composer for the hover readout. Outside
- * it covers nothing; without room it stays inside, clear of the send control.
- */
-function useReadoutRoom(hostRef: { current: HTMLDivElement | null }) {
-  const [outside, setOutside] = useState(false);
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    const column = host?.closest<HTMLElement>(".chat-column");
-    if (!host || !column || typeof ResizeObserver !== "function") return undefined;
-    const update = () =>
-      setOutside(column.getBoundingClientRect().right - host.getBoundingClientRect().right >= READOUT_ROOM_PX);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(column);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, [hostRef]);
-  return outside;
 }
 
 function useCompactContextUsage() {
@@ -89,8 +64,9 @@ export function ComposerWithContextUsage({
       return open ? "context" : panel === "context" ? null : panel;
     });
   const compact = useCompactContextUsage();
+  const phone = usePhone();
+  const merged = phone || !compact;
   const hostRef = useRef<HTMLDivElement>(null);
-  const readoutOutside = useReadoutRoom(hostRef);
   const detailsId = useId().replaceAll(":", "");
   const capacity = usage?.capacity_tokens ?? 0;
   const usagePercent = capacity > 0
@@ -103,31 +79,94 @@ export function ComposerWithContextUsage({
   const closeDetails = () => {
     setDetailsOpen(false);
   };
-  useBackNavigation(detailsOpen && !compact, closeDetails);
-
-  useEffect(() => {
-    if (!detailsOpen || compact) return undefined;
-    const closeOnOutsideInteraction = (event: PointerEvent) => {
-      if (!hostRef.current?.contains(event.target as Node)) closeDetails();
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeDetails();
-    };
-    document.addEventListener("pointerdown", closeOnOutsideInteraction);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideInteraction);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [detailsOpen, compact]);
-
   useEffect(() => {
     if (!usage) closeDetails();
   }, [usage]);
 
-  useEffect(() => setOpenPanel(null), [compact]);
+  // Crossing the phone width swaps the button that holds the panel, so an open panel closes. Done
+  // while rendering, not in an effect, so the panel is never drawn open in the other layout for a
+  // frame before it plays its exit.
+  const [layout, setLayout] = useState(compact);
+  if (layout !== compact) {
+    setLayout(compact);
+    setOpenPanel(null);
+  }
 
-  const mobileControl = compact && usage && capacity > 0 ? (
+  // One button holds both readings. On a phone the ring is this Task's context, and words replace
+  // the ring with an account limit ("5h: 9% left") only when the Agent warns about one. A computer
+  // gets the same button at desktop size (composer-desktop.css) with the limits always in view
+  // after the context. Its panel shows the context and then the limits. Only a narrow computer
+  // window that is not the phone layout keeps the compact ring and the separate limits button.
+  const clock = useMinuteClock(Date.now, merged && Boolean(accountLimits));
+  const hasContext = Boolean(usage && capacity > 0);
+  const hasLimits = Boolean(agentLabel && accountLimits?.windows.length);
+  const alert = hasLimits ? limitsAlert(accountLimits, clock) : undefined;
+  const mergedControl = merged && (hasContext || hasLimits) ? (
+    <PopupPanel
+      // A phone opens it over the whole Composer; a computer opens it right above the button.
+      anchorRef={phone ? hostRef : undefined}
+      className={`context-usage-popup usage-popup${phone ? "" : " composer-desktop-popup"}`}
+      label="Usage details"
+      onOpenChange={setDetailsOpen}
+      open={detailsOpen}
+      placement="top-end"
+      trigger={(props) => (
+        // A computer keeps the limits in view after the context (`LimitsGlance`); the phone shows
+        // them only when the Agent warns, in words that replace the ring.
+        phone || !hasLimits || !accountLimits ? (
+        <button {...props}
+          aria-label={[hasContext ? `Context usage: ${usagePercent}% used` : undefined, alert?.label].filter(Boolean).join(". ") + ". Show details"}
+          className={`context-usage-compact context-usage-meter-${tone}${alert ? ` usage-alert account-limits-${alert.tone}` : ""}`}
+          title="Usage" type="button">
+          {hasContext && !alert ? (
+            <svg aria-hidden="true" className="context-usage-ring" viewBox="0 0 20 20">
+              <circle className="context-usage-ring-track" cx="10" cy="10" r="7" />
+              <circle className="context-usage-ring-fill" cx="10" cy="10" r="7" pathLength="100" strokeDasharray={`${usagePercent} 100`} />
+            </svg>
+          ) : null}
+          {/* A busy row drops the window's name and keeps how much is left (composer-phone.css). */}
+          {alert ? <span><span className="usage-alert-name">{alert.name}: </span><RollingDigits text={alert.amount} /></span>
+            : <span>{hasContext ? <RollingDigits text={`${usagePercent}%`} /> : "Limits"}</span>}
+        </button>
+        ) : (
+        <button {...props}
+          aria-label={[hasContext ? `Context usage: ${usagePercent}% used` : undefined, limitsGlanceLabel(accountLimits)].filter(Boolean).join(". ") + ". Show details"}
+          className={`context-usage-compact context-usage-meter-${tone} usage-with-limits`}
+          title="Usage" type="button">
+          {hasContext ? (
+            <span className="usage-context">
+              <svg aria-hidden="true" className="context-usage-ring" viewBox="0 0 20 20">
+                <circle className="context-usage-ring-track" cx="10" cy="10" r="7" />
+                <circle className="context-usage-ring-fill" cx="10" cy="10" r="7" pathLength="100" strokeDasharray={`${usagePercent} 100`} />
+              </svg>
+              <RollingDigits text={`${usagePercent}%`} />
+            </span>
+          ) : null}
+          <LimitsGlance clock={clock} limits={accountLimits} />
+          {/* Every value in words on hover or keyboard focus, so finding them takes no click. */}
+          {!detailsOpen ? (
+            <span aria-hidden="true" className="usage-tip">
+              {hasContext ? <span><span>Context</span><b>{usagePercent}% used</b></span> : null}
+              {limitsGlanceLines(accountLimits).map((line) => (
+                <span data-alert={line.alert || undefined} key={line.key}><span>{line.name}</span><b>{line.value}</b></span>
+              ))}
+            </span>
+          ) : null}
+        </button>
+        )
+      )}
+    >
+      {hasContext && usage ? (
+        <ContextUsageDetails detailsId={detailsId} modelLabel={selectedModelLabel(configOptions)}
+          onClose={closeDetails} tone={tone} usage={usage} usagePercent={usagePercent} popup />
+      ) : null}
+      {hasLimits && accountLimits && agentLabel ? (
+        <AccountLimitsDetails agentLabel={agentLabel} clock={clock} limits={accountLimits} onClose={closeDetails} />
+      ) : null}
+    </PopupPanel>
+  ) : null;
+
+  const todaysControl = compact && usage && capacity > 0 ? (
     <PopupPanel
       anchorRef={hostRef}
       className="context-usage-popup"
@@ -153,10 +192,12 @@ export function ComposerWithContextUsage({
     </PopupPanel>
   ) : null;
 
+  const mobileControl = mergedControl ?? todaysControl;
+
   return (
     <div className="composer-context-host" ref={hostRef}>
       <ContextUsageControl.Provider value={mobileControl}>{children}</ContextUsageControl.Provider>
-      {agentLabel ? (
+      {agentLabel && !merged ? (
         <AccountLimitsIndicator
           agentLabel={agentLabel}
           compact={compact}
@@ -166,124 +207,8 @@ export function ComposerWithContextUsage({
           open={openPanel === "limits"}
         />
       ) : null}
-      {!compact && usage && capacity > 0 ? (
-        <div className="context-usage-interaction">
-          <button
-            aria-controls={detailsId}
-            aria-expanded={detailsOpen}
-            aria-haspopup="dialog"
-            aria-label={`Context usage: ${usagePercent}% used. Show details`}
-            className={`context-usage-meter context-usage-meter-${tone}`}
-            onClick={() => setDetailsOpen((open) => !open)}
-            type="button"
-          >
-            <ContextUsageEdge usagePercent={usagePercent} />
-            {!detailsOpen ? (
-              <span
-                className="context-usage-tooltip"
-                data-side={readoutOutside ? "outside" : "inside"}
-                role="tooltip"
-                style={{ "--context-usage-percent": `${usagePercent}%` } as CSSProperties}
-              >
-                context <b>{usagePercent}%</b>
-              </span>
-            ) : null}
-          </button>
-          {detailsOpen ? (
-            <ContextUsageDetails
-              detailsId={detailsId}
-              modelLabel={selectedModelLabel(configOptions)}
-              onClose={closeDetails}
-              tone={tone}
-              usage={usage}
-              usagePercent={usagePercent}
-            />
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
-}
-
-function ContextUsageEdge({ usagePercent }: { usagePercent: number }) {
-  const edgeRef = useRef<SVGSVGElement>(null);
-  const [geometry, setGeometry] = useState({ height: 0, radius: 20 });
-
-  useLayoutEffect(() => {
-    const edge = edgeRef.current;
-    if (!edge) return undefined;
-    const updateGeometry = () => {
-      const composer = edge.closest(".composer-context-host")?.querySelector<HTMLElement>(".composer");
-      const height = edge.getBoundingClientRect().height;
-      const radius = composer ? Number.parseFloat(getComputedStyle(composer).borderTopRightRadius) : 20;
-      setGeometry((current) => current.height === height && current.radius === radius
-        ? current
-        : { height, radius });
-    };
-    updateGeometry();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(updateGeometry);
-    observer.observe(edge);
-    return () => observer.disconnect();
-  }, []);
-
-  const path = contextUsageEdgePath(geometry.height, geometry.radius);
-  return (
-    <svg
-      aria-hidden="true"
-      className="context-usage-edge"
-      preserveAspectRatio="none"
-      ref={edgeRef}
-      viewBox={`0 0 20 ${Math.max(1, geometry.height)}`}
-    >
-      {path ? <path className="context-usage-edge-track" d={path} /> : null}
-      {path ? (
-        <path
-          className="context-usage-edge-fill"
-          d={path}
-          style={{ "--context-usage-percent": `${usagePercent}%` } as CSSProperties}
-        />
-      ) : null}
-    </svg>
-  );
-}
-
-function contextUsageEdgePath(height: number, radius: number) {
-  if (height <= 0) return "";
-  const width = 20;
-  const curveRadius = Math.min(radius, width, height / 2);
-  const startX = width - curveRadius;
-  const fullThickness = 1.5;
-  const endThickness = 0.25;
-  const innerX = width - fullThickness;
-  const bottomCurveStart = height - curveRadius;
-  const cornerSteps = 12;
-
-  // Follow the composer's circular corner while smoothly narrowing the band
-  // along its normal, from the full rail width to a hairline at each endpoint.
-  const innerCornerPoints = (bottom: boolean, reverse: boolean) =>
-    Array.from({ length: cornerSteps + 1 }, (_, index) => {
-      const progress = (reverse ? cornerSteps - index : index) / cornerSteps;
-      const angle = progress * Math.PI / 2;
-      const easedProgress = progress * progress * (3 - 2 * progress);
-      const thickness = fullThickness + (endThickness - fullThickness) * easedProgress;
-      const innerRadius = curveRadius - thickness;
-      const x = startX + innerRadius * Math.cos(angle);
-      const centerY = bottom ? bottomCurveStart : curveRadius;
-      const y = centerY + (bottom ? 1 : -1) * innerRadius * Math.sin(angle);
-      return `L ${x} ${y}`;
-    });
-
-  return [
-    `M ${startX} 0`,
-    `A ${curveRadius} ${curveRadius} 0 0 1 ${width} ${curveRadius}`,
-    `L ${width} ${bottomCurveStart}`,
-    `A ${curveRadius} ${curveRadius} 0 0 1 ${startX} ${height}`,
-    ...innerCornerPoints(true, true),
-    `L ${innerX} ${curveRadius}`,
-    ...innerCornerPoints(false, false),
-    "Z",
-  ].join(" ");
 }
 
 function ContextUsageDetails({

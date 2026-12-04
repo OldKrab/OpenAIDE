@@ -26,7 +26,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("menu", { name: "Agent" })
         .getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click({ force: true });
     }
-    const mode = page.getByRole("button", { name: /^(Balanced|Verbose)$/ });
+    // A phone keeps every option behind one chip that counts them.
+    const mode = page.getByRole("button", { name: /^(Balanced|Verbose|Options · 1)$/ });
     await expect(mode).toBeEnabled();
     await page.getByRole("textbox", { name: "Message" }).fill("smoke:native-subagents");
     await page.getByLabel("Send message").click();

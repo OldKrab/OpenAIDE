@@ -384,7 +384,7 @@ describe("TaskView follow scroll", () => {
     });
 
     expect(tree.root.findByProps({ className: "composer-editor" }).props["aria-disabled"]).toBe(true);
-    expect(tree.root.findByProps({ className: "composer-submit-pending" })).toBeTruthy();
+    expect(tree.root.findByProps({ className: "composer-send-circle" }).props["data-mode"]).toBe("sending");
     expect(tree.root.findAllByProps({ className: "working-status" })).toHaveLength(0);
   });
 });

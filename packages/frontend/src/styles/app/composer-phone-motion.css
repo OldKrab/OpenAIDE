@@ -1,0 +1,464 @@
+/*
+ * The phone Composer's movement and its Options panel. One rule runs through it: what
+ * stays on the screen moves to its new place or changes in place, and only the part that changed
+ * moves. Popups grow out of the control that opened them; the chosen value is one lifted surface
+ * that travels to the next pick; the primary circle stays put and only its icon and fill change.
+ * Durations stay under 300 ms with a fast-out curve; exits are quicker than entrances.
+ */
+
+/* Shared text roll (the Chat's step heading uses the same; activity-motion.css owns it after the port). */
+.rolling-text {
+  position: relative;
+  max-width: 100%;
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto);
+  overflow-x: visible;
+  overflow-y: clip;
+  vertical-align: bottom;
+}
+
+/* Old and new words share one grid cell, so the text is as wide as the wider of the two while it
+   rolls: neither is cut mid-roll, and a longer new value never squeezes its neighbours early. */
+.rolling-text > .rolling-text-was {
+  animation: rolling-text-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.rolling-text > span {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rolling-text-now[data-rolled] {
+  animation: rolling-text-in 280ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+@keyframes rolling-text-out {
+  to { opacity: 0; transform: translateY(-100%); }
+}
+
+@keyframes rolling-text-in {
+  from { opacity: 0; transform: translateY(100%); }
+}
+
+.rolling-digits {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  /* ---- Popups grow out of what opened them ---------------------------------------------------- */
+  body[data-shell="web"] .oa-popup-surface:is(.composer-popover, .composer-send-options, .usage-popup) {
+    /* The size settles over 200 ms but the card is opaque within 90, so the Chat never reads through it. */
+    animation: composer-popup-grow 200ms cubic-bezier(0.23, 1, 0.32, 1), composer-fade-in 90ms ease-out;
+  }
+
+  /* Each popup's origin sits on its opener: Add and Options on the left, the rest on the right. */
+  body[data-shell="web"] .oa-popup-surface.composer-popover {
+    transform-origin: 44px calc(100% + 24px);
+  }
+
+  body[data-shell="web"] .oa-popup-surface.composer-options-popup {
+    transform-origin: 72px calc(100% + 24px);
+  }
+
+  body[data-shell="web"] .oa-popup-surface.composer-send-options,
+  body[data-shell="web"] .oa-popup-surface.composer-options-popup {
+    transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+
+  body[data-shell="web"] .oa-popup-surface.composer-send-options {
+    transform-origin: calc(100% - 20px) calc(100% + 24px);
+  }
+
+  body[data-shell="web"] .oa-popup-surface.usage-popup {
+    transform-origin: calc(100% - 96px) calc(100% + 24px);
+  }
+
+  /* The browser's own blue tap flash would cover the press and the travelling marks. */
+  body[data-shell="web"] :is(.composer, .oa-popup-surface) :is(button, [role^="menuitem"]) {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ---- Press: everything you tap gives a little under the thumb ------------------------------- */
+  body[data-shell="web"] .task-surface :is(.composer-pill, .context-usage-compact, .composer-send-options-button, .composer-send-circle),
+  body[data-shell="web"] .oa-popup-surface :is(.composer-option-summary, .composer-option-switch, .composer-option-value-row, .composer-segment, .composer-send-option) {
+    transition: scale 120ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out, color 160ms ease-out;
+  }
+
+  body[data-shell="web"] .task-surface :is(.composer-pill, .context-usage-compact, .composer-send-options-button, .composer-send-circle):active:not(:disabled),
+  body[data-shell="web"] .oa-popup-surface :is(.composer-option-summary, .composer-option-switch, .composer-option-value-row, .composer-segment, .composer-send-option):active:not(:disabled) {
+    scale: 0.97;
+  }
+
+  /* Add turns into a close mark while its menu is open: the same control, now saying how to put it away. */
+  body[data-shell="web"] .task-surface .composer-add-button svg {
+    transition: rotate 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  body[data-shell="web"] .task-surface .composer-add-button[aria-expanded="true"] svg {
+    rotate: 45deg;
+  }
+
+  /* ---- The Options chip ----------------------------------------------------------------------- */
+  /* The chip may take all the room Add, usage and Send leave, instead of stopping at a fixed cap. */
+  body[data-shell="web"] .task-surface .composer-phone-options,
+  body[data-shell="web"] .task-surface .composer-phone-options > .composer-options-chip-anchor {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  body[data-shell="web"] .task-surface .composer-controls .composer-options-chip {
+    position: relative;
+    max-width: 100%;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding-inline: 8px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    font: inherit;
+    transition: padding-inline 200ms cubic-bezier(0.23, 1, 0.32, 1), scale 120ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out;
+  }
+
+  /* The chip is drawn 40 px tall; its touch area reaches 48. */
+  body[data-shell="web"] .task-surface .composer-options-chip::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  body[data-shell="web"] .task-surface .composer-options-chip[aria-expanded="true"] {
+    background: var(--oa-raised);
+    color: var(--oa-text);
+  }
+
+  .composer-chip-parts {
+    position: relative;
+    min-width: 0;
+    display: inline-flex;
+    align-items: baseline;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* The model's name gives way first; the reasoning level is short and stays whole. */
+  .composer-chip-parts > .rolling-text:first-child {
+    flex: 0 1 auto;
+    min-width: 2ch;
+  }
+
+  .composer-chip-parts > :not(:first-child) {
+    flex: 0 0 auto;
+  }
+
+  /* Too little room for both: the chip names the model alone. The rest is set aside, not removed,
+     so the chip can still measure it and take it back when room returns. */
+  .composer-chip-parts[data-tight] > :not(:first-child) {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .composer-chip-dot {
+    padding-inline: 0.25em;
+    color: var(--oa-muted);
+  }
+
+  .composer-chip-icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+  }
+
+  .composer-chip-icon > svg {
+    grid-area: 1 / 1;
+  }
+
+  .composer-chip-chevron {
+    color: var(--oa-muted);
+    transition: rotate 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .composer-options-chip[aria-expanded="true"] .composer-chip-chevron {
+    rotate: 180deg;
+  }
+
+  /* A quick confirmation shows no spinner at all; one that takes a moment swaps the chevron for it. */
+  .composer-chip-icon[data-pending] > .composer-chip-chevron {
+    animation: composer-late-out 120ms ease-in 300ms both;
+  }
+
+  .composer-chip-spinner {
+    animation: composer-spin 900ms linear infinite, composer-late-in 160ms ease-out 300ms both;
+  }
+
+  .composer-option-spinner,
+  .composer-send-circle-spinner {
+    flex: 0 0 auto;
+    color: var(--oa-muted);
+    animation: composer-spin 900ms linear infinite;
+  }
+
+  .composer-chip-spinner {
+    color: var(--oa-muted);
+  }
+
+  /* ---- The primary circle: Send, Sending, Stop -------------------------------------------------- */
+  body[data-shell="web"] .composer-send-circle {
+    position: relative;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 999px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    background: var(--oa-raised);
+    color: color-mix(in oklch, var(--oa-muted) 70%, transparent);
+    /* The fill changes with the icon, at once: a fade from blue to red would pass through purple. */
+    transition: scale 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  body[data-shell="web"] .composer-send-circle::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+
+  body[data-shell="web"] .composer-send-circle:is([data-mode="send"]:not(:disabled), [data-mode="sending"], [data-mode="waiting"]) {
+    background: var(--vscode-button-background, var(--oa-focus));
+    color: var(--vscode-button-foreground, oklch(0.98 0.006 250));
+  }
+
+  /* The dark theme's accent is light: a white arrow on it reaches only 2.7:1, a dark one over 5:1. */
+  body[data-theme="dark"][data-shell="web"] .composer-send-circle:is([data-mode="send"]:not(:disabled), [data-mode="sending"], [data-mode="waiting"]) {
+    color: oklch(0.2 0.03 255);
+  }
+
+  /* Waiting for uploads: a ring runs round the circle, and the cross says a tap cancels the wait. */
+  body[data-shell="web"] .composer-send-circle[data-mode="waiting"]::before {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    border-top-color: var(--oa-focus);
+    animation: composer-spin 900ms linear infinite;
+  }
+
+  body[data-shell="web"] .composer-send-circle[data-mode="sending"] .composer-send-circle-spinner {
+    color: inherit;
+  }
+
+  /* Stop keeps today's red circle and white square; the dark theme clamps the red so the square shows. */
+  body[data-shell="web"] .composer-send-circle[data-mode="stop"] {
+    background: var(--oa-danger);
+    background: oklch(from var(--oa-danger) min(l, 0.58) max(c, 0.16) h);
+    color: oklch(0.98 0.006 250);
+  }
+
+  body[data-shell="web"] .composer-send-circle:focus-visible {
+    outline: 2px solid var(--oa-focus);
+    outline-offset: 2px;
+  }
+
+  .composer-send-circle-icon {
+    grid-area: 1 / 1;
+    display: grid;
+    place-items: center;
+  }
+
+  /* The new icon comes in small and soft and settles; the old one leaves faster than that. */
+  .composer-send-circle-icon[data-entering] {
+    animation: composer-icon-in 220ms cubic-bezier(0.23, 1, 0.32, 1) 40ms both;
+  }
+
+  .composer-send-circle-icon[data-leaving] {
+    animation: composer-icon-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+
+  /* Pressing Send: the arrow goes up and away, the way the message leaves. Only a real send does it. */
+  .composer-send-circle-icon[data-leaving="sent"] {
+    animation-name: composer-arrow-away;
+    animation-duration: 180ms;
+  }
+
+  /* ---- The other ways to send: grows in beside Send with the draft --------------------------- */
+  body[data-shell="web"] .task-surface .composer-send-options-slot {
+    width: 40px;
+    flex: 0 0 auto;
+    display: grid;
+    justify-items: end;
+    overflow: visible;
+    transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease-out, scale 200ms cubic-bezier(0.23, 1, 0.32, 1);
+    @starting-style {
+      width: 0;
+      opacity: 0;
+      scale: 0.9;
+    }
+  }
+
+  body[data-shell="web"] .task-surface .composer-send-options-slot[data-leaving] {
+    width: 0;
+    opacity: 0;
+    scale: 0.9;
+    transition-duration: 140ms;
+  }
+
+  body[data-shell="web"] .task-surface .composer-actions .composer-send-options-button {
+    position: relative;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    color: color-mix(in oklch, var(--oa-text) 78%, var(--oa-muted));
+    background: transparent;
+  }
+
+  body[data-shell="web"] .task-surface .composer-send-options-button::after {
+    content: "";
+    position: absolute;
+    inset: -4px -2px;
+  }
+
+  body[data-shell="web"] .task-surface .composer-send-options-button[aria-expanded="true"] {
+    background: var(--oa-raised);
+  }
+
+  body[data-shell="web"] .task-surface .composer-actions:has(.composer-send-options-slot) {
+    gap: 2px;
+  }
+
+  body[data-shell="web"] .task-surface .composer-actions:has(.composer-send-options-slot) .composer-send-circle {
+    margin-left: 6px;
+  }
+
+  .composer-send-options-stage {
+    overflow: clip;
+  }
+
+  /* One width for the list and the form, so going between them only changes the height. */
+  body[data-shell="web"] .oa-popup-surface.composer-send-options {
+    width: min(320px, calc(100vw - 24px));
+  }
+
+  /* Usage: the ring's arc and colour move to the new level instead of jumping. */
+  .context-usage-compact .context-usage-ring-fill {
+    transition: stroke-dasharray 400ms cubic-bezier(0.23, 1, 0.32, 1), stroke 200ms ease-out;
+  }
+
+  .context-usage-compact > span {
+    transition: color 200ms ease-out;
+  }
+}
+
+@keyframes composer-popup-grow {
+  from { scale: 0.94; }
+}
+
+@keyframes composer-spin {
+  to { rotate: 360deg; }
+}
+
+@keyframes composer-icon-in {
+  from { opacity: 0; scale: 0.6; filter: blur(2px); }
+}
+
+@keyframes composer-icon-out {
+  to { opacity: 0; scale: 0.6; filter: blur(2px); }
+}
+
+@keyframes composer-arrow-away {
+  to { opacity: 0; translate: 0 -14px; }
+}
+
+/*
+ * Reduced motion: nothing grows, slides or rolls; colour and opacity still change, so a pick, a
+ * switch and Send still show that they happened.
+ */
+@media (prefers-reduced-motion: reduce) {
+  body[data-shell="web"] .oa-popup-surface:is(.composer-popover, .composer-send-options, .usage-popup) {
+    animation: none;
+  }
+
+  /* Doubled class: it must outrank every container's own span rules, the Options panel's included. */
+  .rolling-text > .rolling-text-was.rolling-text-was {
+    display: none;
+  }
+
+  .rolling-text-now[data-rolled] {
+    animation: none;
+  }
+
+  .oa-popup-surface .composer-options-panel .composer-segment-captions > span {
+    transition: none;
+  }
+
+  .composer-send-circle-icon[data-entering] {
+    animation: composer-fade-in 120ms ease-out both;
+  }
+
+  .composer-send-circle-icon[data-leaving] {
+    display: none;
+  }
+
+  body[data-shell="web"] .task-surface :is(.composer-pill, .context-usage-compact, .composer-send-options-button, .composer-send-circle):active:not(:disabled),
+  body[data-shell="web"] .oa-popup-surface :is(.composer-option-summary, .composer-option-switch, .composer-option-value-row, .composer-segment, .composer-send-option):active:not(:disabled) {
+    scale: none;
+  }
+
+  .composer-chip-chevron,
+  .composer-options-panel .composer-option-chevron,
+  .composer-options-panel .composer-switch > span,
+  body[data-shell="web"] .task-surface .context-usage-compact:not(.usage-alert) > span,
+  body[data-shell="web"] .task-surface .composer-add-button svg,
+  .context-usage-compact .context-usage-ring-fill {
+    transition: none;
+  }
+
+  body[data-shell="web"] .task-surface .composer-send-options-slot {
+    transition: opacity 120ms ease-out;
+    @starting-style {
+      width: 40px;
+      opacity: 0;
+      scale: 1;
+    }
+  }
+
+  body[data-shell="web"] .task-surface .composer-send-options-slot[data-leaving] {
+    width: 40px;
+    scale: 1;
+  }
+
+  .composer-option-spinner,
+  .composer-send-circle-spinner,
+  body[data-shell="web"] .composer-send-circle[data-mode="waiting"]::before {
+    animation-duration: 1800ms;
+  }
+
+  .composer-chip-spinner {
+    animation: composer-spin 1800ms linear infinite, composer-late-in 160ms ease-out 300ms both;
+  }
+}
+
+@keyframes composer-fade-in {
+  from { opacity: 0; }
+}
+
+/* Something that waits a moment before it shows, so a quick answer never flashes it. */
+@keyframes composer-late-in {
+  from { opacity: 0; }
+}
+
+@keyframes composer-late-out {
+  to { opacity: 0; }
+}

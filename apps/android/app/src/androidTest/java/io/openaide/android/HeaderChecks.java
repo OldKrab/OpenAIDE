@@ -71,7 +71,7 @@ public final class HeaderChecks extends InstrumentationTestCase {
             getInstrumentation().runOnMainSync(() -> page.getSettings().setUseWideViewPort(true));
             run(page, "window.checkViewport=document.querySelector('meta[name=viewport]').content; document.querySelector('meta[name=viewport]').content='width=1100';");
             waitFor(page, "innerWidth>=1000 && !document.querySelector('.mobile-workbench-bar .user-message-picker-trigger') && document.querySelector('.user-message-navigator') && getComputedStyle(document.querySelector('.user-message-navigator')).display!=='none' && getComputedStyle(document.querySelector('.user-message-navigation-entry')).display==='none'");
-            waitFor(page, "Boolean(document.querySelector('.context-usage-edge')) && !document.querySelector('.context-usage-compact')");
+            waitFor(page, "Boolean(document.querySelector('.composer[data-desktop] .composer-actions .context-usage-compact'))");
             run(page, "document.querySelector('.message-list-shell').style.width='500px'");
             waitFor(page, "(() => { const entry=document.querySelector('.user-message-navigation-entry'); const chat=document.querySelector('.message-list'); return getComputedStyle(document.querySelector('.user-message-navigator')).display==='none' && entry.getBoundingClientRect().height>=44 && entry.getBoundingClientRect().top>=chat.getBoundingClientRect().bottom; })()");
             run(page, "document.querySelector('.user-message-picker-trigger').click()");

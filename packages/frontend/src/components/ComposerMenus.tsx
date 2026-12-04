@@ -32,6 +32,7 @@ type WebFileUploadItem = {
 type ComposerControlsProps = {
   agentLocked: boolean;
   configChangeLabel?: string;
+  optionError?: string;
   agents?: AgentOption[];
   configLocked: boolean;
   configLoadingLabel?: string;
@@ -62,6 +63,7 @@ type ComposerControlsProps = {
 export function ComposerControls({
   agentLocked,
   configChangeLabel,
+  optionError,
   agents = agentOptions,
   configLocked,
   configLoadingLabel,
@@ -346,6 +348,7 @@ export function ComposerControls({
       ) : null}
       <ComposerRunOptions
         configChangeLabel={configChangeLabel}
+        optionError={optionError}
         configLocked={configControlsLocked}
         configOptions={configOptions}
         loadingLabel={configLoadingLabel}

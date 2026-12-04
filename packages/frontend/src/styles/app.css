@@ -50,3 +50,11 @@
 @import "./app/device-added-notice.css";
 @import "./app/terminals.css";
 @import "./app/connection-problem.css";
+@import "./app/composer-phone.css";
+/* The panel comes first so the motion file's reduced-motion rules, at equal weight, win. */
+@import "./app/composer-options-panel.css";
+@import "./app/composer-options-sheet.css";
+@import "./app/composer-phone-motion.css";
+@import "./app/composer-desktop.css";
+@import "./app/composer-desktop-options.css";
+@import "./app/composer-desktop-send.css";

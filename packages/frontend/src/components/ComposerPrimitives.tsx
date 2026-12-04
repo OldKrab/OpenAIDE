@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { forwardRef, type ForwardedRef, type MouseEventHandler, type ReactNode } from "react";
 import type { PopupTriggerProps } from "./Popup";
+import { RollingText } from "./RollingText";
 
 export const Selector = forwardRef<HTMLButtonElement, {
   className?: string;
@@ -28,26 +29,28 @@ export const Selector = forwardRef<HTMLButtonElement, {
   popupTrigger,
 }, forwardedRef) {
   const classes = ["composer-pill", className].filter(Boolean).join(" ");
+  const { ref: popupRef, ...popupProps } = popupTrigger ?? {};
+  // A locked chip stays the same button with aria-disabled, so focus stays on it while a change is
+  // pending and its value can roll from "High → Medium" to "Medium" when the Agent confirms.
+  // A grouped menu stays anchored to it.
   if (locked) {
-    // A grouped menu can stay open while its trigger locks for a pending
-    // change; the span keeps the popup anchored in place of the button.
     return (
-      <span
-        ref={popupTrigger?.ref}
+      <button
+        ref={(node) => assignButtonRef(node, forwardedRef, popupRef)}
         aria-busy={pending || undefined}
         aria-disabled
         aria-describedby={describedBy}
         aria-label={pending ? `${label}, updating Agent option` : undefined}
         className={`${classes} locked${pending ? " pending" : ""}`}
         title={lockedTitle ?? (pending ? "Changing Agent option" : "Locked after task start")}
+        type="button"
       >
         {icon}
-        <span className="composer-pill-label">{label}</span>
+        <span className="composer-pill-label"><RollingText text={label} /></span>
         <ChevronDown aria-hidden="true" size={11} />
-      </span>
+      </button>
     );
   }
-  const { ref: popupRef, ...popupProps } = popupTrigger ?? {};
   return (
     <button
       {...popupProps}
@@ -60,7 +63,8 @@ export const Selector = forwardRef<HTMLButtonElement, {
       type="button"
     >
       {icon}
-      <span className="composer-pill-label">{label}</span>
+      {/* A new value rolls in over the old one, so a pick reads as this chip changing. */}
+      <span className="composer-pill-label"><RollingText text={label} /></span>
       <ChevronDown size={11} />
     </button>
   );

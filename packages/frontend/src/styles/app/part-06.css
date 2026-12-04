@@ -423,27 +423,13 @@
 }
 
 .composer-pill,
-.composer-icon-button,
-.composer-submit-pending {
+.composer-icon-button {
   min-height: 24px;
   border-radius: 999px;
   background: transparent;
   color: color-mix(in oklch, var(--oa-muted) 88%, var(--oa-text));
   font-size: 12px;
   padding-inline: 8px;
-}
-
-.composer-send-button:not(:disabled) {
-  background: var(--vscode-button-background, var(--oa-focus));
-  color: var(--vscode-button-foreground, oklch(0.97 0.008 250));
-}
-
-.composer-send-button {
-  min-width: 32px;
-  min-height: 32px;
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
 }
 
 .composer-stop-button:not(:disabled) {
@@ -481,12 +467,14 @@
   color: var(--oa-text);
 }
 
-.composer-icon-button,
-.composer-submit-pending {
+.composer-icon-button {
   width: 28px;
   justify-content: center;
 }
 
+/* TODO: the :not() filters name today's Send and queue buttons, which the new Send row no longer
+   draws. They are kept only for the specificity they add; drop them once the row's icon buttons
+   (Add, and the phone's send-options circle) are checked to keep their size without it. */
 .composer-actions .composer-icon-button:not(.composer-send-button):not(.composer-queue-button) {
   min-width: 30px;
   min-height: 30px;
@@ -503,44 +491,10 @@
   display: block;
 }
 
-.composer-submit-pending {
-  width: auto;
-  min-height: 24px;
-  border-radius: var(--oa-radius-sm);
-  color: var(--oa-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-}
-
-.composer-submit-pending > span {
-  color: var(--oa-text);
-  font-size: 11px;
-}
-
-.composer-submit-pending svg {
-  animation: oa-spin 0.9s linear infinite;
-}
-
-/* A Send held until uploads finish; the whole control cancels it. */
-.composer-submit-pending .composer-send-after-uploads-cancel {
-  animation: none;
-}
-
-.composer-send-after-uploads:hover {
-  background: color-mix(in oklch, var(--oa-text) 7%, transparent);
-}
-
 .composer-pill:hover:not(:disabled):not(.locked),
 .composer-icon-button:hover:not(:disabled),
 .composer-icon-button[aria-pressed="true"] {
   background: color-mix(in oklch, var(--oa-text) 7%, transparent);
-}
-
-.composer-send-button:hover:not(:disabled) {
-  background: var(--vscode-button-hoverBackground, color-mix(in oklch, var(--oa-focus) 82%, var(--oa-text)));
-  color: var(--vscode-button-foreground, oklch(0.97 0.008 250));
 }
 
 .composer-stop-button:hover:not(:disabled) {
