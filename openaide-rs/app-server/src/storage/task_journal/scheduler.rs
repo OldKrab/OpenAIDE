@@ -27,6 +27,11 @@ pub(super) struct QueuedWrite {
 }
 
 impl QueuedWrite {
+    /// How long the write has waited since admission, including the batching window.
+    pub(super) fn queued_for(&self) -> Duration {
+        self.admitted_at.elapsed()
+    }
+
     /// A write the worker commits itself, outside the scheduler's queue. Nobody
     /// waits on its reply.
     pub(super) fn local(write: TaskWrite) -> Self {

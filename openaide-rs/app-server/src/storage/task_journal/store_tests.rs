@@ -1176,16 +1176,158 @@ fn later_compaction_checks_read_only_artifacts_written_since_the_last_one() {
         ]
     );
 
-    // A new process cannot know what the last one wrote, so it reads everything once.
-    store.shutdown().unwrap();
-    drop(store);
-    let (store, _commits) =
-        TaskJournalStore::open(root.path().to_path_buf()).expect("reopen journal");
+    // The last check left a marker of what it covered, so a new process reads nothing.
+    let store = reopen(store, root.path());
     check_compaction(&store, task_id);
     check_compaction(&store, task_id);
     assert_eq!(
         compaction_checks(&logs, task_id),
+        [("written".to_string(), 0), ("written".to_string(), 0)]
+    );
+}
+
+#[test]
+fn a_restart_reads_every_artifact_when_one_was_written_after_the_last_check() {
+    let task_id = "task_compaction_restart_unchecked";
+    let root = TempDir::new().expect("create state root");
+    let store = task_with_two_artifacts(root.path(), task_id);
+    check_compaction(&store, task_id);
+    // The process stops before the check that would have covered this write.
+    append_terminal(&store, task_id, "artifact_2");
+    let store = reopen(store, root.path());
+    let checks = crate::logging::capture_test_logs();
+    let starts = crate::logging::capture_test_logs();
+
+    check_compaction(&store, task_id);
+    check_compaction(&store, task_id);
+
+    assert_eq!(
+        compaction_checks(&checks, task_id),
         [("all".to_string(), 2), ("written".to_string(), 0)]
+    );
+    assert_eq!(
+        full_check_reasons(&starts, task_id),
+        [Some("changed_since_marker".to_string()), None]
+    );
+}
+
+#[test]
+fn a_write_after_a_restart_keeps_the_next_check_to_that_artifact() {
+    let task_id = "task_compaction_restart_write";
+    let root = TempDir::new().expect("create state root");
+    let store = task_with_two_artifacts(root.path(), task_id);
+    check_compaction(&store, task_id);
+    let store = reopen(store, root.path());
+    let logs = crate::logging::capture_test_logs();
+
+    append_terminal(&store, task_id, "artifact_2");
+    check_compaction(&store, task_id);
+
+    assert_eq!(
+        compaction_checks(&logs, task_id),
+        [("written".to_string(), 1)]
+    );
+}
+
+#[test]
+fn an_invalid_check_marker_makes_the_next_check_read_every_artifact() {
+    let task_id = "task_compaction_invalid_marker";
+    let root = TempDir::new().expect("create state root");
+    let store = task_with_two_artifacts(root.path(), task_id);
+    let starts = crate::logging::capture_test_logs();
+    check_compaction(&store, task_id);
+    store.shutdown().unwrap();
+    drop(store);
+    // A crash can leave the marker torn; it is a hint, so a torn one only costs a full read.
+    std::fs::write(
+        root.path()
+            .join("task-store-v1/tasks")
+            .join(task_id)
+            .join("artifact-check.sha256"),
+        b"v1 0123",
+    )
+    .expect("tear check marker");
+    let (store, _commits) =
+        TaskJournalStore::open(root.path().to_path_buf()).expect("reopen journal");
+    let checks = crate::logging::capture_test_logs();
+
+    check_compaction(&store, task_id);
+
+    assert_eq!(
+        compaction_checks(&checks, task_id),
+        [("all".to_string(), 2)]
+    );
+    assert_eq!(
+        full_check_reasons(&starts, task_id),
+        [
+            Some("no_marker".to_string()),
+            Some("invalid_marker".to_string())
+        ]
+    );
+}
+
+fn task_with_two_artifacts(root: &Path, task_id: &str) -> TaskJournalStore {
+    let (store, _commits) = TaskJournalStore::open(root.to_path_buf()).expect("open journal");
+    store
+        .submit(TaskWrite::barrier_create(task_projection(task_id)))
+        .unwrap()
+        .wait()
+        .unwrap();
+    append_terminal(&store, task_id, "artifact_1");
+    append_terminal(&store, task_id, "artifact_2");
+    store
+}
+
+fn reopen(store: TaskJournalStore, root: &Path) -> TaskJournalStore {
+    store.shutdown().unwrap();
+    drop(store);
+    let (store, _commits) = TaskJournalStore::open(root.to_path_buf()).expect("reopen journal");
+    store
+}
+
+fn full_check_reasons(logs: &crate::logging::TestLogCapture, task_id: &str) -> Vec<Option<String>> {
+    logs.snapshot()
+        .iter()
+        .filter(|entry| entry["event"] == "task_compaction_check_started")
+        .filter(|entry| entry["fields"]["task_id"] == task_id)
+        .map(|entry| {
+            entry["fields"]["full_check_reason"]
+                .as_str()
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+#[test]
+fn compaction_check_scope_is_logged_before_reading() {
+    let task_id = "task_compaction_started_log";
+    let root = TempDir::new().expect("create state root");
+    let store = task_with_two_artifacts(root.path(), task_id);
+    let logs = crate::logging::capture_test_logs();
+
+    check_compaction(&store, task_id);
+
+    let events = logs
+        .snapshot()
+        .into_iter()
+        .filter(|entry| entry["fields"]["task_id"] == task_id)
+        .filter(|entry| {
+            entry["event"] == "task_compaction_check_started"
+                || entry["event"] == "task_compaction_checked"
+        })
+        .map(|entry| {
+            (
+                entry["event"].as_str().unwrap().to_string(),
+                entry["fields"]["candidate_count"].as_u64(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            ("task_compaction_check_started".to_string(), Some(2)),
+            ("task_compaction_checked".to_string(), None),
+        ]
     );
 }
 
