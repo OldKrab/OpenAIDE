@@ -57,17 +57,34 @@ pub(super) fn compact_loaded_task(
     let RecoveredTask::Available { projection, .. } = &next_task else {
         return Err(RuntimeError::Storage("Task is unavailable".to_string()));
     };
-    let written = artifacts_written
-        .lock()
-        .expect("Task artifact write tracking poisoned")
-        .get(task_id)
-        .cloned()
-        .filter(|_| mode != CompactionMode::Force);
+    let scope = {
+        let mut tracking = artifacts_written
+            .lock()
+            .expect("Task artifact write tracking poisoned");
+        tracking.resume(tasks_root, task_id, &projection.artifact_heads);
+        tracking.scope(task_id, mode)
+    };
+    let written = scope.written.as_ref();
+    // A full check of a large Task can hold this worker, and so every Task's writes, for
+    // a minute: say what it is about to read before reading it.
+    // TODO: let a full check yield to queued writes between artifacts. The check marker makes
+    // full checks rare (a new Task, an upgrade, a crash mid-turn), but each still blocks
+    // every Task's writes for as long as it reads.
+    crate::logging::info(
+        "task_compaction_check_started",
+        serde_json::json!({
+            "operation": "task_compaction_check",
+            "task_id": task_id,
+            "artifact_scope": if written.is_some() { "written" } else { "all" },
+            "full_check_reason": scope.full_check_reason,
+            "candidate_count": written.map_or(projection.artifact_heads.len(), BTreeSet::len),
+        }),
+    );
     let artifact_outcome = artifact::compact_artifacts(
         tasks_root,
         task_id,
         &projection.artifact_heads,
-        written.as_ref(),
+        written,
         mode,
         faults,
     )?;
@@ -75,7 +92,7 @@ pub(super) fn compact_loaded_task(
     artifacts_written
         .lock()
         .expect("Task artifact write tracking poisoned")
-        .insert(task_id.to_string(), BTreeSet::new());
+        .mark_checked(tasks_root, task_id, &projection.artifact_heads, &scope);
     if artifact_outcome.compacted_files > 0 {
         crate::logging::info(
             "tool_artifact_compacted",

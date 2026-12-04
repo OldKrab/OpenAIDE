@@ -13,6 +13,7 @@ use super::model::{
     ToolArtifactProjection,
 };
 
+mod check_marker;
 mod compaction;
 mod pack;
 

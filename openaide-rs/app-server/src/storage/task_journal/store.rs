@@ -158,7 +158,7 @@ impl TaskJournalStore {
             projections: projections.clone(),
             projection_load_lock: projection_load_lock.clone(),
             artifact_heads: artifact_heads.clone(),
-            artifacts_written: Arc::new(Mutex::new(HashMap::new())),
+            artifacts_written: Arc::new(Mutex::new(Default::default())),
             subagents: subagents.clone(),
             faults: faults.clone(),
         };
@@ -449,6 +449,11 @@ fn commit_batch(
                 })
                 .ok_or_else(|| RuntimeError::TaskNotFound(task_id.to_string()))?,
         };
+        // Before the first write, while the heads still say what the last check covered.
+        artifacts_written
+            .lock()
+            .expect("Task artifact write tracking poisoned")
+            .resume(tasks_root, task_id, &artifact_heads);
         for (artifact_id, operations) in reduced.artifacts {
             let committed_head = artifact_heads
                 .get(&artifact_id)
@@ -581,13 +586,10 @@ fn commit_batch(
             }
         };
         artifact_heads.insert(artifact_key, change.artifact_sequence);
-        if let Some(written) = artifacts_written
+        artifacts_written
             .lock()
             .expect("Task artifact write tracking poisoned")
-            .get_mut(task_id)
-        {
-            written.insert(artifact_id.clone());
-        }
+            .record_write(task_id, &artifact_id);
         artifact_changes.push(change);
     }
     let created = match artifact_creates.sync(super::frame::JournalKind::Artifact, faults) {
