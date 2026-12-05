@@ -12,14 +12,17 @@ export const LONG_PRESS_SLOP_PX = 10;
  * menu or text selection is suppressed while a touch is down.
  */
 export function useTouchLongPress(onLongPress: () => void, enabled = true) {
-  const pressRef = useRef<{ pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
+  const pressRef = useRef<{ pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout>; stopWatching: () => void } | undefined>(undefined);
   const firedRef = useRef(false);
   const touchDownRef = useRef(false);
   const callbackRef = useRef(onLongPress);
   callbackRef.current = onLongPress;
 
   const cancel = () => {
-    if (pressRef.current) clearTimeout(pressRef.current.timer);
+    if (pressRef.current) {
+      clearTimeout(pressRef.current.timer);
+      pressRef.current.stopWatching();
+    }
     pressRef.current = undefined;
   };
   useEffect(() => cancel, []);
@@ -30,11 +33,33 @@ export function useTouchLongPress(onLongPress: () => void, enabled = true) {
       touchDownRef.current = event.pointerType === "touch";
       firedRef.current = false;
       if (!enabled || event.pointerType !== "touch" || !event.isPrimary) return;
+      const pointerId = event.pointerId;
+      const x = event.clientX;
+      const y = event.clientY;
+      const row = event.currentTarget;
+      // Once something else captures the finger (the drawer's swipe does), the row stops getting its
+      // moves, so the press is watched from the window: a finger that moved, or was taken, is not a long press.
+      const moved = (move: PointerEvent) => {
+        if (move.pointerId === pointerId && Math.hypot(move.clientX - x, move.clientY - y) > LONG_PRESS_SLOP_PX) cancel();
+      };
+      const taken = (capture: PointerEvent) => {
+        // A touch is captured by the element it landed on as soon as it moves; only a capture outside the row is a takeover.
+        if (capture.pointerId === pointerId && !(capture.target instanceof Node && row.contains(capture.target))) cancel();
+      };
+      // Without a window (a render outside the browser) nothing else can capture the finger.
+      const view = typeof window === "undefined" ? undefined : window;
+      view?.addEventListener("pointermove", moved, true);
+      view?.addEventListener("gotpointercapture", taken, true);
       pressRef.current = {
-        pointerId: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
+        pointerId,
+        x,
+        y,
+        stopWatching: () => {
+          view?.removeEventListener("pointermove", moved, true);
+          view?.removeEventListener("gotpointercapture", taken, true);
+        },
         timer: setTimeout(() => {
+          pressRef.current?.stopWatching();
           pressRef.current = undefined;
           firedRef.current = true;
           callbackRef.current();

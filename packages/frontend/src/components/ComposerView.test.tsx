@@ -841,8 +841,10 @@ describe("Composer view behavior", () => {
 
     click(buttonByText(renderer.root, "GPT-5.6 · Balanced"));
     const panel = menuByLabel(renderer.root, "Options");
-    // A model with one value reads as a fact; Reasoning's two short values sit in its row.
+    // A model with one value reads as a fact. Reasoning's values carry descriptions, so they open as a
+    // list that shows each one before it is picked.
     expect(text(panel)).toContain("ModelGPT-5.6");
+    click(optionSummary(panel, "Reasoning"));
     expect(text(panel)).toContain("Higher accuracy.");
     expect(optionValue(panel, "Balanced").props["aria-checked"]).toBe(true);
     click(optionValue(panel, "High"));
@@ -927,8 +929,11 @@ describe("Composer view behavior", () => {
     const compactAnchor = renderer.root.findByProps({ className: "composer-option-anchor composer-overflow-options-anchor" });
 
     click(compactAnchor.findByType("button"));
+    // A locked list still opens, so its values stay readable.
+    click(optionSummary(renderer.root, "Reasoning"));
 
     expect(optionValue(renderer.root, "High").props["aria-disabled"]).toBe(true);
+    click(optionSummary(renderer.root, "Isolation"));
     expect(optionValue(renderer.root, "Docker").props["aria-disabled"]).toBeUndefined();
   });
 
@@ -2545,6 +2550,15 @@ function optionValue(root: ReactTestInstance, label: string) {
     candidate.type === "button"
       && candidate.props.role === "menuitemradio"
       && candidate.findAll((child) => child.children.length === 1 && child.children[0] === label).length > 0,
+  )[0] ?? missing(label);
+}
+
+/** The row of a list option in the panel, which opens onto its values. */
+function optionSummary(root: ReactTestInstance, label: string) {
+  return root.findAll((candidate) =>
+    candidate.type === "button"
+      && String(candidate.props.className ?? "").split(/\s+/).includes("composer-option-summary")
+      && text(candidate).startsWith(label),
   )[0] ?? missing(label);
 }
 

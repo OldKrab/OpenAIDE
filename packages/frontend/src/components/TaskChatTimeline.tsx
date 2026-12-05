@@ -11,7 +11,7 @@ import type { ToolImagePreview } from "@openaide/app-server-client";
 import { renderedChat } from "../state/chatPaging";
 import type { AppState, TaskLiveTextPresentation } from "../state/store";
 import { BackgroundCommandsRow } from "./BackgroundCommandsRow";
-import { BackgroundToolCallsContext, ChatContentSizeChangeContext } from "./ChatActivityView";
+import { BackgroundToolCallsContext, ChatContentSizeChangeContext, ChatPauseFollowingContext } from "./ChatActivityView";
 import { ChatRow } from "./ChatMessageView";
 import {
   ELAPSED_VISIBLE_AFTER_SECONDS,
@@ -27,6 +27,7 @@ import {
 } from "./taskChatPresentation";
 import { CHAT_ROW_GAP_PX, useTaskChatScroll } from "./useTaskChatScroll";
 import { UserMessageNavigator } from "./UserMessageNavigator";
+import { RollingText } from "./RollingText";
 
 export type TaskChatTimelineRow =
   | { key: "archived"; kind: "archived" }
@@ -158,6 +159,7 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
         ref={setMessageListRef}
         >
         <BackgroundToolCallsContext.Provider value={backgroundToolCalls}>
+        <ChatPauseFollowingContext.Provider value={chatScroll.pauseFollowing}>
         <ChatContentSizeChangeContext.Provider value={measureChangedChatContent}>
           <div className="message-list-virtualizer" ref={chatScroll.virtualizer.containerRef}>
             {/* Rows are out of flow, so a drag-selection that leaves them above or below
@@ -272,6 +274,7 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
             <div aria-hidden="true" className="message-list-selection-edge" />
           </div>
         </ChatContentSizeChangeContext.Provider>
+        </ChatPauseFollowingContext.Provider>
         </BackgroundToolCallsContext.Provider>
       </div>
       {/* Sibling keys must differ: duplicate keys orphan the old portaled header picker on task switch. */}
@@ -443,7 +446,7 @@ function TimelineStatus({
       ) : kind === "notice" ? (
         <Check aria-hidden="true" className="working-status-notice-icon" size={14} />
       ) : <CircleAlert aria-hidden="true" className="working-status-blocked-icon" size={14} />}
-      <span className="working-status-label" role="status" aria-live="polite">{label}</span>
+      <span className="working-status-label" role="status" aria-live="polite"><RollingText text={label} /></span>
       {visibleElapsed && elapsedSeconds !== undefined ? (
         <>
           <span className="working-status-duration-separator" aria-hidden="true" />

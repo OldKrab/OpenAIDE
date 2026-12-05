@@ -156,6 +156,7 @@ export function ComposerRunOptions({
           {/* Every option the row has no room for, as the phone panel's rows. */}
           <PopupMenu
             className={`composer-popover composer-overflow-menu composer-options-popup composer-desktop-popup${pendingChange ? " mutation-pending" : ""}`}
+            motion="pop"
             label={visibleControls.length ? "More options" : "Options"}
             onOpenChange={(nextOpen) => setOpenMenu(nextOpen ? "options" : undefined)}
             open={openMenu === "options"}
@@ -305,6 +306,7 @@ function DirectRunControl({
       {menu && menuOption.kind === "select" ? (
         <PopupMenu
           className="composer-popover composer-options-popup composer-desktop-popup composer-option-menu-popup"
+          motion="pop"
           label={controlLabel(control)}
           onOpenChange={(nextOpen) => {
             if ((openMenu === menu) !== nextOpen) toggleMenu(menu);

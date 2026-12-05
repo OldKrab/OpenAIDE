@@ -359,3 +359,393 @@
     animation: none;
   }
 }
+
+/* the pending Question on the phone. It shares the Allow card's surface, type and answers,
+   so the two requests that wait for the person read as one kind of thing. */
+.q-ask.question-card {
+  --ask-well: color-mix(in oklch, var(--oa-panel), white 65%);
+  --ask-control: color-mix(in oklch, var(--oa-text) 10%, var(--oa-panel));
+  --ask-muted: color-mix(in oklch, var(--oa-muted) 62%, var(--oa-text));
+  --ask-pick: oklch(from var(--oa-focus) min(l, 0.54) c h);
+  gap: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--oa-border);
+  border-radius: 16px;
+  background: var(--oa-panel);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+body[data-theme="dark"] .q-ask.question-card {
+  --ask-well: color-mix(in oklch, var(--oa-panel), black 26%);
+  --ask-pick: oklch(from var(--oa-focus) max(l, 0.7) c h);
+}
+
+.q-ask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.q-ask-head > svg {
+  flex: none;
+  color: color-mix(in oklch, var(--oa-focus) 82%, var(--oa-text));
+}
+
+.q-ask-kind {
+  flex: 1 1 auto;
+}
+
+.q-ask-head .request-wait {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.q-ask-title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+/* With several questions, each field carries its own question and the shared prompt steps back. */
+.q-ask-title[data-quiet] {
+  color: var(--ask-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.q-ask-optional {
+  font-weight: 400;
+}
+
+.q-ask-fields {
+  display: grid;
+  gap: 20px;
+  margin-top: 14px;
+}
+
+.q-ask-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.q-ask-field > legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.q-ask-label {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* A field's name is quieter than the question above it; a question Claude puts in the description is not. */
+.q-ask-label > strong:first-child {
+  color: var(--ask-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.q-ask-label > small + strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.q-ask-label small,
+.q-ask-option-text small {
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.q-ask-options {
+  display: grid;
+  gap: 8px;
+}
+
+.q-ask-options[data-pair] {
+  grid-template-columns: 1fr 1fr;
+}
+
+/* The whole row is the answer: a 48 px target with the mark and the words in it. */
+.q-ask-option {
+  position: relative;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 13px;
+  /* Outlined, not filled: a filled row would read as a button like Cancel, which it is not. */
+  border: 1px solid color-mix(in oklch, var(--oa-text) 20%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: scale 120ms ease-out, background-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.q-ask-option > input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.q-ask-option-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.q-ask-option-text > span {
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.q-ask-mark {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 2px solid color-mix(in oklch, var(--oa-text) 58%, transparent);
+  border-radius: 50%;
+  color: transparent;
+}
+
+.q-ask-mark[data-shape="box"] {
+  border-radius: 6px;
+}
+
+/* Picked: a filled mark (not colour alone) and a ring of the same colour around the row. */
+.q-ask-option:has(> input:checked) {
+  border-color: var(--ask-pick);
+  background: color-mix(in oklch, var(--ask-pick) 12%, var(--oa-panel));
+  box-shadow: inset 0 0 0 1px var(--ask-pick);
+}
+
+.q-ask-option:has(> input:checked) .q-ask-mark {
+  border-color: var(--ask-pick);
+  background: var(--ask-pick);
+  color: var(--oa-panel);
+}
+
+.q-ask-option:has(> input:checked) .q-ask-mark[data-shape="dot"] {
+  background: radial-gradient(circle, var(--ask-pick) 0 4px, transparent 4.5px);
+  background-color: transparent;
+}
+
+.q-ask-option:active:not(:has(> input:disabled)) {
+  scale: 0.97;
+}
+
+.q-ask-option:has(> input:focus-visible),
+.q-ask-input:focus-visible,
+.q-ask-other:focus-visible,
+.q-ask-select select:focus-visible,
+.q-ask-answers button:focus-visible {
+  outline: 2px solid var(--oa-text);
+  outline-offset: 2px;
+}
+
+.q-ask-field:disabled .q-ask-option {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.q-ask-input,
+.q-ask-other,
+.q-ask-select select {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklch, var(--oa-text) 16%, transparent);
+  border-radius: 12px;
+  background: var(--ask-well);
+  color: var(--oa-text);
+  /* 16 px keeps a phone browser from zooming into the field. */
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.q-ask-input::placeholder,
+.q-ask-other::placeholder {
+  color: var(--ask-muted);
+}
+
+textarea.q-ask-input {
+  resize: vertical;
+  field-sizing: content;
+  min-height: 92px;
+}
+
+.q-ask-select {
+  position: relative;
+  display: block;
+}
+
+.q-ask-select select {
+  appearance: none;
+  padding-right: 40px;
+}
+
+.q-ask-select > svg {
+  position: absolute;
+  right: 14px;
+  top: calc(50% - 8px);
+  color: var(--ask-muted);
+  pointer-events: none;
+}
+
+.q-ask-field[data-invalid] :is(.q-ask-input, .q-ask-select select, .q-ask-other) {
+  border-color: color-mix(in oklch, var(--oa-danger) 70%, var(--oa-text));
+}
+
+.q-ask-field-error,
+.q-ask-error {
+  margin: 0;
+  color: color-mix(in oklch, var(--oa-danger) 84%, var(--oa-text));
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.q-ask-error {
+  margin-top: 12px;
+}
+
+.q-ask-answers {
+  display: flex;
+  flex-flow: row wrap-reverse;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.q-ask-answers > button {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 10px 30px;
+  border-radius: 12px;
+  background: var(--ask-control);
+  color: var(--oa-text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  touch-action: manipulation;
+  transition: scale 120ms ease-out;
+}
+
+.q-ask-answers > .q-ask-primary {
+  flex-grow: 2;
+  background: oklch(from var(--oa-focus) min(l, 0.54) c h);
+  color: oklch(0.99 0.004 250);
+  font-weight: 600;
+}
+
+.q-ask-answers > button > svg {
+  position: absolute;
+  right: 12px;
+  top: calc(50% - 8px);
+  animation: execute-spin 900ms linear infinite;
+}
+
+.q-ask-answers > button:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.q-ask-answers > button:disabled:not([data-sending]) {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-ask-option,
+  .q-ask-answers > button { transition: none; }
+  .q-ask-option:active:not(:has(> input:disabled)),
+  .q-ask-answers > button:active:not(:disabled) { scale: none; }
+}
+
+/* an answered Question on the phone, quiet because it is history now. */
+.q-done.question-card {
+  --ask-muted: color-mix(in oklch, var(--oa-muted) 62%, var(--oa-text));
+  gap: 0;
+  padding: 12px 16px 14px;
+  border: 1px solid color-mix(in oklch, var(--oa-border) 72%, transparent);
+  border-radius: 16px;
+  background: transparent;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.q-done .q-ask-head > svg {
+  color: color-mix(in oklch, var(--oa-success) 78%, var(--oa-text));
+}
+
+.q-done:not([data-state="resolved"]) .q-ask-head > svg {
+  color: var(--ask-muted);
+}
+
+.q-done-asked {
+  margin: 4px 0 0;
+  color: var(--ask-muted);
+  overflow-wrap: anywhere;
+}
+
+.q-done-answers {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.q-done-answers dt {
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.q-done-answers dd {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.q-done-note {
+  margin: 8px 0 0;
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.q-done-own > span {
+  color: var(--ask-muted);
+  font-weight: 400;
+}
+
+.q-done-more {
+  justify-self: start;
+  min-height: 48px;
+  margin: 2px 0 -12px;
+  color: var(--oa-text);
+  font-size: 13px;
+  font-weight: 500;
+}

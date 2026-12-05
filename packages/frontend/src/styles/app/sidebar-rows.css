@@ -401,9 +401,3 @@
   width: 13px;
   height: 13px;
 }
-.task-row-menu-separator {
-  display: block;
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--oa-border-subtle);
-}

@@ -67,8 +67,6 @@ body[data-shell] .oa-popup-surface.composer-desktop-popup.composer-options-popup
   max-height: min(520px, calc(100dvh - 120px));
   width: 340px;
   padding: 4px;
-  transform-origin: bottom left;
-  animation: composer-desktop-pop 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 /* A list's descriptions fit one line at this width; segments need less. */
@@ -188,12 +186,6 @@ body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-pane
   padding: 0 8px;
   border-radius: 6px;
   font-size: 12.5px;
-}
-
-body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-segment-captions {
-  padding: 0 2px;
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-switch {
@@ -318,9 +310,6 @@ body[data-theme="dark"] .composer[data-desktop] {
     animation: composer-fade-out-line 400ms ease-out both;
   }
 
-  body[data-shell] .oa-popup-surface.composer-desktop-popup.composer-options-popup {
-    animation: composer-fade-in 120ms ease-out both;
-  }
 
   .composer[data-desktop] .composer-adaptive-options .composer-pill:active:not(:disabled, .locked) {
     scale: none;

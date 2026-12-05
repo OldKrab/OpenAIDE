@@ -64,6 +64,22 @@
     overflow-wrap: break-word;
   }
 
+  /* A description can run to paragraphs (a Claude Code agent's is written for the model), so an option's shows
+     at most three lines and a value's in a list two, enough to tell them apart without stretching the panel.
+     Assistive technology still reads all of it. */
+  .composer-options-panel .composer-option-label > small {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .composer-options-panel .composer-option-value-row .composer-option-label > small {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
   .composer-options-panel .composer-option-label > small {
     font-size: 13px;
     line-height: 1.35;
@@ -282,27 +298,6 @@
 
   .composer-options-panel .composer-segment-thumb {
     border-radius: 10px;
-  }
-
-  /* The chosen segment's description under the track, cross-faded on a pick (see SegmentRow). */
-  .oa-popup-surface .composer-options-panel .composer-segment-captions {
-    display: grid;
-    padding: 0 4px;
-    font-size: 13px;
-    line-height: 1.35;
-    color: var(--oa-muted);
-  }
-
-  .oa-popup-surface .composer-options-panel .composer-segment-captions > span {
-    display: block;
-    grid-area: 1 / 1;
-    opacity: 0;
-    text-wrap: pretty;
-    transition: opacity 160ms ease-out;
-  }
-
-  .oa-popup-surface .composer-options-panel .composer-segment-captions > span[data-shown] {
-    opacity: 1;
   }
 
   /* 44 px segments on a 48 px track: the whole track is the touch area. */

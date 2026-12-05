@@ -106,6 +106,7 @@ export function ComposerWithContextUsage({
       // A phone opens it over the whole Composer; a computer opens it right above the button.
       anchorRef={phone ? hostRef : undefined}
       className={`context-usage-popup usage-popup${phone ? "" : " composer-desktop-popup"}`}
+      motion={phone ? undefined : "pop"}
       label="Usage details"
       onOpenChange={setDetailsOpen}
       open={detailsOpen}

@@ -140,6 +140,8 @@ body[data-input-modality="pointer"] button:focus-visible {
   }
 
   body[data-shell="web"] .web-workbench-shell .sidebar .task-list {
+    /* A scroller decides for itself which movements are the browser's; sideways belongs to the drawer. */
+    touch-action: pan-y pinch-zoom;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-gutter: stable;

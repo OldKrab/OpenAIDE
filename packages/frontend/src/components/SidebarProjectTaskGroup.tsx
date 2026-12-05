@@ -7,6 +7,7 @@ import { useBackNavigation } from "./useBackNavigation";
 import { SidebarTaskRow } from "./SidebarTaskRow";
 import { useSidebarTaskPreview } from "./SidebarTaskPreview";
 import { useRef } from "react";
+import { useRowArrivalMotion } from "./useRowArrivalMotion";
 import { taskForkMutationKey, type NavigationGroupState, type NavigationRowState } from "../state/store";
 import { useTerminalSurface } from "./terminals/terminalSurface";
 import { currentFrontendShell } from "../services/frontendShell";
@@ -104,6 +105,8 @@ export function SidebarProjectTaskGroup({
   const terminalSurface = useTerminalSurface();
   // VS Code opens its own terminal at the Project root instead of the in-app page.
   const nativeTerminal = terminalSurface ? undefined : currentFrontendShell()?.nativeTerminal;
+  const canOpenTerminal = Boolean((terminalSurface || nativeTerminal) && workspaceRoot);
+  const manageWorktrees = canManageWorktrees ? onManageWorktrees : undefined;
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState(group.label);
   const [renameSaving, setRenameSaving] = useState(false);
@@ -115,6 +118,7 @@ export function SidebarProjectTaskGroup({
   // The platform Back action cancels an open rename, as its cancel button does, before the drawer closes.
   useBackNavigation(renaming && !renameSaving, cancelRename);
   const headerRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const preview = useSidebarTaskPreview();
   const loading = group.discovery === "loading";
   const isLive = (row: NavigationRowState) =>
@@ -123,12 +127,15 @@ export function SidebarProjectTaskGroup({
   const liveRows = rows.filter(isLive);
   // More exists when App Server's window hides rows or the Project's sessions are not all read.
   const hasMore = group.hidden > 0 || group.undiscovered;
+  useRowArrivalMotion(rowsRef, rows.map((row) => navigationRowKey(row, nativeSessionAgentId)), !collapsed);
   const shownCount = group.total;
-  const countSummary = loading
+  // A known count stays while discovery looks for more (App Server relists every Project every
+  // five minutes); "Loading…" only stands in for a count the group does not have yet.
+  const countSummary = loading && !shownCount
     ? "Loading…"
     : projectGroupCountSummary(shownCount);
-  // A settled count renders its unit separately so phones can show the bare number.
-  const countLabel = !loading && countSummary === plainCountSummary(shownCount)
+  // A count renders its unit separately so phones can show the bare number.
+  const countLabel = countSummary === plainCountSummary(shownCount)
     ? <>{shownCount}<span className="project-task-group-counts-unit">{` ${shownCount === 1 ? "task" : "tasks"}`}</span></>
     : countSummary;
   const projectPreview = {
@@ -154,7 +161,7 @@ export function SidebarProjectTaskGroup({
   const renderRow = (row: NavigationRowState) => (
     row.kind === "task" ? (
       <SidebarTaskRow
-        key={`task:${row.task.task_id}`}
+        key={navigationRowKey(row, nativeSessionAgentId)}
         activeTaskId={activeTaskId}
         agentIcon={agentIcons?.[row.task.agent_id]}
         canFork={forkableAgentIds.has(row.task.agent_id) && !showArchived}
@@ -176,7 +183,7 @@ export function SidebarProjectTaskGroup({
         agentIcon={agentIcons?.[row.session.agent_id ?? nativeSessionAgentId]}
         canFork={forkableAgentIds.has(row.session.agent_id ?? nativeSessionAgentId) && !showArchived}
         onDeleteSession={deletableAgentIds.has(row.session.agent_id ?? nativeSessionAgentId) ? onDeleteSession : undefined}
-        key={`session:${row.session.agent_id ?? nativeSessionAgentId}:${row.session.session_id}`}
+        key={navigationRowKey(row, nativeSessionAgentId)}
         mutation={nativeSessionMutations[
           `${row.session.agent_id ?? nativeSessionAgentId}\u0000${row.session.session_id}`
         ]}
@@ -227,6 +234,7 @@ export function SidebarProjectTaskGroup({
         <div className="project-task-group-actions">
           <PopupMenu
             className="project-task-group-menu"
+            motion="pop"
             label={`${group.label} actions`}
             onOpenChange={(open) => { if (open) preview?.dismiss(); setMenuOpen(open); }}
             open={menuOpen}
@@ -242,8 +250,11 @@ export function SidebarProjectTaskGroup({
                 <span><small>Environment</small><strong>{environmentLabel}</strong></span>
               </div>
             ) : null}
+            {/* Three groups split by lines: start work, work with the Project's files, change the Project
+                itself. Remove, the one item that destroys something, comes last and reads red. */}
             <button onClick={() => { setMenuOpen(false); onNewTask(); }} role="menuitem" type="button"><Plus size={13} />New task</button>
-            {(terminalSurface || nativeTerminal) && workspaceRoot ? (
+            {canOpenTerminal || onBrowseFiles || manageWorktrees ? <span className="oa-popup-menu-separator" role="separator" /> : null}
+            {canOpenTerminal ? (
               <button
                 onClick={() => {
                   setMenuOpen(false);
@@ -257,7 +268,8 @@ export function SidebarProjectTaskGroup({
               </button>
             ) : null}
             {onBrowseFiles ? <button onClick={() => { setMenuOpen(false); onBrowseFiles(); }} role="menuitem" type="button"><FolderTree size={13} />Browse files</button> : null}
-            {canManageWorktrees && onManageWorktrees ? <button onClick={() => { setMenuOpen(false); onManageWorktrees(); }} role="menuitem" type="button"><GitBranch size={13} />Manage worktrees</button> : null}
+            {manageWorktrees ? <button onClick={() => { setMenuOpen(false); manageWorktrees(); }} role="menuitem" type="button"><GitBranch size={13} />Manage worktrees</button> : null}
+            {onRenameProject || onRemoveProject ? <span className="oa-popup-menu-separator" role="separator" /> : null}
             {onRenameProject ? <button onClick={() => { setMenuOpen(false); setRenameDraft(group.label); setRenameError(undefined); setRenaming(true); }} role="menuitem" type="button"><Pencil size={13} />Rename Project</button> : null}
             {onRemoveProject ? <button className="danger" onClick={() => { setMenuOpen(false); onRemoveProject(); }} role="menuitem" type="button"><Trash2 size={13} />Remove Project</button> : null}
           </PopupMenu>
@@ -272,7 +284,7 @@ export function SidebarProjectTaskGroup({
         inert={collapsed}
       >
         {/* Keep rows mounted so closing can animate before the clipped region reaches zero height. */}
-        <div className="project-task-group-rows-inner">
+        <div className="project-task-group-rows-inner" ref={rowsRef}>
           {(collapsed ? rows.filter((row) => !isLive(row)) : rows).map(renderRow)}
           {hasMore ? (
             <button
@@ -292,6 +304,13 @@ export function SidebarProjectTaskGroup({
       </div>
     </section>
   );
+}
+
+/** One identity per row, for React and for the motion that grows in rows the group gains. */
+function navigationRowKey(row: NavigationRowState, nativeSessionAgentId: string) {
+  return row.kind === "task"
+    ? `task:${row.task.task_id}`
+    : `session:${row.session.agent_id ?? nativeSessionAgentId}:${row.session.session_id}`;
 }
 
 /** Names the rows a press reveals when they are already loaded; further Agent pages have no known count. */

@@ -1,0 +1,585 @@
+/*
+ * How one work step looks.
+ *
+ * A row reads as a verb and what it touched: one quiet icon, the verb in the text colour, the file, command or query
+ * in the code font, and a small chevron that turns when the row opens: at the row's far end on a phone, where the
+ * thumb expects it, and right after the words on a computer, where the far end can be hundreds of pixels away. The kind of step shows in the
+ * icon's shape, not in its colour; only a failure is coloured.
+ *
+ * Every body opens onto the same sheet: a soft panel aligned with the row's words, its heading line (the command,
+ * the file, the folder searched) in a quiet colour and the output below it. Nothing inside it has its own border,
+ * label or scroll box, and a step that went well has no closing "Completed" line, because the row already says so.
+ *
+ * The same look holds on a computer, only denser (smaller rows and type) and with a hover tint, since a mouse can point.
+ *
+ * The heading of a step list is built like its rows: the status dot stands in the icon column and its chevron sits
+ * where the rows' chevrons sit. The rows hang one column in from it, joined to its dot by a faint line.
+ */
+/* Phone sizes; a computer's are set below. The working line below the steps gets them too, to share the columns.
+   They sit on these elements rather than the root because the theme's colours are only defined below the root. */
+.activity-group,
+.chat-thought-block,
+.working-status {
+  --step-row: 38px;
+  --step-font: 14px;
+  --step-line: 20px;
+  --step-code: 12.5px;
+  --step-small: 12.5px;
+  --step-icon: 14px;
+  --step-gap: 9px;
+  --step-quiet: color-mix(in oklch, var(--oa-muted) 86%, var(--oa-text));
+  --step-faint: color-mix(in oklch, var(--oa-muted) 62%, var(--oa-bg));
+  --sheet-bg: color-mix(in oklch, var(--oa-text) 4.5%, var(--oa-bg));
+  --sheet-line: 18px;
+}
+
+/*
+ * The rows hang under the heading: their icons start where the heading's words start, and a faint line drops from
+ * the heading's dot beside them, so an open list reads as one group with a title rather than a run of equal lines.
+ */
+.activity-step-list {
+  position: relative;
+  gap: 0;
+  margin: 0 0 6px calc(var(--step-icon) + var(--step-gap));
+}
+
+.activity-step-list::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 10px;
+  left: calc(var(--step-icon) / -2 - var(--step-gap));
+  width: 1px;
+  background: color-mix(in oklch, var(--oa-muted) 30%, transparent);
+}
+
+/* The heading of a step list, and a Thought standing on its own, which is built the same way. */
+.activity-group > .activity-disclosure-trigger,
+.chat-thought-block > .activity-disclosure-trigger {
+  width: auto;
+  max-width: none;
+  min-height: var(--step-row);
+  display: flex;
+  align-items: center;
+  gap: var(--step-gap);
+  border-radius: 8px;
+  /* The tint reaches past the left edge only: a row wider than the clipped list on the right lets a focused row
+     scroll the whole list sideways. */
+  margin-inline: -6px 0;
+  padding: 0 6px;
+  color: var(--step-quiet);
+  font-size: var(--step-font);
+  line-height: var(--step-line);
+}
+
+.activity-group > .activity-disclosure-trigger > .activity-disclosure-icon {
+  display: none;
+}
+
+/* The dot fills the icon column, so the summary starts where the rows' words start. */
+.activity-group > .activity-disclosure-trigger > .activity-status-mark {
+  flex: 0 0 auto;
+  margin-inline: calc((var(--step-icon) - 7px) / 2);
+}
+
+.activity-group > .activity-disclosure-trigger > span:not(.activity-status-mark),
+.chat-thought-block > .activity-disclosure-trigger > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-group > .activity-disclosure-trigger > small {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: var(--step-small);
+}
+
+.activity-group > .activity-disclosure-trigger > small:not(:has(.rolling-text-now, .rolling-text-was)) {
+  display: none;
+}
+
+/* A Thought standing on its own: the brain fills the icon column as the dot does in a heading, and its text hangs
+   under the word beside a faint line from the icon, as rows hang under their heading. */
+.chat-thought-block > .activity-disclosure-trigger > .activity-kind-icon {
+  width: var(--step-icon);
+  height: var(--step-icon);
+  flex: 0 0 auto;
+  color: var(--step-quiet);
+  opacity: 0.8;
+}
+
+.chat-thought-block:not(.open) {
+  gap: 0;
+}
+
+.chat-thought-block > .activity-disclosure-body .chat-thought {
+  margin: 0 0 6px calc(var(--step-icon) / 2);
+  padding-left: calc(var(--step-icon) / 2 + var(--step-gap) - 1px);
+  border-left-color: color-mix(in oklch, var(--oa-muted) 30%, transparent);
+}
+
+/* The line saying what the Agent does now keeps the same columns: its dots fill the icon column, its words start
+   where the headings' words start. */
+.working-status {
+  gap: var(--step-gap);
+}
+
+.working-status-dots {
+  width: var(--step-icon);
+  flex: 0 0 auto;
+  justify-content: space-between;
+  gap: 0;
+}
+
+.working-status-dots span {
+  width: 3px;
+  height: 3px;
+}
+
+/* The row. */
+.activity-step-list > .activity-step > .activity-disclosure-trigger {
+  min-height: var(--step-row);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px;
+  /* The tint reaches past the left edge only: a row wider than the clipped list on the right lets a focused row
+     scroll the whole list sideways. */
+  margin-inline: -6px 0;
+  padding-inline: 6px;
+}
+
+.activity-step-list > .activity-step > .activity-disclosure-trigger > .activity-step-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: var(--step-gap);
+}
+
+/* A step with nothing to open is a plain line, with the height and columns of the rows that open. */
+.activity-step-list > .activity-step > .activity-step-main {
+  min-height: var(--step-row);
+  display: flex;
+  gap: var(--step-gap);
+}
+
+.activity-step-list .activity-step-disclosure-placeholder {
+  display: none;
+}
+
+/* The chevron is drawn at the row's far end, after a "Failed" or "Running" word, and turns down when it opens. */
+.activity-step-list .activity-step .activity-step-disclosure {
+  display: none;
+}
+
+.activity-group > .activity-disclosure-trigger::after,
+.chat-thought-block > .activity-disclosure-trigger::after,
+.activity-step-list > .activity-step > .activity-disclosure-trigger::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  background: var(--step-faint);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease-out;
+}
+
+.activity-group.open > .activity-disclosure-trigger::after,
+.chat-thought-block.open > .activity-disclosure-trigger::after,
+.activity-step-list > .activity-step.open > .activity-disclosure-trigger::after {
+  background: var(--step-quiet);
+  transform: rotate(90deg);
+}
+
+.activity-step-list > .activity-step > .activity-disclosure-trigger > .activity-step-meta {
+  margin-left: auto;
+}
+
+.activity-group > .activity-disclosure-trigger:has(> small :is(.rolling-text-now, .rolling-text-was))::after,
+.activity-step-list > .activity-step > .activity-disclosure-trigger:has(> .activity-step-meta)::after {
+  margin-left: 0;
+}
+
+.activity-group .activity-step-list .activity-step .activity-kind-icon {
+  width: var(--step-icon);
+  height: var(--step-icon);
+  flex: 0 0 auto;
+  color: var(--step-quiet);
+  opacity: 0.8;
+}
+
+.activity-group .activity-step-list .activity-step:is(.failed, .error) .activity-kind-icon {
+  color: var(--oa-danger);
+  opacity: 1;
+}
+
+.activity-step-list .activity-step-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: block;
+  color: var(--oa-text);
+  font-size: var(--step-font);
+  line-height: var(--step-line);
+}
+
+.activity-step-list .activity-step-title > * + * {
+  margin-left: 0.4em;
+}
+
+.activity-step-list .activity-step-action,
+.activity-step-list .activity-step-semantic-action {
+  color: var(--oa-text);
+  font-weight: 400;
+}
+
+.activity-step-list .activity-step-title :is(.activity-step-command, .activity-step-semantic-subject, .activity-step-semantic-scope) {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--step-quiet);
+  font-family: var(--oa-mono-font);
+  font-size: var(--step-code);
+}
+
+.activity-step-list .activity-step-semantic-connector {
+  color: var(--step-quiet);
+}
+
+/* The folder a command ran in is the project's own almost every time; the sheet keeps it when it is not. */
+.activity-step-list .activity-step-context {
+  display: none;
+}
+
+.activity-step-list .activity-step-meta:not(:has(> :not(.activity-step-context))) {
+  display: none;
+}
+
+/* An open command row shows the whole command, so the sheet below it holds only what the command printed. */
+.activity-step-list > .activity-step.open > .activity-disclosure-trigger .activity-step-title.command {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.activity-step:has(> .activity-disclosure-trigger .activity-step-title.command) .tool-sheet .execute-command-chip {
+  display: none;
+}
+
+/* The sheet. */
+.activity-step-list > .activity-step > .activity-disclosure-body > .activity-disclosure-content {
+  padding-left: calc(var(--step-icon) + var(--step-gap));
+}
+
+.tool-sheet {
+  position: relative;
+  margin: 0 0 10px;
+  border-radius: 10px;
+  background: var(--sheet-bg);
+  overflow: hidden;
+}
+
+.tool-sheet-body {
+  overflow: hidden;
+  transition: max-height 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tool-sheet.tail .tool-sheet-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.tool-sheet.clamped .tool-sheet-body {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+
+.tool-sheet.clamped.tail .tool-sheet-body {
+  mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent);
+}
+
+.tool-sheet-more {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-top: 1px solid color-mix(in oklch, var(--oa-text) 6%, transparent);
+  background: none;
+  color: var(--step-quiet);
+  font: inherit;
+  font-size: 13px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tool-sheet-more:active {
+  background: color-mix(in oklch, var(--oa-text) 5%, transparent);
+}
+
+/* Everything inside the sheet loses its own frame and speaks in one code size. */
+.tool-sheet .activity-tool-details {
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  gap: 6px;
+  font-family: var(--oa-mono-font);
+  font-size: 12px;
+  line-height: var(--sheet-line);
+}
+
+.tool-sheet .activity-tool-details > *,
+.tool-sheet .search-tool-results > *,
+.tool-sheet .search-tool-files > * {
+  margin-inline: 0;
+  padding-inline: 12px;
+}
+
+.tool-sheet .activity-tool-details > :is(.search-tool-results, .search-tool-files) {
+  display: grid;
+  padding-inline: 0;
+}
+
+.tool-sheet :is(pre, .execute-output, .read-tool-output, .search-tool-code, .activity-tool-code, .activity-tool-command) {
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  margin: 0;
+  padding-block: 0;
+  font-family: var(--oa-mono-font);
+  font-size: 12px;
+  line-height: var(--sheet-line);
+}
+
+/* A long line scrolls sideways inside the sheet instead of breaking code across lines. */
+.tool-sheet .activity-tool-details > :is(pre, section, div) {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tool-sheet :is(pre, .execute-output pre) {
+  white-space: pre;
+}
+
+/* The heading line: the command after a prompt sign, the file, the folder. */
+.tool-sheet :is(.execute-command-chip, .read-tool-path, .search-tool-file, .edit-tool-meta) {
+  display: block;
+  width: auto;
+  border: 0;
+  background: none;
+  color: var(--step-quiet);
+  font-family: var(--oa-mono-font);
+  font-size: 12px;
+  line-height: var(--sheet-line);
+  margin: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-sheet .execute-command-chip::before {
+  content: "$ ";
+  color: var(--step-faint);
+}
+
+.tool-sheet .edit-tool-meta :is(dt, dd) {
+  display: inline;
+  margin: 0;
+}
+
+.tool-sheet .edit-tool-meta dt,
+.tool-sheet .read-tool-command {
+  display: none;
+}
+
+.tool-sheet .activity-tool-path-link {
+  color: var(--step-quiet);
+}
+
+.tool-sheet .execute-output {
+  display: block;
+  color: var(--oa-text);
+}
+
+.tool-sheet .execute-output.stderr span {
+  display: block;
+  color: var(--oa-danger);
+  font-size: 11px;
+}
+
+/* Line numbers stand in a narrow faint column, the code beside them in the text colour. */
+.tool-sheet :is(.read-tool-line, .search-tool-code-line) {
+  display: grid;
+  grid-template-columns: 3ch minmax(max-content, 1fr);
+  column-gap: 12px;
+}
+
+.tool-sheet :is(.read-tool-line-number, .search-tool-line-number) {
+  color: var(--step-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.tool-sheet .search-tool-result + .search-tool-result {
+  margin-top: 6px;
+}
+
+.tool-sheet .search-tool-code mark {
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--oa-warning) 22%, transparent);
+  color: inherit;
+}
+
+/* The diff: one number column and a sign, its added and removed lines tinted to the sheet's edges. */
+.tool-sheet .activity-step pre.edit-tool-diff,
+.tool-sheet pre.edit-tool-diff {
+  display: grid;
+  width: auto;
+  padding-inline: 0;
+  max-height: none;
+  overflow-x: auto;
+}
+
+.tool-sheet :is(.edit-tool-line, .edit-tool-hunk-row, .edit-tool-omitted-row) {
+  grid-template-columns: calc(3ch + 12px) 14px minmax(max-content, 1fr);
+  min-height: var(--sheet-line);
+}
+
+.tool-sheet .edit-tool-old-line-number {
+  display: none;
+}
+
+.tool-sheet .edit-tool-new-line-number {
+  border: 0;
+  padding: 0;
+  color: var(--step-faint);
+}
+
+.tool-sheet .edit-tool-line.remove .edit-tool-new-line-number::before {
+  content: "";
+}
+
+.tool-sheet .edit-tool-line-text {
+  padding: 0 12px 0 4px;
+}
+
+.tool-sheet .edit-tool-hunk-row {
+  display: none;
+}
+
+.tool-sheet .edit-tool-line.add {
+  background: color-mix(in oklch, var(--oa-success) 11%, transparent);
+}
+
+.tool-sheet .edit-tool-line.remove {
+  background: color-mix(in oklch, var(--oa-danger) 9%, transparent);
+}
+
+/* Only a failure closes the sheet with a line of its own. */
+.tool-sheet :is(.execute-result, .edit-tool-result).failed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--oa-danger);
+  font-family: var(--oa-chat-font);
+  font-size: 12.5px;
+}
+
+.tool-sheet .execute-result.failed code {
+  background: none;
+  color: inherit;
+  font-family: var(--oa-mono-font);
+  font-size: 12px;
+}
+
+.tool-sheet .activity-tool-muted {
+  color: var(--step-quiet);
+  font-family: var(--oa-chat-font);
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-sheet-body,
+  .activity-group > .activity-disclosure-trigger::after,
+.chat-thought-block > .activity-disclosure-trigger::after,
+.activity-step-list > .activity-step > .activity-disclosure-trigger::after {
+    transition: none;
+  }
+}
+
+
+/* A computer: the same rows, denser, and a light tint under the pointer. */
+@media (min-width: 761px) {
+  .activity-group,
+  .chat-thought-block,
+  .working-status {
+    --step-row: 28px;
+    --step-font: 13px;
+    --step-line: 18px;
+    --step-code: 12px;
+    --step-small: 12px;
+    --step-icon: 13px;
+    --step-gap: 8px;
+  }
+
+  .activity-group > .activity-disclosure-trigger:hover,
+  .chat-thought-block > .activity-disclosure-trigger:hover,
+  .activity-step-list > .activity-step > .activity-disclosure-trigger:hover {
+    background: color-mix(in oklch, var(--oa-text) 5%, transparent);
+  }
+
+  .activity-group > .activity-disclosure-trigger:hover,
+  .chat-thought-block > .activity-disclosure-trigger:hover {
+    color: var(--oa-text);
+  }
+
+  .activity-group > .activity-disclosure-trigger:hover::after,
+  .chat-thought-block > .activity-disclosure-trigger:hover::after,
+  .activity-step-list > .activity-step > .activity-disclosure-trigger:hover::after {
+    background: var(--oa-text);
+  }
+
+  .activity-step-list > .activity-step > .activity-disclosure-trigger:focus-visible {
+    outline: 1px solid var(--oa-focus);
+    outline-offset: 0;
+  }
+
+  .tool-sheet-more {
+    min-height: 30px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .tool-sheet-more:hover {
+    background: color-mix(in oklch, var(--oa-text) 4%, transparent);
+    color: var(--oa-text);
+  }
+}
+
+/*
+ * On a wide window a chevron at the far end drifts hundreds of pixels from the words it belongs to, so on a computer
+ * it follows the words (after a "Running" or "Failed" word), and the tint under the pointer still spans the row.
+ */
+@media (min-width: 761px) {
+  .activity-group > .activity-disclosure-trigger,
+  .chat-thought-block > .activity-disclosure-trigger,
+  .activity-step-list > .activity-step > .activity-disclosure-trigger {
+    justify-content: flex-start;
+  }
+
+  .activity-step-list > .activity-step > .activity-disclosure-trigger > .activity-step-main {
+    flex: 0 1 auto;
+  }
+
+  .activity-group > .activity-disclosure-trigger > small,
+  .activity-step-list > .activity-step > .activity-disclosure-trigger > .activity-step-meta,
+  .activity-group > .activity-disclosure-trigger::after,
+  .chat-thought-block > .activity-disclosure-trigger::after,
+  .activity-step-list > .activity-step > .activity-disclosure-trigger::after {
+    margin-left: 0;
+  }
+}

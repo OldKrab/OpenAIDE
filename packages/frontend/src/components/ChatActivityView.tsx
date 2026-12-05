@@ -27,12 +27,16 @@ import { ToolCodeBlock } from "./ChatToolBlocks";
 import { toolKindIcon } from "./chatToolIcons";
 import { presentThoughtMarkdown } from "./thoughtPresentation";
 import { ActivityStepTime } from "./timeMarks";
+import { RollingText } from "./RollingText";
+import { ToolSheet } from "./ToolSheet";
 
 /** Lets disclosure commits synchronously update an enclosing measured Chat row. */
 /** Tool calls whose background command is still running, from the Task snapshot. */
 export const BackgroundToolCallsContext = createContext<ReadonlySet<string>>(new Set());
 
 export const ChatContentSizeChangeContext = createContext<((element: HTMLElement) => void) | undefined>(undefined);
+/** Stops Chat from holding its bottom, so a row that opens keeps the lines being read in place. */
+export const ChatPauseFollowingContext = createContext<(() => void) | undefined>(undefined);
 
 export function ChatActivityView({
   activity,
@@ -67,8 +71,8 @@ export function ChatActivityView({
         <>
           <ChevronRight className="activity-disclosure-icon" size={13} aria-hidden="true" />
           <span className="activity-status-mark" aria-hidden="true" />
-          <span>{activitySummary(activity)}</span>
-          <small>{activityStatusLabel(activity.status)}</small>
+          <span><RollingText text={activitySummary(activity)} /></span>
+          <small><RollingText text={activityStatusLabel(activity.status)} /></small>
         </>
       }
     >
@@ -410,7 +414,7 @@ function LiveToolDetailDisclosure({
     ? <SemanticStepTitle title={semanticTitle} />
     : commandRow
       ? <CommandStepTitle command={activityStepLabel(step)} pending={step.pending} status={step.status} />
-      : activityStepLabel(step);
+      : subjectTitle(activityStepLabel(step));
   return (
     <AnimatedDisclosure
       className={className}
@@ -429,14 +433,16 @@ function LiveToolDetailDisclosure({
         </>
       )}
     >
-      <ChatToolDetails
-        details={details}
-        error={artifactState?.error}
-        fallbackPreview={preview}
-        imagePreview={imagePreview}
-        loading={artifactState?.loading}
-        step={step}
-      />
+      <ToolSheet running={step.status === "running"}>
+        <ChatToolDetails
+          details={details}
+          error={artifactState?.error}
+          fallbackPreview={preview}
+          imagePreview={imagePreview}
+          loading={artifactState?.loading}
+          step={step}
+        />
+      </ToolSheet>
       <ToolPermissionOutcomes outcomes={step.permission_outcomes ?? []} />
     </AnimatedDisclosure>
   );
@@ -489,6 +495,13 @@ function ActivityStepContent({
       {preview ? <span className="activity-step-preview" title={preview}>{preview}</span> : null}
     </span>
   );
+}
+
+/** "Edit export.ts" as a word and its subject, so every row reads verb, then what it touched. */
+function subjectTitle(label: string) {
+  const [, action, subject] = /^(Edit|Edited|Write|Wrote|Create|Created|Delete|Deleted|Move|Moved) (.+)$/.exec(label) ?? [];
+  if (!subject) return label;
+  return <><span className="activity-step-action">{action}</span><code className="activity-step-command">{subject}</code></>;
 }
 
 function CommandStepTitle({ command, pending, status }: { command: string; pending?: boolean; status: "running" | "completed" | "error" | "interrupted" }) {
@@ -652,7 +665,13 @@ function permissionDecisionLabel(decision: "approved" | "rejected" | "cancelled"
   return "Cancelled";
 }
 
-function AnimatedDisclosure({
+/**
+ * A row that opens onto its body with the work steps' motion: the body grows to its height and fades in rather
+ * than appearing whole, and the virtual Chat list is told that the row's size changed. A standalone Thought in the
+ * Chat uses it too, so it opens like the Thought rows inside a step list.
+ */
+export function AnimatedDisclosure({
+  busy,
   children,
   className,
   defaultOpen = false,
@@ -660,6 +679,8 @@ function AnimatedDisclosure({
   stepId,
   trigger,
 }: {
+  /** Marks content that is still streaming in. */
+  busy?: boolean;
   children: ReactNode;
   className: string;
   defaultOpen?: boolean;
@@ -674,7 +695,7 @@ function AnimatedDisclosure({
   }, [notifyContentSizeChange, open]);
   const rootClassName = [className, open ? "open" : ""].filter(Boolean).join(" ");
   return (
-    <div className={rootClassName} data-step-id={stepId} ref={disclosureRef}>
+    <div aria-busy={busy || undefined} className={rootClassName} data-step-id={stepId} ref={disclosureRef}>
       <button
         aria-expanded={open}
         className="activity-disclosure-trigger"

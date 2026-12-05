@@ -248,6 +248,7 @@ export function SidebarTaskRow({
         <PopupMenu
           anchorRef={rowRef}
           className="task-row-menu"
+          motion="pop"
           label={`Task actions for ${title}`}
           onBack={archiveOlder.state.kind !== "idle" ? archiveOlder.reset : detailsOpen ? () => setDetailsOpen(false) : undefined}
           onOpenChange={changeMenuOpen}
@@ -308,7 +309,7 @@ export function SidebarTaskRow({
               {actionLabel}
             </button>
             {onArchiveOlderTasks && !showArchived ? <>
-              <span className="task-row-menu-separator" role="separator" />
+              <span className="oa-popup-menu-separator" role="separator" />
               <button
                 onClick={() => {
                   setDetailsOpen(false);
@@ -321,7 +322,7 @@ export function SidebarTaskRow({
                 <ListFilter size={13} />Archive older tasks…
               </button>
             </> : null}
-{onDeleteSession ? <button className="task-row-delete-action" onClick={() => { setMenuOpen(false); preview?.dismiss(); lifecycle.delete(); }} type="button" role="menuitem"><Trash2 size={13} />Delete session…</button> : null}
+{onDeleteSession ? <button className="danger" onClick={() => { setMenuOpen(false); preview?.dismiss(); lifecycle.delete(); }} type="button" role="menuitem"><Trash2 size={13} />Delete session…</button> : null}
           </>}
         </PopupMenu>
       </SidebarRowActionSlot>

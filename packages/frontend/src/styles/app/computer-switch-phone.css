@@ -1,0 +1,572 @@
+/*
+ * The computer switch (ComputerSwitchPhone.tsx) and its status line (ComputerSwitchStatus.tsx);
+ * the desktop's density is in computer-switch-desktop.css. The drawer grid of sidebar-phone.css
+ * gains one row, "status", right above Settings and the switch, which opens by height while a
+ * switch connects or after it failed. The sheet and the hold list move in their components (Web
+ * Animations); reduced motion is handled there and at the end of this file.
+ */
+@media (max-width: 760px) {
+  body[data-shell="web"] .web-workbench-shell .sidebar {
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      "archive-head archive-head"
+      "search add"
+      "list list"
+      "new archive"
+      "status status"
+      "settings settings";
+  }
+
+  body[data-shell="web"] .web-workbench-shell .sidebar .place-status { grid-area: status; }
+
+  /* Settings keeps its words; the switch takes what its names need, Settings the rest. */
+  body[data-shell="web"] .web-workbench-shell .sidebar .sidebar-settings-row {
+    gap: 8px;
+    min-height: 52px;
+  }
+
+  body[data-shell="web"] .web-workbench-shell .sidebar .sidebar-settings-row .settings-button {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  /* The list of the computer being left steps back while the next one connects. */
+  body[data-shell="web"] .web-workbench-shell .sidebar :is(.task-list-shell, .sidebar-search, .add-project-button, .sidebar-actions > button, .archive-navigation) {
+    transition: opacity 200ms ease-out;
+  }
+
+  body[data-shell="web"] .web-workbench-shell .sidebar[data-switching] :is(.task-list-shell, .sidebar-search, .add-project-button, .sidebar-actions > button, .archive-navigation) {
+    opacity: 0.38;
+    pointer-events: none;
+  }
+
+  /* Arriving on the new computer, its rows settle in under the finger instead of popping. */
+  body[data-shell="web"] .web-workbench-shell .sidebar[data-arrived] .task-list > * {
+    animation: place-arrive 260ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+}
+
+/* Focus rests on the drawer itself after a switch; the drawer is not a control to outline. */
+.sidebar:focus {
+  outline: none;
+}
+
+/* A narrow drawer gives the computer's name the room its icon took. */
+@media (max-width: 340px) {
+  .place-chip > svg:first-child {
+    display: none;
+  }
+}
+
+@keyframes place-arrive {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* The switch and its sheet; only the switch takes room in the row. */
+.place-control {
+  display: contents;
+}
+
+/* The computer in use: one button beside Settings; a tap opens the Computers sheet. */
+.place-chip {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 62%;
+  min-height: 48px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 12px;
+  /* Plain at rest, like Settings beside it: a fill would read as pressed or selected. */
+  background: transparent;
+  color: var(--oa-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.place-chip:active {
+  background: color-mix(in oklch, var(--oa-text) 10%, transparent);
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .place-chip:hover {
+    background: var(--oa-raised);
+  }
+}
+
+.place-chip:focus-visible {
+  outline: 2px solid var(--oa-focus);
+  outline-offset: -2px;
+}
+
+.place-chip > svg {
+  flex: none;
+}
+
+.place-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-chip-chevron {
+  color: var(--oa-muted);
+}
+
+/* The link of the computer in use, and the ring of the one being connected. */
+.place-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oa-success);
+}
+
+.place-dot:is([data-link="connecting"], [data-link="reconnecting"]) {
+  background: var(--oa-warning);
+  animation: place-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.place-dot:is([data-link="notResponding"], [data-link="notConnected"]) {
+  background: var(--oa-danger);
+}
+
+@keyframes place-dot-pulse {
+  50% { opacity: 0.35; }
+}
+
+.place-ring {
+  flex: none;
+  /* The size of the 16 px icon it stands in for. */
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklch, var(--oa-text) 18%, transparent);
+  border-top-color: var(--oa-text);
+  animation: place-ring-turn 0.8s linear infinite;
+}
+
+@keyframes place-ring-turn {
+  to { transform: rotate(1turn); }
+}
+
+/* One line above the switch: connecting with Cancel, or why it failed with Try again. */
+.place-status {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.place-status[data-open] {
+  grid-template-rows: 1fr;
+}
+
+.place-status-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px 0 12px;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.place-status[data-open] .place-status-inner {
+  opacity: 1;
+  transition-delay: 60ms;
+}
+
+.place-status-inner::before {
+  content: "";
+  display: block;
+  min-height: 48px;
+  width: 0;
+  margin-right: -10px;
+}
+
+/* A failure takes two lines: what happened with the shell's sentence, then Try again under it. */
+.place-status[data-kind="failed"] .place-status-inner {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 48px;
+  grid-template-areas:
+    "icon copy dismiss"
+    ". retry .";
+  align-items: start;
+  column-gap: 10px;
+  padding-bottom: 8px;
+}
+
+.place-status[data-kind="failed"] .place-status-inner::before { display: none; }
+.place-status[data-kind="failed"] .place-status-alert { grid-area: icon; margin-top: 10px; }
+.place-status[data-kind="failed"] .place-status-copy { grid-area: copy; padding-top: 8px; }
+.place-status[data-kind="failed"] .place-status-copy strong { white-space: normal; }
+.place-status[data-kind="failed"] .place-status-dismiss { grid-area: dismiss; margin: 0; }
+.place-status[data-kind="failed"] .place-status-actions { grid-area: retry; justify-self: start; margin-top: 2px; }
+
+.place-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* The way out when trying again will not help: quieter than Try again, still a 48 px target. */
+.place-status-link {
+  position: relative;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--oa-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.place-status-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-block: 6px;
+}
+
+.place-status-copy strong {
+  overflow: hidden;
+  color: var(--oa-text);
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-status-copy small {
+  color: var(--oa-muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.place-status-alert {
+  flex: none;
+  color: var(--oa-danger);
+}
+
+/* Visually 40 px tall; the hit area below reaches 48 px without making the line taller. */
+.place-status-action {
+  position: relative;
+  flex: none;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  color: var(--oa-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(.place-status-action, .place-status-link)::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.place-status-action:active,
+.place-status-link:active,
+.place-status-dismiss:active {
+  transform: scale(0.97);
+}
+
+.place-status-dismiss {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--oa-muted);
+  display: grid;
+  place-items: center;
+}
+
+:is(.place-status-action, .place-status-link, .place-status-dismiss):focus-visible {
+  outline: 2px solid var(--oa-focus);
+  outline-offset: -2px;
+}
+
+/* The Computers sheet: the corners, scrim and handle of the Composer's options sheet. */
+dialog.place-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: min(88dvh, calc(100dvh - 48px));
+  padding: 0 0 calc(10px + env(safe-area-inset-bottom, 0px));
+  border: 0;
+  border-top: 1px solid var(--oa-border);
+  border-radius: 20px 20px 0 0;
+  background: var(--oa-panel);
+  color: var(--oa-text);
+  box-shadow: 0 -8px 32px color-mix(in oklch, black 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+dialog.place-sheet:not([open]) {
+  display: none;
+}
+
+dialog.place-sheet::backdrop {
+  background: color-mix(in oklch, black 40%, transparent);
+}
+
+.place-sheet-grip {
+  flex: none;
+  padding: 6px 6px 2px;
+  touch-action: none;
+  user-select: none;
+}
+
+.place-sheet-handle {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 2px;
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--oa-text) 22%, transparent);
+}
+
+.place-sheet-header {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.place-sheet-header h2 {
+  grid-column: 2;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.place-sheet-close {
+  grid-column: 3;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--oa-muted);
+  display: grid;
+  place-items: center;
+}
+
+.place-sheet-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.place-sheet-row {
+  min-height: 60px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--oa-text);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font: inherit;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.place-sheet-row:active {
+  background: color-mix(in oklch, var(--oa-text) 7%, transparent);
+}
+
+.place-sheet-row[data-chosen] {
+  background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+}
+
+.place-sheet-row[aria-disabled="true"]:not([data-chosen]) {
+  opacity: 0.5;
+}
+
+.place-sheet-row:focus-visible,
+.place-sheet-close:focus-visible {
+  outline: 2px solid var(--oa-focus);
+  outline-offset: -2px;
+}
+
+.place-sheet-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in oklch, var(--oa-text) 7%, transparent);
+  color: var(--oa-muted);
+  display: grid;
+  place-items: center;
+}
+
+.place-sheet-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.place-sheet-name {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-sheet-copy small {
+  color: var(--oa-muted);
+  font-size: 13px;
+}
+
+.place-sheet-check {
+  flex: none;
+  color: var(--oa-text);
+}
+
+.place-sheet-add {
+  margin-top: 4px;
+}
+
+.place-sheet-add .place-sheet-name {
+  color: var(--oa-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place-status,
+  .place-status-inner,
+  body[data-shell="web"] .web-workbench-shell .sidebar :is(.task-list-shell, .sidebar-search, .add-project-button, .sidebar-actions > button, .archive-navigation) {
+    transition: none;
+  }
+
+  body[data-shell="web"] .web-workbench-shell .sidebar[data-arrived] .task-list > * {
+    animation: none;
+  }
+
+  .place-ring {
+    animation: none;
+    border-top-color: color-mix(in oklch, var(--oa-text) 18%, transparent);
+    border-color: var(--oa-text);
+    opacity: 0.6;
+  }
+
+  .place-dot {
+    animation: none;
+  }
+}
+
+/* The button owns its press: no browser panning, text selection or callout while it is held. */
+.place-chip {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.place-chip[data-holding] {
+  background: color-mix(in oklch, var(--oa-text) 12%, transparent);
+  transform: scale(0.97);
+}
+
+/* Held: the other places grow upward out of the button, the last used right above the finger. */
+.place-hold {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 6px;
+  border: 1px solid var(--oa-border);
+  border-radius: 16px;
+  background: var(--oa-panel);
+  box-shadow: 0 12px 32px color-mix(in oklch, black 30%, transparent);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  transform-origin: bottom right;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.place-hold-row {
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: 11px;
+  color: var(--oa-text);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 90ms ease-out;
+}
+
+.place-hold-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.place-hold-row > svg {
+  flex: none;
+  color: var(--oa-muted);
+}
+
+/*
+ * The row under the finger is what lifting will do, so it takes the accent DESIGN.md keeps for
+ * selection, in the colours of Send, the Composer's own primary action.
+ */
+.place-hold-row[data-over] {
+  /* Darkened, so a whole row of white text reads on it in both themes (Send carries only an icon). */
+  background: color-mix(in oklch, var(--vscode-button-background, var(--oa-focus)) 72%, black);
+  color: oklch(0.98 0.005 250);
+}
+
+.place-hold-row[data-over] > svg {
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place-hold-row {
+    transition: none;
+  }
+}

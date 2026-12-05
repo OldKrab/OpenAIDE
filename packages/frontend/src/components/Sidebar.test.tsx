@@ -1663,7 +1663,7 @@ describe("Sidebar Navigation view", () => {
     expect(tree.root.findAllByProps({ className: "project-task-more" })).toHaveLength(0);
   });
 
-  it("collapses a Project by sending history limit 0 and expands it by clearing the override", () => {
+  it("collapses a Project back to the default window so expanding shows its rows at once", () => {
     const onSetProjectHistoryLimit = vi.fn();
     const group = navigationGroup("project_1", "OpenAIDE", rows(2));
     const render1 = (overrides: Record<string, number>) => (
@@ -1675,16 +1675,17 @@ describe("Sidebar Navigation view", () => {
         showArchived={false}
       />
     );
-    const tree = render(render1({}));
+    const tree = render(render1({ project_1: 13 }));
     const toggle = () => tree.root.findAllByType("button").find((button) =>
       typeof button.props["aria-expanded"] === "boolean")!;
 
     act(() => toggle().props.onClick());
-    expect(onSetProjectHistoryLimit).toHaveBeenLastCalledWith("project_1", 0);
+    expect(onSetProjectHistoryLimit.mock.calls).toEqual([["project_1", undefined]]);
 
-    act(() => tree.update(render1({ project_1: 0 })));
+    // The default rows kept arriving while collapsed, so expanding asks App Server for nothing.
+    act(() => tree.update(render1({})));
     act(() => toggle().props.onClick());
-    expect(onSetProjectHistoryLimit).toHaveBeenLastCalledWith("project_1", undefined);
+    expect(onSetProjectHistoryLimit.mock.calls).toEqual([["project_1", undefined]]);
   });
 
   it("keeps live rows visible while their Project is collapsed and hides idle rows", () => {
@@ -1732,8 +1733,27 @@ describe("Sidebar Navigation view", () => {
 
     expect(rowTitles(tree)).toEqual([]);
     expect(tree.root.findAllByProps({ className: "project-task-group" })).toHaveLength(1);
+    expect(groupCount(tree)).toBe("Loading…");
+  });
+
+  it("keeps a known task count while discovery looks for more", () => {
+    // App Server refreshes every Project's listing every five minutes; the header must not
+    // flash "Loading…" over a count it already has.
+    const group = navigationGroup("project_1", "OpenAIDE", [], { total: 96, hidden: 96, discovery: "loading" });
+    const tree = render(<Sidebar {...sidebarCallbacks()} nativeSessions={navigationState([group])} showArchived={false} />);
+
+    expect(groupCount(tree)).toBe("96 tasks");
   });
 });
+
+function groupCount(tree: ReturnType<typeof render>) {
+  const flatten = (node: unknown): string => typeof node === "string"
+    ? node
+    : node && typeof node === "object" && "children" in node
+      ? ((node as { children: unknown[] }).children ?? []).map(flatten).join("")
+      : "";
+  return flatten(tree.root.findByProps({ className: "project-task-group-counts" }));
+}
 
 type TestSidebarProps = Omit<React.ComponentProps<typeof Sidebar>, "historyLimit" | "historyLimitOverrides" | "onSetProjectHistoryLimit" | "onRefreshNavigation" | "nativeSessions"> & {
   tasks?: TaskSummary[];

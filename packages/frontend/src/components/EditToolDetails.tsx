@@ -1,4 +1,4 @@
-import { Check, X } from "lucide-react";
+import { X } from "lucide-react";
 import type { ActivityStep, ActivityToolDetails } from "@openaide/app-shell-contracts";
 import type { EditDetailLine } from "../state/toolDetailsViewModel";
 import { editDiffLines, editResultText, firstDiffContent, firstToolPath } from "../state/toolDetailsViewModel";
@@ -37,10 +37,13 @@ export function EditToolDetails({
       ) : (
         <p className="activity-tool-muted">No diff content returned.</p>
       )}
-      <p className={`edit-tool-result ${failed ? "failed" : "applied"}`}>
-        {failed ? <X size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-        {result}
-      </p>
+      {/* The diff already shows what changed, so only a failed edit says so in words. */}
+      {failed ? (
+        <p className="edit-tool-result failed">
+          <X size={14} aria-hidden="true" />
+          {result}
+        </p>
+      ) : null}
     </div>
   );
 }

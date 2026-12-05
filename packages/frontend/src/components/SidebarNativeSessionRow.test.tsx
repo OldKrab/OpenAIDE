@@ -1,5 +1,5 @@
 import { act, create } from "react-test-renderer";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentListedSession } from "@openaide/app-shell-contracts";
 import { SidebarNativeSessionRow } from "./SidebarNativeSessionRow";
 import { SidebarTaskPreviewProvider } from "./SidebarTaskPreview";
@@ -16,6 +16,11 @@ vi.mock("./AgentIcon", async () => {
       return null;
     },
   };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
@@ -56,5 +61,37 @@ describe("SidebarNativeSessionRow", () => {
     act(() => tree.update(row({ ...session, title: "Relay setup and logs" })));
 
     expect(mounts.agentIcon).toBe(1);
+  });
+
+  it("does not open its hover preview while its own menu is open", () => {
+    // The menu lives in a portal but belongs to the row, so a pointer crossing the gap between
+    // the row and its menu enters the row again; that must not start the preview's dwell.
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn(),
+      innerHeight: 800,
+      innerWidth: 1200,
+      matchMedia: () => ({ matches: false }),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal("document", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const session = { session_id: "session_1", title: "Relay setup" } as AgentListedSession;
+    let tree!: ReturnType<typeof create>;
+    act(() => {
+      tree = create(row(session), {
+        createNodeMock: () => ({
+          getBoundingClientRect: () => ({ bottom: 72, height: 32, left: 8, right: 296, top: 40, width: 288, x: 8, y: 40 }),
+        }),
+      });
+    });
+    const listItem = tree.root.findByProps({ role: "listitem" });
+
+    act(() => tree.root.findByProps({ "aria-label": "Task actions for Relay setup" }).props.onClick());
+    act(() => listItem.props.onPointerEnter());
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(tree.root.findAll((node) => node.props.className === "task-preview-popover")).toHaveLength(0);
   });
 });

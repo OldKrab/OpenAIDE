@@ -11,6 +11,7 @@ import { AgentIcon } from "./AgentIcon";
 import { IconButton, MenuButton, Selector } from "./ComposerPrimitives";
 import { ComposerRunOptions, type ComposerRunMenu } from "./ComposerRunOptions";
 import { PopupMenu } from "./Popup";
+import { usePhone } from "./usePhone";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import type { ComposerFileUpload } from "./ComposerAttachments";
 import { composerErrorMessage } from "./composerDraftPolicy";
@@ -90,6 +91,8 @@ export function ComposerControls({
 }: ComposerControlsProps) {
   const controlsLocked = disabled || agentLocked;
   const configControlsLocked = disabled || configLocked;
+  // The phone grows the Add menu from its own CSS; the desktop opens it as the other Composer popups.
+  const phone = usePhone();
   const imageUploadRef = useRef<HTMLInputElement | null>(null);
   const photoCaptureRef = useRef<HTMLInputElement | null>(null);
   const fileUploadRef = useRef<HTMLInputElement | null>(null);
@@ -265,6 +268,7 @@ export function ComposerControls({
         <PopupMenu
           className="composer-popover"
           label="Add context"
+          motion={phone ? undefined : "pop"}
           onOpenChange={(nextOpen) => setOpenMenu(nextOpen ? "add" : undefined)}
           open={openMenu === "add"}
           placement="top-start"

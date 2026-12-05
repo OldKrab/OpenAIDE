@@ -1,5 +1,7 @@
 import { PanelLeft } from "lucide-react";
 import {
+  createContext,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -17,6 +19,16 @@ const LEGACY_SETTINGS_STORAGE_KEY = "openaide.settings.sidebar";
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 420;
 const COLLAPSE_THRESHOLD = 48;
+
+/**
+ * Whether a frame's sidebar is on screen, for content inside the frame that can leave a status to
+ * the sidebar instead of covering itself, such as a computer switch. False outside any frame.
+ */
+const AppSidebarShownContext = createContext(false);
+
+export function useAppSidebarShown() {
+  return useContext(AppSidebarShownContext);
+}
 
 type SidebarFrameState = {
   collapsed: boolean;
@@ -118,7 +130,7 @@ export function AppSidebarFrame({
           />
         </>
       ) : null}
-      {children}
+      <AppSidebarShownContext.Provider value={!collapsed}>{children}</AppSidebarShownContext.Provider>
     </main>
   );
 }

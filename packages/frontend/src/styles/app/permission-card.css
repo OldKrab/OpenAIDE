@@ -312,8 +312,441 @@
   opacity: 0.55;
 }
 
+.permission-actions button[data-sending]:disabled {
+  opacity: 1;
+}
+
+.permission-option[data-sending] .permission-option-icon svg {
+  animation: execute-spin 900ms linear infinite;
+}
+
+/* The answered card folds above the list, so the list itself is already at rest. */
+.permission-fold {
+  position: absolute;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.permission-fold > .permission-card,
+.permission-fold > .question-card {
+  box-sizing: border-box;
+}
+
+/* The answered Question shrinks to its record's height; what no longer fits is cut, not spilled. */
+.permission-fold > .question-card {
+  overflow: hidden;
+}
+
+.permission-fold > .working-status-label {
+  white-space: nowrap;
+}
+
 .permission-error {
   margin: 0;
   color: var(--oa-danger);
   font-size: 13px;
+}
+
+/* the pending card on the phone. One surface; tone separates the exact thing that is
+   approved from its answers, and only the safe answer is filled. */
+.permission-card.pending:has(> .permission-ask) {
+  --ask-well: color-mix(in oklch, var(--oa-panel), white 65%);
+  --ask-control: color-mix(in oklch, var(--oa-text) 10%, var(--oa-panel));
+  --ask-muted: color-mix(in oklch, var(--oa-muted) 62%, var(--oa-text));
+  border-radius: 16px;
+  border-color: var(--oa-border);
+}
+
+body[data-theme="dark"] .permission-card.pending:has(> .permission-ask) {
+  --ask-well: color-mix(in oklch, var(--oa-panel), black 26%);
+}
+
+.permission-ask {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px 16px 16px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.permission-ask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.permission-ask-head > svg {
+  flex: none;
+  color: color-mix(in oklch, var(--oa-warning) 82%, var(--oa-text));
+}
+
+.permission-ask-kind {
+  flex: 1 1 auto;
+}
+
+.permission-ask-head .request-wait,
+.permission-ask-head .permission-queue {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.permission-ask-title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.permission-ask-subject {
+  min-width: 0;
+  margin-top: 12px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ask-well);
+}
+
+/* Contains the words only a screen reader gets, or they stretch Chat past the clipped lines. */
+.permission-ask-body {
+  position: relative;
+  padding: 0 12px;
+  border-block: 10px solid transparent;
+  overflow-wrap: anywhere;
+}
+
+/* The border is the block padding, so a closed body ends on a whole line. */
+.permission-ask-body[data-closed] {
+  overflow: hidden;
+}
+
+.permission-ask-body code:not(.permission-ask-plan *),
+.permission-ask-list code,
+.permission-ask-line,
+.permission-ask-cwd code {
+  font-family: var(--oa-mono-font);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.permission-ask-command,
+.permission-ask-value {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.permission-ask-command > span {
+  display: inline-block;
+  max-width: 100%;
+  /* A path longer than a line fills it; a break after "--" would read as a separate flag. */
+  word-break: break-all;
+  vertical-align: top;
+}
+
+.permission-ask-loading,
+.permission-ask-cwd,
+.permission-ask-note {
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Where it runs comes first, as a prompt does, so a closed command ends only in its fade. */
+.permission-ask-cwd {
+  padding: 10px 12px 0;
+  margin-bottom: -4px;
+  overflow-wrap: anywhere;
+}
+
+.permission-ask-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0 0;
+  color: var(--oa-text);
+}
+
+.permission-ask-note button {
+  min-width: 64px;
+  min-height: 48px;
+  margin-block: -8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.permission-ask-loading {
+  padding: 0 12px 10px;
+}
+
+.permission-ask-tool,
+.permission-ask-name,
+.permission-ask-inside {
+  color: var(--ask-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.permission-ask-list {
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in oklch, var(--oa-text) 12%, transparent);
+}
+
+.permission-ask-plan {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.permission-ask-plan :is(h1, h2, h3, h4) {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.permission-ask-path em {
+  color: var(--ask-muted);
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.permission-ask-heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.permission-ask-line > :last-child {
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+/* The last lines dissolve into the well: the text goes on, it is not cut at a line that looks whole. */
+.permission-ask-body[data-closed] {
+  border-bottom-width: 0;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+.permission-ask-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: -6px;
+  padding: 0 12px;
+  color: var(--ask-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.permission-ask-more > svg {
+  flex: none;
+  margin-left: -2px;
+}
+
+.permission-ask-path {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.permission-ask-path > code {
+  min-width: 0;
+}
+
+.permission-ask-path > span {
+  flex: none;
+  white-space: nowrap;
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.permission-ask-path ins,
+.permission-ask-path del {
+  text-decoration: none;
+}
+
+.permission-ask-path code {
+  font-weight: 600;
+}
+
+.permission-ask-path ins,
+.permission-ask-line[data-kind="add"] > :first-child {
+  color: color-mix(in oklch, var(--oa-success) 78%, var(--oa-text));
+}
+
+.permission-ask-path del,
+.permission-ask-line[data-kind="remove"] > :first-child {
+  color: color-mix(in oklch, var(--oa-danger) 78%, var(--oa-text));
+}
+
+.permission-ask-line {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 6px;
+  margin-inline: -12px;
+  padding-inline: 12px;
+  white-space: pre-wrap;
+}
+
+.permission-ask-line[data-kind="add"] {
+  background: color-mix(in oklch, var(--oa-success) 10%, transparent);
+}
+
+.permission-ask-line[data-kind="remove"] {
+  background: color-mix(in oklch, var(--oa-danger) 9%, transparent);
+}
+
+.permission-ask-part + .permission-ask-part {
+  margin-top: 20px;
+}
+
+.permission-ask-facts {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.permission-ask-facts > div {
+  display: flex;
+  gap: 8px;
+}
+
+.permission-ask-facts dt {
+  color: var(--ask-muted);
+}
+
+.permission-ask-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.permission-ask > .permission-error {
+  margin-top: 12px;
+  color: color-mix(in oklch, var(--oa-danger) 84%, var(--oa-text));
+}
+
+.permission-ask-answers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.permission-ask-pair {
+  display: flex;
+  /* Side by side the safe answer is under the right thumb; stacked it comes first. */
+  flex-flow: row wrap-reverse;
+  gap: 8px;
+}
+
+/* Reject is the neighbour of a standing grant, so a miss must have somewhere to land. */
+.permission-ask-pair + .permission-option,
+.permission-ask-row:not([data-reject]) + .permission-ask-row[data-reject] {
+  margin-top: 8px;
+}
+
+.permission-ask-pair > button {
+  flex: 1 1 auto;
+}
+
+.permission-ask-answers .permission-option {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 48px;
+  padding: 10px 30px;
+  border-radius: 12px;
+  background: var(--ask-control);
+  color: var(--oa-text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+  transition: scale 120ms ease-out, background-color 120ms ease-out;
+}
+
+.permission-ask-answers .permission-ask-row {
+  padding: 10px 32px 10px 40px;
+  text-align: left;
+}
+
+.permission-ask-answers .permission-ask-primary {
+  background: var(--oa-focus);
+  background: oklch(from var(--oa-focus) min(l, 0.54) c h);
+  color: oklch(0.99 0.004 250);
+  font-weight: 600;
+}
+
+.permission-ask-answers .permission-option code {
+  font-family: var(--oa-mono-font);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.permission-ask-answers .permission-option > .permission-ask-mark {
+  position: absolute;
+  left: 14px;
+  top: calc(50% - 8px);
+  color: var(--ask-muted);
+}
+
+.permission-ask-answers .permission-option > svg:not(.permission-ask-mark) {
+  position: absolute;
+  right: 12px;
+  top: calc(50% - 8px);
+  animation: execute-spin 900ms linear infinite;
+}
+
+.permission-ask-answers .permission-ask-pair .permission-option > svg {
+  right: 9px;
+}
+
+.permission-ask-answers .permission-option:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.permission-ask-answers .permission-option:not(.permission-ask-primary):active:not(:disabled) {
+  background: color-mix(in oklch, var(--oa-text) 18%, var(--oa-panel));
+}
+
+.permission-ask-answers .permission-option:disabled:not([data-sending]) {
+  opacity: 0.5;
+}
+
+.permission-ask-answers .permission-option:focus-visible,
+.permission-ask-more:focus-visible {
+  outline: 2px solid var(--oa-text);
+  outline-offset: 2px;
+}
+
+.permission-ask-more:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .permission-ask-answers .permission-option { transition: none; }
+  .permission-ask-answers .permission-option:active:not(:disabled) { scale: none; }
 }

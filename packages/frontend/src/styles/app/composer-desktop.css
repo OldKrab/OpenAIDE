@@ -201,8 +201,6 @@ body[data-theme="dark"]:is([data-shell="web"], [data-shell="desktop"]) .composer
 /* ---- Their popups, at desktop size ---------------------------------------------------------- */
 .oa-popup-surface.composer-desktop-popup.composer-send-options {
   width: 372px;
-  transform-origin: bottom right;
-  animation: composer-desktop-pop 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 .oa-popup-surface.composer-desktop-popup.composer-send-options:not(.composer-schedule) {
@@ -259,13 +257,8 @@ body[data-theme="dark"]:is([data-shell="web"], [data-shell="desktop"]) .composer
 
 .oa-popup-surface.composer-desktop-popup.usage-popup {
   width: 300px;
-  transform-origin: bottom right;
-  animation: composer-desktop-pop 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-@keyframes composer-desktop-pop {
-  from { opacity: 0; scale: 0.96; translate: 0 4px; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .composer[data-desktop] :is(.composer-send-circle-icon[data-entering], .composer-send-circle-icon[data-leaving]) {
@@ -295,9 +288,6 @@ body[data-theme="dark"]:is([data-shell="web"], [data-shell="desktop"]) .composer
     transition: none;
   }
 
-  .oa-popup-surface.composer-desktop-popup:is(.composer-send-options, .usage-popup) {
-    animation: composer-fade-in 120ms ease-out both;
-  }
 }
 
 /* ---- On/off options: a small switch instead of a glowing dot -------------------------------- */

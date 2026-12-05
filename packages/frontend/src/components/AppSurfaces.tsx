@@ -1,5 +1,5 @@
 import { ListTodo, Menu, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { AppSidebarFrame } from "./AppSidebarFrame";
 import { AppPrimaryTaskSurface, createAgentRecoveryActions, primaryTaskSurfaceModel } from "./AppPrimaryTaskSurface";
 import { DesktopTitleBar } from "./DesktopTitleBar";
@@ -10,7 +10,8 @@ import { MobileWorkbenchBar } from "./MobileWorkbenchBar";
 import { taskStatusLabel } from "./TaskHeader";
 import { TaskLoadingView } from "./TaskLoadingView";
 import type { AppController } from "./appController";
-import { isMobileWebViewport, mobileNavigationFocusableElements, useMobileNavigation } from "./useMobileNavigation";
+import { isMobileWebViewport, useMobileNavigation } from "./useMobileNavigation";
+import { useMobileNavigationModal } from "./useMobileNavigationModal";
 import { useBackNavigation } from "./useBackNavigation";
 import { useInputModality } from "./useInputModality";
 import { useWebTaskNotifications } from "./useWebTaskNotifications";
@@ -21,7 +22,7 @@ import { projectFilesRoute } from "./projectFilesRoute";
 import { currentFrontendShell, type DesktopUpdateCapability } from "../services/frontendShell";
 import { TerminalPageHost } from "./terminals/TerminalPageHost";
 import { TerminalSurfaceContext, useTerminalPage } from "./terminals/terminalSurface";
-import { computerLink } from "./ComputerSwitcher";
+import { computerLink } from "./computerPlaces";
 import { ConnectionProblemView, connectionComputerFor } from "./ConnectionProblemView";
 import { WorkbenchConnectionSurface, connectionSurfaceTaskListError, connectionSurfaceTitle } from "./ComputerSwitchPage";
 import { ComputerSwitchConfirm } from "./ComputerSwitchConfirm";
@@ -271,8 +272,11 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
   const desktopTaskHeaderIntegrated = Boolean(desktopWindow && renderableTaskSnapshot && !openingNativeSession);
   const openComputerSettings = () => callbacks.navigation.openSettings(undefined, undefined, undefined, "remote");
   const switchComputer = frontendShell?.computers ? computerSwitch(frontendShell.computers) : undefined;
-  const coverTitle = connectionSurfaceTitle(useComputerSwitch(switchComputer), appServerError);
-  const closeSwitchNavigation = useCallback(() => mobileNavigation.setOpen(false), [mobileNavigation.setOpen]);
+  // While the phone's drawer shows a switch, the Task stays behind it under its own title.
+  const switchForTitle = useComputerSwitch(switchComputer);
+  const coverTitle = mobileNavigationOpen && !appServerError ? undefined : connectionSurfaceTitle(switchForTitle, appServerError);
+  // Only a shell with a Switch Computer command offers its shortcut on the switch.
+  const switcherRequest = frontendShell?.desktopCommands ? computerSwitcherRequest : undefined;
   const restoringPlace = useComputerPlace({
     available: Boolean(frontendShell?.computers),
     backendReady,
@@ -355,14 +359,7 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
     const project = navigation.projects.find((candidate) => candidate.projectId === projectId);
     if (project) prepareProjectRemoval({ projectId, label: project.label, ...projectRemovalCounts(projectId) });
   };
-  useEffect(() => {
-    if (!mobileNavigationOpen) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") closeMobileNavigation();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileNavigationOpen]);
+  const trapMobileNavigationFocus = useMobileNavigationModal(mobileNavigationOpen, () => closeMobileNavigation(), webMainSurfaceRef);
   useEffect(() => {
     if (!planDrawerOpen) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -383,42 +380,6 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
     mediaQuery?.addEventListener?.("change", syncMobileLayout);
     return () => mediaQuery?.removeEventListener?.("change", syncMobileLayout);
   }, [isWebWorkbench]);
-  useEffect(() => {
-    const mainSurface = webMainSurfaceRef.current;
-    if (!mainSurface) return;
-    if (mobileNavigationOpen) {
-      mainSurface.setAttribute("inert", "");
-      mainSurface.setAttribute("aria-hidden", "true");
-      // The drawer covers the top bar, so focus starts on the drawer's first control.
-      const shell = mainSurface.closest<HTMLElement>(".web-workbench-shell");
-      (shell ? mobileNavigationFocusableElements(shell)[0] : undefined)?.focus();
-      return () => {
-        mainSurface.removeAttribute("aria-hidden");
-        mainSurface.removeAttribute("inert");
-      };
-    }
-    mainSurface.removeAttribute("aria-hidden");
-    mainSurface.removeAttribute("inert");
-    return undefined;
-  }, [mobileNavigationOpen]);
-
-  const trapMobileNavigationFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (!mobileNavigationOpen || event.key !== "Tab") return;
-    const focusable = mobileNavigationFocusableElements(event.currentTarget);
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey && active === first) {
-      event.preventDefault();
-      last.focus();
-      return;
-    }
-    if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
   if (bootstrap.surface === "invalid") {
     return (
       <main className="app-shell editor-shell">
@@ -481,8 +442,9 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
           settingsStatus={updateAvailable ? "Update available" : undefined}
           computerLink={computerLinkState}
           computers={computers}
-          computerSwitcherRequest={computerSwitcherRequest}
+          computerSwitcherRequest={switcherRequest}
           onUseAnotherComputer={anotherComputer.open}
+          onOpenComputerSettings={openComputerSettings}
           computerSwitch={switchComputer}
           showArchived={navigation.showArchived}
           taskListError={navigation.taskListError}
@@ -640,8 +602,9 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
         settingsStatus={updateAvailable ? "Update available" : undefined}
         computerLink={computerLinkState}
         computers={computers}
-        computerSwitcherRequest={computerSwitcherRequest}
+        computerSwitcherRequest={switcherRequest}
         onUseAnotherComputer={closeAfter(anotherComputer.open)}
+        onOpenComputerSettings={closeAfter(openComputerSettings)}
         computerSwitch={switchComputer}
         showArchived={navigation.showArchived}
         taskListError={connectionSurfaceTaskListError(appServerError, navigation.taskListError)}
@@ -738,7 +701,7 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
           <WorkbenchConnectionSurface
             appServerError={appServerError}
             appServerProblem={appServerProblem}
-            closeNavigation={closeSwitchNavigation}
+            drawerOpen={mobileLayoutActive ? mobileNavigationOpen : undefined}
             onOpenSettings={openComputerSettings}
             onRetry={controller.retryTaskOpen}
             serverName={settings.devices?.serverName}

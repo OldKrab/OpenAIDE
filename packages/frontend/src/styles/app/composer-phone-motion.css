@@ -386,7 +386,8 @@
  * switch and Send still show that they happened.
  */
 @media (prefers-reduced-motion: reduce) {
-  body[data-shell="web"] .oa-popup-surface:is(.composer-popover, .composer-send-options, .usage-popup) {
+  /* The desktop popups carry the shared opening, which fades in its own reduced form (popup.css). */
+  body[data-shell="web"] .oa-popup-surface:is(.composer-popover, .composer-send-options, .usage-popup):not(.oa-popup-pop) {
     animation: none;
   }
 
@@ -397,10 +398,6 @@
 
   .rolling-text-now[data-rolled] {
     animation: none;
-  }
-
-  .oa-popup-surface .composer-options-panel .composer-segment-captions > span {
-    transition: none;
   }
 
   .composer-send-circle-icon[data-entering] {

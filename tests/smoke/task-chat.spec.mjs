@@ -864,7 +864,11 @@ test("keeps collapsed tool rows equally spaced with and without details", async 
 
   const heights = await rows.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().height));
-  expect(heights).toEqual([26, 26]);
+  expect(heights).toEqual([38, 38]);
+  // A step with nothing to open keeps the words in the same column as one that opens.
+  const titleStarts = await rows.evaluateAll((elements) =>
+    elements.map((element) => element.querySelector(".activity-step-title")?.getBoundingClientRect().left));
+  expect(titleStarts[1]).toBeCloseTo(titleStarts[0], 0);
 
   const constrainedGeometry = await activity.evaluate((element) => ({
     clientWidth: element.clientWidth,
@@ -875,7 +879,7 @@ test("keeps collapsed tool rows equally spaced with and without details", async 
   await page.setViewportSize({ width: 1_200, height: 800 });
   const desktopHeights = await rows.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().height));
-  expect(desktopHeights).toEqual([26, 26]);
+  expect(desktopHeights).toEqual([28, 28]);
 
   await rows.first().getByRole("button").click();
   await expect(rows.first().getByText("fixture output", { exact: true })).toBeVisible();
@@ -1717,7 +1721,11 @@ async function maximumVirtualRowOverlapDuring(page, action) {
   await page.evaluate(() => {
     const state = { active: true, maximum: 0 };
     window.__openaideVirtualRowOverlap = state;
-    const sample = () => {
+    // Measured once each frame is drawn: an opening row grows during the frame's layout, and the
+    // virtualizer moves the rows below it from its ResizeObserver, after animation frame callbacks
+    // and before paint. Measured inside the callback, the row has grown and the next one not yet moved.
+    const drawn = new MessageChannel();
+    drawn.port1.onmessage = () => {
       const rows = [...document.querySelectorAll(".message-list-virtual-row")]
         .map((element) => ({
           index: Number(element.getAttribute("data-index")),
@@ -1732,6 +1740,7 @@ async function maximumVirtualRowOverlapDuring(page, action) {
       }
       if (state.active) requestAnimationFrame(sample);
     };
+    const sample = () => drawn.port2.postMessage(undefined);
     requestAnimationFrame(sample);
   });
 

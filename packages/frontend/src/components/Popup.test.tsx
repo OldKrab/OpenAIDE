@@ -2,7 +2,7 @@
 
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { anchoredPopupMaxHeight, PopupDialog, PopupMenu, swallowTouchDismissClick } from "./Popup";
 
 it("limits an upward popup to the space above its trigger", () => {
@@ -37,6 +37,8 @@ it("owns trigger semantics and renders a labelled menu through one interface", a
   expect(menu.getAttribute("aria-label")).toBe("Task actions");
   expect(menu.closest("#openaide-popup-layer")).not.toBeNull();
   expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+  // CSS grows the surface out of its opener from this side (`oa-popup-pop`).
+  expect(menu.getAttribute("data-placement")).toBe("bottom-end");
 });
 
 it("restores the trigger on Escape", async () => {
@@ -63,6 +65,32 @@ it("restores the trigger on Escape", async () => {
     return document.querySelector('[role="menu"]');
   }).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+it("leaves a pop menu the way it came: shrinking back toward its opener while it fades", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<TestMenu motion="pop" />));
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Task actions"]')!;
+  await act(async () => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(menu.classList).toContain("oa-popup-pop");
+
+  // The surface stays mounted for its exit until this clock reaches the close duration.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+  });
+
+  expect(menu.isConnected).toBe(true);
+  expect(menu.style.opacity).toBe("0");
+  expect(menu.style.scale).toBe("0.96");
+  expect(menu.style.translate).toBe("0 var(--oa-popup-pop-y)");
+  expect(menu.style.transitionDuration).toBe("130ms");
 });
 
 it("stays anchored when an open menu's trigger element is replaced", async () => {
@@ -110,11 +138,12 @@ it("traps modal content and dismisses only through the dialog boundary", async (
   expect(document.activeElement).toBe(launch);
 });
 
-function TestMenu() {
+function TestMenu({ motion }: { motion?: "pop" }) {
   const [open, setOpen] = useState(false);
   return (
     <PopupMenu
       label="Task actions"
+      motion={motion}
       onOpenChange={setOpen}
       open={open}
       trigger={(props) => <button {...props} aria-label="Task actions" type="button">Actions</button>}

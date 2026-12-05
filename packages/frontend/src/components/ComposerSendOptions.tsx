@@ -92,7 +92,7 @@ export function ComposerSendOptions({ canQueue, leaving = false, look = "phone",
   return (
     <PopupPanel
       className={`composer-send-options${showForm ? " composer-schedule" : ""}${phone ? "" : " composer-desktop-popup"}`}
-      exit="shrink"
+      motion={phone ? "shrink-out" : "pop"}
       label={onlyLater ? "Send later" : onStop ? MENU_LABEL_WITH_STOP : MENU_LABEL}
       // Back from the form returns to the list when the list was where it came from.
       onBack={later && !onlyLater ? () => go(false) : undefined}

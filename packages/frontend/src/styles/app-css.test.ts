@@ -220,7 +220,7 @@ describe("task list row styles", () => {
   });
 
   it("uses an explicit disclosure affordance for activity groups", () => {
-    expect(appCss).toMatch(/\.activity-group summary,\s*\.activity-group > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
+    expect(appCss).toMatch(/\.activity-group summary,\s*\.activity-group > \.activity-disclosure-trigger,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
     expect(appCss).toMatch(/\.activity-group summary::-webkit-details-marker\s*{\s*display:\s*none;\s*}/);
     expect(appCss).toMatch(/\.activity-disclosure-icon\s*{[^}]*transition:\s*transform 180ms cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
     expect(appCss).toMatch(/\.activity-group\[open\] \.activity-disclosure-icon,\s*\.activity-group\.open \.activity-disclosure-icon\s*{\s*transform:\s*rotate\(90deg\);/);
@@ -228,8 +228,9 @@ describe("task list row styles", () => {
 
   it("renders thought messages separately from activity groups", () => {
     expect(appCss).toMatch(/\.chat-thought-block\s*{[^}]*display:\s*grid;[^}]*gap:\s*3px;/);
-    expect(appCss).toMatch(/\.chat-thought-block > summary,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
-    expect(appCss).toMatch(/\.chat-thought-block\[open\] \.chat-thought-disclosure,\s*\.chat-thought-block\.open \.chat-thought-disclosure\s*{\s*transform:\s*rotate\(90deg\);/);
+    // Its row is built like a step list's heading: the same columns, and the same chevron turning as it opens.
+    expect(appCss).toMatch(/\.activity-group > \.activity-disclosure-trigger,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*min-height:\s*var\(--step-row\);/);
+    expect(appCss).toMatch(/\.chat-thought-block\.open > \.activity-disclosure-trigger::after,[^{]*{[^}]*transform:\s*rotate\(90deg\);/);
     expect(appCss).toMatch(/\.chat-thought\s*{[^}]*border-left:\s*1px solid color-mix\(in oklch, var\(--oa-muted\) 45%, transparent\);/);
   });
 

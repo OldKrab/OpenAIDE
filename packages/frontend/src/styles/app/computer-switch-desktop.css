@@ -1,0 +1,147 @@
+/*
+ * The desktop's computer switch (ComputerSwitchDesktop.tsx): the phone's button at the desktop's
+ * density, and the phone's hold list as a pointer menu. The place used last sits right above the
+ * button; the row under the pointer or chosen by keyboard takes the same accent.
+ */
+.place-chip-desktop {
+  min-height: 30px;
+  max-width: 64%;
+  padding: 0 7px 0 9px;
+  border-radius: 8px;
+  gap: 6px;
+  font-size: 13px;
+  user-select: none;
+}
+
+.place-chip-desktop:active {
+  transform: none;
+}
+
+.place-chip-desktop[data-holding] {
+  background: var(--oa-raised);
+}
+
+.place-menu {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 5px;
+  border: 1px solid var(--oa-border);
+  border-radius: 12px;
+  background: var(--oa-panel);
+  box-shadow: 0 10px 28px color-mix(in oklch, black 28%, transparent), 0 1px 3px color-mix(in oklch, black 18%, transparent);
+  display: flex;
+  /* The list grows up out of the button: the first place, used last, is nearest to it. */
+  flex-direction: column-reverse;
+  gap: 1px;
+  transform-origin: bottom right;
+  user-select: none;
+}
+
+.place-menu-row {
+  min-height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: 8px;
+  color: var(--oa-text);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 70ms ease-out;
+}
+
+.place-menu-row > svg {
+  flex: none;
+  color: var(--oa-muted);
+}
+
+.place-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.place-menu-row small {
+  font-size: 11px;
+  color: var(--oa-muted);
+  letter-spacing: 0.02em;
+}
+
+.place-menu-row kbd {
+  min-width: 18px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  color: var(--oa-muted);
+  font: 500 11px/1.2 inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.place-menu-add {
+  color: var(--oa-muted);
+}
+
+/* The phone's accent for the row a release or Enter will take. */
+.place-menu-row[data-active] {
+  background: color-mix(in oklch, var(--vscode-button-background, var(--oa-focus)) 72%, black);
+  color: oklch(0.98 0.005 250);
+}
+
+.place-menu-row[data-active] > svg,
+.place-menu-row[data-active] small,
+.place-menu-row[data-active] kbd {
+  color: inherit;
+}
+
+.place-menu-row[data-active] kbd {
+  background: color-mix(in oklch, white 18%, transparent);
+}
+
+.place-menu-rule {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--oa-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place-menu-row {
+    transition: none;
+  }
+}
+
+@media (min-width: 761px) {
+  /* The list of the computer being left steps back while the next one connects, as on the phone. */
+  .sidebar :is(.task-list-shell, .sidebar-search, .add-project-button, .sidebar-actions > button, .archive-navigation) {
+    transition: opacity 200ms ease-out;
+  }
+
+  .sidebar[data-switching] :is(.task-list-shell, .sidebar-search, .add-project-button, .sidebar-actions > button, .archive-navigation) {
+    opacity: 0.38;
+    pointer-events: none;
+  }
+
+  /* The phone's line at the desktop's density: pointer targets, not thumb targets. */
+  .sidebar .place-status[data-open] .place-status-inner {
+    min-height: 38px;
+  }
+
+  .sidebar .place-status-copy strong,
+  .sidebar .place-status-action,
+  .sidebar .place-status-link {
+    font-size: 13px;
+  }
+
+  .sidebar .place-status-copy small {
+    font-size: 12px;
+  }
+
+  .sidebar :is(.place-status-action, .place-status-link) {
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+  }
+}

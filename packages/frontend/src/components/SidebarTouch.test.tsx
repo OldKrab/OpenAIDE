@@ -16,6 +16,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("task row long press", () => {
@@ -52,6 +53,47 @@ describe("task row long press", () => {
     const click = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
     act(() => row.props.onClickCapture(click));
     expect(click.stopPropagation).not.toHaveBeenCalled();
+  });
+
+  it("drops the press when the drawer swipe takes the finger before it leaves the slop", () => {
+    const page = stubPage();
+    const tree = renderRow(vi.fn());
+    const row = tree.root.findByProps({ role: "listitem" });
+    const drawerShell = new page.Node();
+
+    act(() => row.props.onPointerDown(rowPointer(page, 20, 20)));
+    // The drawer captures at 8 px, so the row never sees the move that would cross its 10 px slop.
+    act(() => { page.capture(drawerShell); });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_DELAY_MS); });
+
+    expect(menuTrigger(tree).props["aria-expanded"]).toBe(false);
+  });
+
+  it("keeps the press when the touch is captured inside the row it landed on", () => {
+    const page = stubPage();
+    const tree = renderRow(vi.fn());
+    const row = tree.root.findByProps({ role: "listitem" });
+    const down = rowPointer(page, 20, 20);
+
+    act(() => row.props.onPointerDown(down));
+    // A touch is captured implicitly by the element under it on its first move: that is not a takeover.
+    act(() => { page.capture(down.currentTarget.child); });
+    act(() => { page.move(22, 21); });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_DELAY_MS); });
+
+    expect(menuTrigger(tree).props["aria-expanded"]).toBe(true);
+  });
+
+  it("drops the press when the finger moves past the slop while another element has it", () => {
+    const page = stubPage();
+    const tree = renderRow(vi.fn());
+    const row = tree.root.findByProps({ role: "listitem" });
+
+    act(() => row.props.onPointerDown(rowPointer(page, 20, 20)));
+    act(() => { page.move(20 + LONG_PRESS_SLOP_PX + 1, 20); });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_DELAY_MS); });
+
+    expect(menuTrigger(tree).props["aria-expanded"]).toBe(false);
   });
 });
 
@@ -145,6 +187,42 @@ function menuTrigger(tree: ReturnType<typeof create>) {
 
 function pointer(pointerType: string, clientX: number, clientY: number) {
   return { clientX, clientY, isPrimary: true, pointerId: 1, pointerType };
+}
+
+/**
+ * Gives the long press the window it watches: these tests render without a DOM, so the row, its
+ * child and the drawer shell are plain nodes that only know which nodes they contain.
+ */
+function stubPage() {
+  class FakeNode {
+    readonly children: FakeNode[] = [];
+    contains(other: unknown): boolean {
+      return other === this || this.children.some((child) => child.contains(other));
+    }
+  }
+  const listeners = new Map<string, Set<(event: object) => void>>();
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: (event: object) => void) => {
+      listeners.set(type, (listeners.get(type) ?? new Set()).add(listener));
+    },
+    removeEventListener: (type: string, listener: (event: object) => void) => listeners.get(type)?.delete(listener),
+  });
+  vi.stubGlobal("Node", FakeNode);
+  const fire = (type: string, fields: object) => {
+    for (const listener of [...(listeners.get(type) ?? [])]) listener({ pointerId: 1, ...fields });
+  };
+  return {
+    Node: FakeNode,
+    capture: (target: FakeNode) => fire("gotpointercapture", { target }),
+    move: (clientX: number, clientY: number) => fire("pointermove", { clientX, clientY }),
+  };
+}
+
+function rowPointer(page: ReturnType<typeof stubPage>, clientX: number, clientY: number) {
+  const rowNode = new page.Node();
+  const child = new page.Node();
+  rowNode.children.push(child);
+  return { ...pointer("touch", clientX, clientY), currentTarget: Object.assign(rowNode, { child }) };
 }
 
 function touch(clientX: number, clientY: number) {

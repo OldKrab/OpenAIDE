@@ -12,9 +12,14 @@ import { usePullToRefresh } from "./usePullToRefresh";
 import { WorkspaceSetupPrompt } from "./WorkspaceSetupPrompt";
 import { AgentDisableDialog } from "./AgentDisableDialog";
 import { useAgentDisableConfirmation } from "./useAgentDisableConfirmation";
-import { ComputerSwitcher, type ComputerLink } from "./ComputerSwitcher";
+import type { ComputerLink } from "./computerPlaces";
+import { ComputerSwitchStatus, useStepBackWhileSwitching } from "./ComputerSwitchStatus";
+import { DesktopComputerSwitch } from "./ComputerSwitchDesktop";
+import { PhoneComputerSwitch } from "./ComputerSwitchPhone";
+import { useArrivedFromSwitch } from "./switchArrival";
+import { usePhone } from "./usePhone";
 import type { ComputersSnapshot } from "../services/computers";
-import type { ComputerSwitch } from "../services/computerSwitch";
+import { useComputerSwitch, type ComputerSwitch } from "../services/computerSwitch";
 import type { AgentDisableOutcome } from "../intents/agentSettingsIntents";
 import { agentIntegrationInstallingLabel } from "./agentActivityPresentation";
 import { SidebarSearchResults } from "./SidebarSearchResults";
@@ -83,12 +88,17 @@ type SidebarProps = {
   /** The shell's computers; the switcher appears once one other than this device exists. */
   computers?: ComputersSnapshot;
   computerLink?: ComputerLink;
-  /** Increments when a shell command asks to open the computer list. */
+  /**
+   * Increments when the shell's Switch Computer command asks to open the computer list; absent
+   * when the shell has no such command.
+   */
   computerSwitcherRequest?: number;
   /** Present when the shell can switch computers. */
   computerSwitch?: ComputerSwitch;
   /** The switcher's last item (ADR-0081). */
   onUseAnotherComputer?: () => void;
+  /** Opens Settings on its computers section; offered when a switch fails. */
+  onOpenComputerSettings?: () => void;
   showArchived: boolean;
   taskListError?: string;
   hiddenFromAccessibility?: boolean;
@@ -147,6 +157,7 @@ export const Sidebar = memo(function Sidebar({
   computerSwitcherRequest,
   computerSwitch,
   onUseAnotherComputer,
+  onOpenComputerSettings,
   settingsActive = false,
   showArchived,
   taskListError,
@@ -181,9 +192,25 @@ export const Sidebar = memo(function Sidebar({
     enabled: showSessionRefresh,
   });
 
+  // The computer switch (ADR-0070) appears once a computer other than this device exists. A switch
+  // in progress shows in the navigation itself: the list being left steps back, and on the phone
+  // the drawer stays open and opens again on the new computer's list.
+  const phone = usePhone();
+  const switchState = useComputerSwitch(computerSwitch);
+  const arrived = useArrivedFromSwitch();
+  const switchPlaces = computerSwitch && onUseAnotherComputer && computers?.computers.length ? computers : undefined;
+  const switching = switchPlaces !== undefined && switchState.pending !== undefined;
+  const asideRef = useRef<HTMLElement>(null);
+  useStepBackWhileSwitching(asideRef, switching);
+
   return (
     <aside
+      ref={asideRef}
       className={`sidebar ${showArchived ? "archive-sidebar" : ""}`}
+      data-switching={switching ? "" : undefined}
+      data-arrived={arrived ? "" : undefined}
+      // Focus rests on the drawer itself after a switch (useMobileNavigationModal); never in the Tab order.
+      tabIndex={switchPlaces ? -1 : undefined}
       aria-hidden={hiddenFromAccessibility ? true : undefined}
       aria-label="Task navigation"
       aria-modal={modal ? true : undefined}
@@ -385,9 +412,10 @@ export const Sidebar = memo(function Sidebar({
                   else next.delete(projectId);
                   return next;
                 });
-                // Collapsing hides the history rows here at once and asks App Server to stop
-                // sending them; expanding goes back to the default window.
-                onSetProjectHistoryLimit(projectId, collapsing ? 0 : undefined);
+                // Collapsing hides the history rows here at once and lowers the limit only to the
+                // default window, not to 0: App Server keeps sending those few rows, so expanding
+                // shows them in the same render instead of an empty group with Show more.
+                if (collapsing) onSetProjectHistoryLimit(projectId, undefined);
               }}
               showArchived={showArchived}
             />
@@ -401,6 +429,7 @@ export const Sidebar = memo(function Sidebar({
             Add project
           </button>
         ) : null}
+        {switchPlaces && computerSwitch ? <ComputerSwitchStatus drawer={phone} onOpenSettings={onOpenComputerSettings} snapshot={switchPlaces} switcher={computerSwitch} /> : null}
         <div className="sidebar-settings-row">
           <button
             aria-current={settingsActive ? "page" : undefined}
@@ -414,15 +443,11 @@ export const Sidebar = memo(function Sidebar({
               {settingsStatus ? <small>{settingsStatus}</small> : null}
             </span>
           </button>
-          {computerSwitch && onUseAnotherComputer ? (
-            <ComputerSwitcher
-              link={computerLink ?? "connecting"}
-              onUseAnotherComputer={onUseAnotherComputer}
-              openRequest={computerSwitcherRequest}
-              snapshot={computers}
-              switcher={computerSwitch}
-            />
-          ) : null}
+          {switchPlaces && computerSwitch && onUseAnotherComputer ? (phone ? (
+            <PhoneComputerSwitch drawerOpen={!hiddenFromAccessibility} link={computerLink ?? "connecting"} onUseAnotherComputer={onUseAnotherComputer} snapshot={switchPlaces} switcher={computerSwitch} />
+          ) : (
+            <DesktopComputerSwitch link={computerLink ?? "connecting"} onUseAnotherComputer={onUseAnotherComputer} openRequest={computerSwitcherRequest} snapshot={switchPlaces} switcher={computerSwitch} />
+          )) : null}
         </div>
       </div>
       {pendingDisable ? (

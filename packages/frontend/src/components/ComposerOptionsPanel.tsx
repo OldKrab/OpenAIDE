@@ -42,10 +42,13 @@ const FOLD_AFTER_PICK_MS = 200;
  * turns into a list when a label does not fit its segment (see SegmentRow).
  */
 export function fitsSegments(values: { label: string; description?: string; group?: string }[]) {
-  // Up to six: Codex's reasoning runs Low to Ultra and Claude's Effort Default to Max. Descriptions
-  // do not force a list; the chosen value's description shows under the track instead.
+  // Up to six: Codex's reasoning runs Low to Ultra and Claude's Effort Default to Max.
   if (values.length < 2 || values.length > 6) return false;
   if (values.some((value) => value.group)) return false;
+  // Values that explain themselves become a list with each description under its name: segments could
+  // show only the chosen value's, so the others could not be read before picking one (Claude Code's
+  // agents are told apart by their descriptions, not by names such as "Junior").
+  if (values.some((value) => value.description)) return false;
   const longest = Math.max(...values.map((value) => value.label.length));
   const total = values.reduce((sum, value) => sum + value.label.length, 0);
   return longest <= 12 && total <= 36;
@@ -251,14 +254,10 @@ function SegmentRow({ onTooNarrow, option }: { onTooNarrow: () => void; option: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const label = (valueId?: string) => option.values.find((value) => value.id === valueId)?.label ?? valueId ?? "Not set";
-  // A value without a description of its own (Codex's "Default" collaboration mode) shows the
-  // option's, so the line under the track is never empty.
-  const captioned = option.values.some((value) => value.description);
-  const caption = (value: SelectOption["values"][number]) => value.description ?? option.description ?? "";
   return (
     <div aria-describedby={option.description ? descriptionId : undefined} aria-labelledby={id} className="composer-option-row composer-option-segmented" role="group">
       <span className="composer-option-segmented-head">
-        <OptionLabel description={option.description} descriptionId={descriptionId} id={id} label={option.label} showDescription={!captioned} />
+        <OptionLabel description={option.description} descriptionId={descriptionId} id={id} label={option.label} showDescription />
         {option.pending !== undefined ? <PendingChange from={label(option.current)} to={label(option.pending)} /> : null}
       </span>
       <div className="composer-segments" ref={track} // Equal shares of the spare room on top of each label's own width, so "Extra high" fits beside "Low".
@@ -268,7 +267,6 @@ function SegmentRow({ onTooNarrow, option }: { onTooNarrow: () => void; option: 
           <button
             aria-busy={option.pending === value.id || undefined}
             aria-checked={chosen === value.id}
-            aria-describedby={captioned && caption(value) ? `${descriptionId}-${value.id}` : undefined}
             aria-disabled={option.disabled || undefined}
             className="composer-segment"
             data-marker-target={chosen === value.id || undefined}
@@ -281,18 +279,6 @@ function SegmentRow({ onTooNarrow, option }: { onTooNarrow: () => void; option: 
           </button>
         ))}
       </div>
-      {captioned ? (
-        // Every description sits in one grid cell, so the row keeps the tallest one's height and a pick
-        // cross-fades the text without moving the panel. Hidden from reading order: each segment
-        // points at its own description instead.
-        <span aria-hidden="true" className="composer-segment-captions">
-          {option.values.map((value) => (
-            <span data-shown={chosen === value.id || undefined} id={`${descriptionId}-${value.id}`} key={value.id}>
-              {caption(value)}
-            </span>
-          ))}
-        </span>
-      ) : null}
     </div>
   );
 }

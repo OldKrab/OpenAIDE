@@ -359,6 +359,25 @@ describe("AppSurfaces callback wiring", () => {
     expect(tree.root.findAllByProps({ className: "worktree-management" })).toHaveLength(0);
   });
 
+  it("groups the Project actions and ends them with a red Remove Project", () => {
+    surfaceMocks.renderRealSidebar = true;
+    const controller = controllerFor("navigation");
+    showWorktreeProject(controller, "task_2");
+    const tree = render(controller);
+
+    act(() => tree.root.findByProps({ "aria-label": "OpenAIDE actions" }).props.onClick());
+    const menu = tree.root.findByProps({ "aria-label": "OpenAIDE actions", role: "menu" });
+    const sequence = menu.findAll((node) => typeof node.type === "string"
+      && (node.props.role === "menuitem" || node.props.role === "separator"))
+      .map((node) => node.props.role === "separator" ? "|" : node.children.filter((child) => typeof child === "string").join(""));
+
+    expect(sequence).toEqual(["New task", "|", "Manage worktrees", "|", "Rename Project", "Remove Project"]);
+    // It opens the way the Composer's popups do.
+    expect(String(menu.props.className).split(" ")).toContain("oa-popup-pop");
+    expect(menu.findAll((node) => node.props.role === "menuitem" && node.props.className === "danger")
+      .map((node) => node.children.filter((child) => typeof child === "string").join(""))).toEqual(["Remove Project"]);
+  });
+
   it("uses the sidebar Project count in removal confirmation", async () => {
     surfaceMocks.renderRealSidebar = true;
     const controller = controllerFor("navigation");
@@ -763,6 +782,87 @@ describe("AppSurfaces callback wiring", () => {
     expect(latestMockProps<{ hiddenFromAccessibility?: boolean }>(surfaceMocks.sidebar)?.hiddenFromAccessibility).toBe(false);
   });
 
+  it("leaves a swipe to Chat once Chat has started scrolling under it", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const chat = { scrollHeight: 2000, clientHeight: 600, scrollWidth: 390, clientWidth: 390, scrollTop: 300, scrollLeft: 0, parentElement: null };
+    const target = { parentElement: chat };
+
+    // Firefox starts scrolling a diagonal swipe and sends no pointercancel; the finger then turns sideways.
+    act(() => {
+      tree.root.findByType("main").props.onPointerDownCapture(pointerEvent({ clientX: 120, clientY: 250, pointerId: 1, target }));
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 131, clientY: 238, pointerId: 1, target }));
+    });
+    chat.scrollTop = 312;
+    act(() => {
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 230, clientY: 200, pointerId: 1, target }));
+    });
+
+    expect(tree.root.findByType("main").props.className).not.toContain("mobile-navigation-dragging");
+  });
+
+  it("lets go of the drawer when Chat scrolls after the drawer took the swipe", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const chat = { scrollHeight: 2000, clientHeight: 600, scrollWidth: 390, clientWidth: 390, scrollTop: 300, scrollLeft: 0, parentElement: null };
+    const target = { parentElement: chat };
+
+    act(() => {
+      tree.root.findByType("main").props.onPointerDownCapture(pointerEvent({ clientX: 100, clientY: 360, pointerId: 1, target }));
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 160, clientY: 366, pointerId: 1, target }));
+    });
+    expect(tree.root.findByType("main").props.className).toContain("mobile-navigation-dragging");
+    chat.scrollTop = 290;
+    act(() => {
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 220, clientY: 380, pointerId: 1, target }));
+      tree.root.findByType("main").props.onPointerUpCapture(pointerEvent({ clientX: 220, clientY: 380, pointerId: 1, target }));
+    });
+
+    expect(tree.root.findByType("main").props.className).not.toContain("mobile-navigation-dragging");
+    expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
+  });
+
+  it("keeps the browser from scrolling Chat while the drawer holds the swipe", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const holdTouch = touchMoveListener();
+    const before = { cancelable: true, preventDefault: vi.fn() };
+    act(() => holdTouch(before));
+    // Before the drawer takes the swipe, the browser may scroll as usual.
+    expect(before.preventDefault).not.toHaveBeenCalled();
+
+    act(() => {
+      tree.root.findByType("main").props.onPointerDownCapture(pointerEvent({ clientX: 100, clientY: 360, pointerId: 1 }));
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 160, clientY: 366, pointerId: 1 }));
+    });
+    const during = { cancelable: true, preventDefault: vi.fn() };
+    act(() => holdTouch(during));
+
+    expect(during.preventDefault).toHaveBeenCalled();
+    expect(tree.root.findByType("main").props.className).toContain("mobile-navigation-dragging");
+  });
+
+  it("keeps following the finger when the browser no longer lets touchmoves be cancelled", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const holdTouch = touchMoveListener();
+
+    act(() => {
+      tree.root.findByType("main").props.onPointerDownCapture(pointerEvent({ clientX: 100, clientY: 360, pointerId: 1 }));
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 160, clientY: 366, pointerId: 1 }));
+    });
+    // Chrome sends the rest of a sideways swipe uncancellable without scrolling anything; only a
+    // pointercancel means the browser took the swipe.
+    const late = { cancelable: false, preventDefault: vi.fn() };
+    act(() => holdTouch(late));
+    act(() => {
+      tree.root.findByType("main").props.onPointerMoveCapture(pointerEvent({ clientX: 260, clientY: 370, pointerId: 1 }));
+    });
+
+    expect(late.preventDefault).not.toHaveBeenCalled();
+    expect(tree.root.findByType("main").props.style["--mobile-navigation-progress"]).toBeCloseTo(160 / mobileDrawerWidth(window.innerWidth), 2);
+  });
+
   it("shows task status and Agent in the narrow workbench header", () => {
     const controller = webControllerFor("task");
     controller.bootstrap = {
@@ -976,6 +1076,82 @@ describe("AppSurfaces callback wiring", () => {
       shell.props.onPointerDownCapture(pointerEvent({ clientX: 8, clientY: 120, pointerId: 1, timeStamp: 0 }));
       shell.props.onPointerMoveCapture(pointerEvent({ clientX: 80, clientY: 124, pointerId: 1, timeStamp: 50 }));
       shell.props.onPointerUpCapture(pointerEvent({ clientX: 80, clientY: 124, pointerId: 1, timeStamp: 200 }));
+    });
+
+    expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
+  });
+
+  it("closes mobile navigation when the finger stops after a quarter of the drawer and lifts", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    act(() => {
+      tree.root.findByProps({ "aria-label": "Open task navigation" }).props.onClick();
+    });
+    const shell = tree.root.findByType("main");
+
+    // 100 of the drawer's 334 px, about 30%: past a quarter, though the drawer still mostly shows.
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 300, clientY: 120, pointerId: 1, timeStamp: 0 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 280, clientY: 121, pointerId: 1, timeStamp: 16 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 200, clientY: 122, pointerId: 1, timeStamp: 100 }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 200, clientY: 122, pointerId: 1, timeStamp: 400 }));
+    });
+
+    expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
+  });
+
+  it("keeps mobile navigation open when the finger stops short of a quarter of the drawer", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    act(() => {
+      tree.root.findByProps({ "aria-label": "Open task navigation" }).props.onClick();
+    });
+    const shell = tree.root.findByType("main");
+
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 300, clientY: 120, pointerId: 1, timeStamp: 0 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 280, clientY: 121, pointerId: 1, timeStamp: 16 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 250, clientY: 122, pointerId: 1, timeStamp: 100 }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 250, clientY: 122, pointerId: 1, timeStamp: 400 }));
+    });
+
+    expect(tree.root.findByProps({ "aria-label": "Close task navigation" }).props["aria-expanded"]).toBe(true);
+  });
+
+  it("opens mobile navigation when an edge swipe stops after a quarter of the drawer and lifts", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    const shell = tree.root.findByType("main");
+
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 8, clientY: 120, pointerId: 1, timeStamp: 0 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 30, clientY: 121, pointerId: 1, timeStamp: 16 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 110, clientY: 122, pointerId: 1, timeStamp: 100 }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 110, clientY: 122, pointerId: 1, timeStamp: 400 }));
+    });
+
+    expect(tree.root.findByProps({ "aria-label": "Close task navigation" }).props["aria-expanded"]).toBe(true);
+  });
+
+  it("does not read the slip of a lifting finger as a throw after the finger stopped", () => {
+    stubMobileWindow();
+    const tree = render(webControllerFor("task"));
+    act(() => {
+      tree.root.findByProps({ "aria-label": "Open task navigation" }).props.onClick();
+    });
+    const shell = tree.root.findByType("main");
+
+    act(() => {
+      shell.props.onPointerDownCapture(pointerEvent({ clientX: 300, clientY: 120, pointerId: 1, timeStamp: 0 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 280, clientY: 121, pointerId: 1, timeStamp: 16 }));
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 200, clientY: 122, pointerId: 1, timeStamp: 100 }));
+      // A held finger is never quite still: it wobbles by a pixel every frame...
+      for (let time = 116; time <= 300; time += 16) {
+        shell.props.onPointerMoveCapture(pointerEvent({ clientX: time % 32 ? 201 : 200, clientY: 122, pointerId: 1, timeStamp: time }));
+      }
+      // ...and slides 6 px back as it lifts, which over 4 ms alone would look like a fast throw open.
+      shell.props.onPointerMoveCapture(pointerEvent({ clientX: 206, clientY: 122, pointerId: 1, timeStamp: 304 }));
+      shell.props.onPointerUpCapture(pointerEvent({ clientX: 206, clientY: 122, pointerId: 1, timeStamp: 306 }));
     });
 
     expect(tree.root.findByProps({ "aria-label": "Open task navigation" }).props["aria-expanded"]).toBe(false);
@@ -1912,6 +2088,14 @@ function fakeElement({
     parentElement: parent,
     scrollLeft,
   };
+}
+
+/** The drawer's window-level touchmove listener, registered non-passive by the mobile shell. */
+function touchMoveListener() {
+  const calls = (window.addEventListener as unknown as { mock: { calls: [string, (event: unknown) => void, AddEventListenerOptions?][] } }).mock.calls;
+  const registration = [...calls].reverse().find(([type, , options]) => type === "touchmove" && options?.passive === false);
+  if (!registration) throw new Error("no non-passive touchmove listener");
+  return registration[1] as (event: { cancelable: boolean; preventDefault: () => void }) => void;
 }
 
 function stubMobileWindow() {
