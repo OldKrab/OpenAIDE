@@ -6,6 +6,8 @@ import type {
   ElicitationValue,
 } from "@openaide/app-shell-contracts";
 import { QuestionField } from "./QuestionField";
+import { PhoneQuestion, PhoneQuestionDone } from "./PhoneQuestion";
+import { usePhone } from "./usePhone";
 import { RequestWait } from "./timeMarks";
 import { initialQuestionValues, submittedQuestionValues, validateQuestionValues, type QuestionValues } from "./questionFormModel";
 
@@ -20,7 +22,9 @@ export function QuestionCard({
   onRespond: (requestId: string, response: ElicitationResponse) => void;
   response?: QuestionResponseState;
 }) {
-  if (elicitation.state !== "pending") return <ResolvedQuestion elicitation={elicitation} />;
+  const phone = usePhone();
+  if (elicitation.state !== "pending") return phone ? <PhoneQuestionDone elicitation={elicitation} /> : <ResolvedQuestion elicitation={elicitation} />;
+  if (phone) return <PhoneQuestion elicitation={elicitation} onRespond={onRespond} response={response} />;
   return <PendingQuestion elicitation={elicitation} onRespond={onRespond} response={response} />;
 }
 

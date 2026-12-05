@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComputerSwitchResult, ComputersSnapshot } from "../services/computers";
 import { computerSwitch } from "../services/computerSwitch";
+import { AppSidebarFrame } from "./AppSidebarFrame";
 import { WorkbenchConnectionSurface, connectionSurfaceTaskListError, connectionSurfaceTitle } from "./ComputerSwitchPage";
 
 const linux = { id: "linux-key", name: "old-linux", current: true };
@@ -30,29 +31,51 @@ describe("WorkbenchConnectionSurface", () => {
     vi.restoreAllMocks();
   });
 
-  function render(use: (id?: string) => Promise<ComputerSwitchResult>, { appServerError, cancel, onOpenSettings }: { appServerError?: string; cancel?: () => Promise<void>; onOpenSettings?: () => void } = {}) {
+  function render(
+    use: (id?: string) => Promise<ComputerSwitchResult>,
+    { appServerError, cancel, drawerOpen = false, onOpenSettings }: { appServerError?: string; cancel?: () => Promise<void>; drawerOpen?: boolean; onOpenSettings?: () => void } = {},
+  ) {
     const switcher = computerSwitch({ snapshot: () => snapshot, subscribe: () => () => undefined, use, cancel, forget: async () => undefined });
-    const closeNavigation = vi.fn();
-    act(() => root.render(
-      <WorkbenchConnectionSurface appServerError={appServerError} closeNavigation={closeNavigation} onOpenSettings={onOpenSettings} onRetry={vi.fn()} snapshot={snapshot} switcher={switcher}>
+    const draw = (open: boolean) => act(() => root.render(
+      <WorkbenchConnectionSurface appServerError={appServerError} drawerOpen={open} onOpenSettings={onOpenSettings} onRetry={vi.fn()} snapshot={snapshot} switcher={switcher}>
         <p>Task</p>
       </WorkbenchConnectionSurface>,
     ));
-    return { switcher, closeNavigation };
+    draw(drawerOpen);
+    return { switcher, draw };
   }
   const heading = () => container.querySelector("h2")?.textContent;
   const button = (text: string) => [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === text)!;
 
-  it("shows the wait as a page, closes the navigation, and cancels back to the computer in use", async () => {
+  it("leaves the wait to the open drawer and keeps the Task on screen", () => {
+    const { switcher } = render(() => new Promise(() => undefined), { drawerOpen: true });
+    act(() => void switcher.request("pc-key"));
+    expect(container.textContent).toBe("Task");
+  });
+
+  it("leaves the wait to a desktop sidebar on screen", () => {
+    const switcher = computerSwitch({ snapshot: () => snapshot, subscribe: () => () => undefined, use: () => new Promise(() => undefined), forget: async () => undefined });
+    act(() => root.render(
+      <AppSidebarFrame sidebar={<nav />}>
+        <WorkbenchConnectionSurface onRetry={vi.fn()} snapshot={snapshot} switcher={switcher}>
+          <p>Task</p>
+        </WorkbenchConnectionSurface>
+      </AppSidebarFrame>,
+    ));
+    act(() => void switcher.request("pc-key"));
+    expect(container.querySelector("p")?.textContent).toBe("Task");
+    expect(container.querySelector("h2")).toBeNull();
+  });
+
+  it("shows the wait as a page once the drawer closes, and cancels back to the computer in use", async () => {
     let answer!: (result: ComputerSwitchResult) => void;
     const cancel = vi.fn(async () => answer("cancelled"));
-    const { switcher, closeNavigation } = render(() => new Promise((resolve) => { answer = resolve; }), { cancel });
-    expect(container.textContent).toBe("Task");
+    const { switcher, draw } = render(() => new Promise((resolve) => { answer = resolve; }), { cancel, drawerOpen: true });
     act(() => void switcher.request("pc-key"));
+    draw(false);
     expect(heading()).toBe("Connecting to OLD-PC");
     expect(container.querySelector("p")?.textContent).toBe("You stay on old-linux until it answers.");
     expect(container.querySelector("[aria-busy='true']")).toBeTruthy();
-    expect(closeNavigation).toHaveBeenCalled();
     await act(async () => button("Cancel").click());
     expect(cancel).toHaveBeenCalledOnce();
     expect(container.textContent).toBe("Task");

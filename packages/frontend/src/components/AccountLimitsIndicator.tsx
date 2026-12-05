@@ -11,8 +11,10 @@ import { PopupPanel } from "./Popup";
 
 /*
  * Account limits belong to the Agent's subscription, not to a Task: every Task of that Agent shows
- * the same windows. They rest on the right end of the Composer's top border, the same way the
- * context meter rests on its right border, so neither takes space from the draft.
+ * the same windows. A phone and a wide computer window show them in the Composer's usage button
+ * (`LimitsGlance`, `limitsAlert`) with every window in its panel (`AccountLimitsDetails`). Only a
+ * computer window narrower than the phone width keeps the border meter (`AccountLimitsIndicator`),
+ * on the right end of the Composer's top border, so it takes no space from the draft.
  */
 
 const WINDOW_MS: Record<AgentAccountLimitWindow["kind"], number> = {
@@ -28,6 +30,9 @@ const EDGE_HEIGHT = 8;
 const FAST_MARGIN_PERCENT = 5;
 const CLOCK_TICK_MS = 60_000;
 
+// TODO: only the narrow computer window draws this border meter now (ContextUsageIndicator), so
+// `compact` is always true there; drop the prop with the wide sizes (radius 20, 52 px meters) and
+// any CSS for the wide border meter once that CSS is checked.
 export function AccountLimitsIndicator({
   agentLabel,
   compact,
@@ -119,7 +124,7 @@ function EdgeSegments({ clock, length, windows }: { clock: number; length: numbe
   );
 }
 
-function AccountLimitsDetails({
+export function AccountLimitsDetails({
   agentLabel,
   clock,
   limits,
@@ -179,7 +184,7 @@ function useComposerCornerRadius(hostRef: RefObject<HTMLDivElement | null>, comp
 }
 
 /** Reset labels and elapsed ticks only need minute precision, so one quiet timer serves both. */
-function useMinuteClock(now: () => number, active: boolean) {
+export function useMinuteClock(now: () => number, active: boolean) {
   const [clock, setClock] = useState(now);
   useEffect(() => {
     if (!active) return undefined;
@@ -191,6 +196,49 @@ function useMinuteClock(now: () => number, active: boolean) {
 }
 
 /** The window the user must hear about first: reached, then warning, else the 5-hour window. */
+/**
+ * The limits as they stay in view on a computer, inside the usage button after the
+ * context, in as little room as the context figure: one gauge per window stacked in a 16 px column
+ * (5-hour on top, the week under it), each filled by what is left. A window the Agent warns about
+ * adds its figure in the warning colour. Hovering or focusing the button shows every value in
+ * words (`UsageTip`), and the button's name carries them for a screen reader.
+ */
+export function LimitsGlance({ clock, limits }: { clock: number; limits: AgentAccountLimits }) {
+  const windows = edgeWindows(limits.windows);
+  const alerting = windows.find((window) => window.status !== "ok");
+  return (
+    <span aria-hidden="true" className="usage-limits">
+      <span className="usage-limit-stack">
+        {windows.map((window) => (
+          <span className={`usage-limit-gauge account-limits-${windowTone(window, clock)}`} key={window.kind}>
+            <span style={{ "--usage-limit-left": `${window.status === "reached" ? 0 : leftPercent(window)}%` } as CSSProperties} />
+          </span>
+        ))}
+      </span>
+      {alerting ? (
+        <span className={`usage-limit-figure account-limits-${windowTone(alerting, clock)}`}>
+          {alerting.status === "reached" ? "0%" : `${leftPercent(alerting)}%`}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** Every limit in words, one line each, for the usage button's hover tip. */
+export function limitsGlanceLines(limits: AgentAccountLimits) {
+  return edgeWindows(limits.windows).map((window) => ({
+    key: window.kind,
+    name: window.kind === "fiveHour" ? "5-hour limit" : "Weekly limit",
+    value: amountLabel(window),
+    alert: window.status !== "ok",
+  }));
+}
+
+/** What `LimitsGlance` shows, in words, for the usage button's name. */
+export function limitsGlanceLabel(limits: AgentAccountLimits) {
+  return edgeWindows(limits.windows).map((window) => `${windowLabel(window)}: ${amountLabel(window)}`).join(". ");
+}
+
 export function headlineWindow(windows: AgentAccountLimitWindow[]) {
   return windows.find((window) => window.status === "reached")
     ?? windows.find((window) => window.status === "warning")
@@ -201,6 +249,23 @@ export function headlineWindow(windows: AgentAccountLimitWindow[]) {
 /** Left to right in reading order: the 5-hour window, then the week. Per-model windows stay in the panel. */
 function edgeWindows(windows: AgentAccountLimitWindow[]) {
   return windows.filter((window) => window.kind !== "weeklyModel").slice(0, 2);
+}
+
+/**
+ * What the phone's usage button says about the limits. It speaks only when the Agent
+ * reports a warning or a used-up window, so a healthy account leaves the button to the context.
+ */
+export function limitsAlert(limits: AgentAccountLimits | null | undefined, clock: number) {
+  const window = limits ? headlineWindow(limits.windows) : undefined;
+  if (!window || window.status === "ok") return undefined;
+  // The words say "left", because the ring they replace counts what is used.
+  const name = window.kind === "fiveHour" ? "5h" : window.kind === "weekly" ? "Week" : window.modelLabel ?? "Week";
+  return {
+    label: `${windowLabel(window)}: ${amountLabel(window)}`,
+    name,
+    amount: window.status === "reached" ? "used up" : `${leftPercent(window)}% left`,
+    tone: windowTone(window, clock),
+  };
 }
 
 function elapsedFraction(window: AgentAccountLimitWindow, clock: number) {

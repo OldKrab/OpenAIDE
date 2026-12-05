@@ -128,7 +128,6 @@ describe("task list row styles", () => {
   it("uses the smaller of a popup's content cap and its available anchored height", () => {
     expect(appCss).toMatch(/\.oa-popup-surface\s*{[^}]*max-height:\s*min\(\s*var\(--oa-popup-content-max-height,\s*100dvh\),\s*var\(--oa-popup-available-height,\s*calc\(100dvh - 16px\)\)\s*\);/);
     expect(appCss).toMatch(/\.composer-popover\s*{[^}]*--oa-popup-content-max-height:\s*260px;/);
-    expect(appCss).toMatch(/\.composer-model-menu\s*{[^}]*--oa-popup-content-max-height:\s*320px;/);
   });
 
   it("separates composer menu headers from selectable rows without relying on icons", () => {
@@ -203,7 +202,7 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/\.working-status-dots span\s*{[^}]*animation:\s*working-dot-pulse 1\.2s ease-in-out infinite;/);
     expect(appCss).toMatch(/\.working-status-duration-separator\s*{[^}]*width:\s*1px;[^}]*height:\s*12px;[^}]*background:\s*var\(--oa-border\);/);
     expect(appCss).toMatch(/\.working-status-duration\s*{[^}]*font-variant-numeric:\s*tabular-nums;[^}]*white-space:\s*nowrap;/);
-    expect(appCss).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)\s*{[^}]*\.working-status-dots span,\s*\.composer-submit-pending svg\s*{\s*animation:\s*none;/);
+    expect(appCss).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)\s*{[^}]*\.working-status-dots span\s*{\s*animation:\s*none;/);
   });
 
   it("centers task loading states in the full task surface", () => {
@@ -221,7 +220,7 @@ describe("task list row styles", () => {
   });
 
   it("uses an explicit disclosure affordance for activity groups", () => {
-    expect(appCss).toMatch(/\.activity-group summary,\s*\.activity-group > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
+    expect(appCss).toMatch(/\.activity-group summary,\s*\.activity-group > \.activity-disclosure-trigger,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
     expect(appCss).toMatch(/\.activity-group summary::-webkit-details-marker\s*{\s*display:\s*none;\s*}/);
     expect(appCss).toMatch(/\.activity-disclosure-icon\s*{[^}]*transition:\s*transform 180ms cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
     expect(appCss).toMatch(/\.activity-group\[open\] \.activity-disclosure-icon,\s*\.activity-group\.open \.activity-disclosure-icon\s*{\s*transform:\s*rotate\(90deg\);/);
@@ -229,8 +228,9 @@ describe("task list row styles", () => {
 
   it("renders thought messages separately from activity groups", () => {
     expect(appCss).toMatch(/\.chat-thought-block\s*{[^}]*display:\s*grid;[^}]*gap:\s*3px;/);
-    expect(appCss).toMatch(/\.chat-thought-block > summary,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/);
-    expect(appCss).toMatch(/\.chat-thought-block\[open\] \.chat-thought-disclosure,\s*\.chat-thought-block\.open \.chat-thought-disclosure\s*{\s*transform:\s*rotate\(90deg\);/);
+    // Its row is built like a step list's heading: the same columns, and the same chevron turning as it opens.
+    expect(appCss).toMatch(/\.activity-group > \.activity-disclosure-trigger,\s*\.chat-thought-block > \.activity-disclosure-trigger\s*{[^}]*min-height:\s*var\(--step-row\);/);
+    expect(appCss).toMatch(/\.chat-thought-block\.open > \.activity-disclosure-trigger::after,[^{]*{[^}]*transform:\s*rotate\(90deg\);/);
     expect(appCss).toMatch(/\.chat-thought\s*{[^}]*border-left:\s*1px solid color-mix\(in oklch, var\(--oa-muted\) 45%, transparent\);/);
   });
 
@@ -366,7 +366,7 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/\.composer textarea:focus-visible,\s*\.composer-editor:focus-visible\s*{\s*outline:\s*0;/);
     expect(appCss).toMatch(/\.composer\s*{[^}]*width:\s*min\(760px, 100%\);[^}]*border-radius:\s*20px;[^}]*box-shadow:\s*none;/);
     expect(appCss).toMatch(/\.new-task-context-controls\s*{[^}]*width:\s*fit-content;[^}]*border-radius:\s*999px;/);
-    expect(appCss).toMatch(/\.composer-send-button\s*{[^}]*width:\s*32px;[^}]*height:\s*32px;[^}]*border-radius:\s*999px;/);
+    expect(appCss).toMatch(/\.composer\[data-desktop\] \.composer-send-circle\s*{[^}]*width:\s*32px;[^}]*height:\s*32px;[^}]*border-radius:\s*999px;/);
     expect(appCss).not.toMatch(/body\[data-shell="web"\] \.composer\s*{[^}]*width:\s*min\(760px, 100%\)/);
     expect(appCss).not.toMatch(/body\[data-shell="web"\] \.new-task-context-controls\s*{[^}]*width:\s*fit-content/);
     expect(appCss).toMatch(/\.composer textarea,\s*\.composer-editor\s*{[^}]*min-height:\s*40px;[^}]*max-height:\s*calc\(50dvh - 72px\);/);
@@ -376,9 +376,7 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/\.new-task-surface \.composer textarea,\s*\.new-task-surface \.composer-editor\s*{\s*max-height:\s*min\(480px,\s*65dvh\);/);
   });
 
-  it("keeps shared composer send and stop hover states specific", () => {
-    expect(appCss).toMatch(/\.composer-send-button:not\(:disabled\)\s*{[^}]*background:\s*var\(--vscode-button-background, var\(--oa-focus\)\);[^}]*color:\s*var\(--vscode-button-foreground, oklch\(0\.97 0\.008 250\)\);/);
-    expect(appCss).toMatch(/\.composer-send-button:hover:not\(:disabled\)\s*{\s*background:\s*var\(--vscode-button-hoverBackground, color-mix\(in oklch, var\(--oa-focus\) 82%, var\(--oa-text\)\)\);/);
+  it("keeps shared composer stop hover states specific", () => {
     expect(appCss).toMatch(/\.composer-stop-button:not\(:disabled\)\s*{[^}]*background:\s*transparent;/);
     expect(appCss).toMatch(/\.composer-stop-button:hover:not\(:disabled\)\s*{\s*background:\s*color-mix\(in oklch, var\(--oa-danger\) 12%, transparent\);/);
   });
@@ -511,12 +509,6 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/\.sidebar-search:focus-within\s*{[^}]*border-color:\s*color-mix\(in oklch, var\(--oa-focus\) 64%, var\(--oa-border\)\);[^}]*outline:\s*0;/);
   });
 
-  it("renders task startup as a distinct non-button composer action", () => {
-    expect(appCss).toMatch(/\.composer-submit-pending\s*{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/);
-    expect(appCss).toMatch(/\.composer-submit-pending svg\s*{[^}]*animation:\s*oa-spin 0\.9s linear infinite;/);
-    expect(appCss).toMatch(/\.working-status-dots span,\s*\.composer-submit-pending svg\s*{[^}]*animation:\s*none;/);
-  });
-
   it("renders external sessions inside the same sidebar list as tasks", () => {
     expect(appCss).toMatch(/\.task-list\s*{[^}]*min-height:\s*0;[^}]*overflow:\s*auto;[^}]*scrollbar-gutter:\s*stable;[^}]*padding-right:\s*10px;[^}]*padding-bottom:\s*24px;/);
     expect(appCss).toMatch(/\.task-list\s*{[^}]*scroll-padding-bottom:\s*24px;/);
@@ -552,12 +544,12 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/body\[data-shell="web"\] \.project-task-group-header\s*{[^}]*min-height:\s*44px;[^}]*height:\s*auto;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) auto;/);
     expect(appCss).toMatch(/body\[data-shell="web"\] \.project-task-group-toggle\s*{[^}]*min-height:\s*44px;[^}]*height:\s*44px;/);
     expect(appCss).toMatch(/body\[data-shell="web"\] \.composer-popover button\s*{[^}]*min-height:\s*44px;/);
-    expect(appCss).toMatch(/\.composer-pill,[^{]+\.composer-submit-pending\s*{[^}]*min-height:\s*30px;/);
-    expect(appCss).toMatch(/\.composer-controls \.composer-icon-button,[^{]+\.composer-submit-pending,[^{]+\.composer-footer > \.composer-icon-button\s*{[^}]*min-width:\s*36px;[^}]*width:\s*36px;/);
-    expect(appCss).toMatch(/\.composer-actions \.composer-icon-button,[^{]+\.composer-submit-pending,[^{]+\.composer-footer > \.composer-icon-button\s*{[^}]*min-height:\s*36px;[^}]*height:\s*36px;/);
+    expect(appCss).toMatch(/\.composer-pill,\s*\.composer-boolean-control\s*{\s*min-height:\s*30px;/);
+    expect(appCss).toMatch(/\.composer-controls \.composer-icon-button,[^{]+\.composer-footer > \.composer-icon-button\s*{[^}]*min-width:\s*36px;[^}]*width:\s*36px;/);
+    expect(appCss).toMatch(/\.composer-actions \.composer-icon-button,[^{]+\.composer-footer > \.composer-icon-button\s*{[^}]*min-height:\s*36px;[^}]*height:\s*36px;/);
     expect(appCss).toMatch(/\.new-task-context-controls \.composer-pill\s*{\s*min-height:\s*30px;/);
     expect(appCss).toMatch(/\.composer-footer\s*{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) auto;[^}]*align-items:\s*center;[^}]*gap:\s*8px;/);
-    expect(appCss).toMatch(/\.composer-footer > \.composer-icon-button,[^{]+\.composer-footer > \.composer-submit-pending\s*{[^}]*grid-column:\s*2;[^}]*justify-self:\s*end;/);
+    expect(appCss).toMatch(/\.composer-footer > \.composer-icon-button\s*{[^}]*grid-column:\s*2;[^}]*justify-self:\s*end;/);
     expect(appCss).toMatch(/\.composer-controls\s*{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*visible;/);
     expect(appCss).toMatch(/\.composer-adaptive-options\s*{[^}]*min-width:\s*0;[^}]*display:\s*flex;[^}]*flex:\s*1 1 auto;[^}]*gap:\s*4px;/);
     expect(appCss).toMatch(/\.composer-controls\s*{[^}]*position:\s*relative;/);
@@ -576,7 +568,6 @@ describe("task list row styles", () => {
     expect(appCss).not.toMatch(/\.composer-mobile-options-anchor\s*{/);
     expect(appCss).toMatch(/\.composer-controls \.composer-pill\s*{[^}]*width:\s*fit-content;[^}]*max-width:\s*min\(260px,\s*100%\);[^}]*flex:\s*0 1 auto;/);
     expect(appCss).toMatch(/\.composer-pill:not\(:disabled\),[^{]+\.composer-popover button:not\(:disabled\)\s*{[^}]*cursor:\s*pointer;/);
-    expect(appCss).toMatch(/\.composer-overflow-menu-row:hover:not\(:disabled\) small,[^{]+{[^}]*color:\s*var\(--oa-text\);/);
     expect(appCss).toMatch(/@media \(hover:\s*none\)\s*{[^}]*\.composer \.composer-pill:hover:not\(:disabled\),[^}]*\.composer \.composer-boolean-control:hover:not\(:disabled\)\s*{[^}]*background:\s*transparent;/);
     expect(appCss).not.toMatch(/\.composer-menu-anchor > \.composer-popover:not\(\.composer-file-browser-popover\)\s*{[^}]*position:\s*static;/);
     expect(appCss).not.toMatch(/\.composer-option-anchor > \.composer-popover:not\(\.composer-file-browser-popover\)\s*{[^}]*position:\s*static;/);

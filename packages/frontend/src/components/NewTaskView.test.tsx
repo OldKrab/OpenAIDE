@@ -1091,7 +1091,7 @@ describe("NewTaskView", () => {
     expect(tree.root.findByProps({ className: "composer-image-preview" }).props.src).toBe("data:image/png;base64,AQID");
     expect(tree.root.findAllByProps({ "aria-label": "Submitted message" })).toHaveLength(0);
     expect(tree.root.findByProps({ "aria-label": "Task starting" })).toBeTruthy();
-    expect(tree.root.findByProps({ className: "composer-submit-pending" })).toBeTruthy();
+    expect(tree.root.findByProps({ className: "composer-send-circle" }).props["data-mode"]).toBe("sending");
     expect(onCancelTask).not.toHaveBeenCalled();
     expect(textContent(tree)).toContain("What are we working on?");
     expect(tree.root.findAllByProps({ className: "new-task-context-controls" })).toHaveLength(1);
@@ -1333,7 +1333,8 @@ describe("NewTaskView", () => {
     act(() => buttonWithText(tree, "GPT-5.5").props.onClick());
 
     expect(menuLabels(tree)).not.toContain("Codex");
-    expect(menuLabels(tree)).toContain("GPT-5.5");
+    // An option's menu is named after the option, not its value.
+    expect(menuLabels(tree)).toContain("Model");
   });
 });
 

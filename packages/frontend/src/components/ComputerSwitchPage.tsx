@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useAppSidebarShown } from "./AppSidebarFrame";
 import { computerName, currentComputer, type ComputersSnapshot } from "../services/computers";
 import { useComputerSwitch, type ComputerSwitch, type ComputerSwitchState } from "../services/computerSwitch";
 import type { ConnectionProblem } from "../services/connectionProblem";
@@ -58,14 +59,16 @@ export function ComputerSwitchPage({ onOpenSettings, snapshot, state, switcher }
 
 /**
  * The web workbench's main surface while no Task can be shown: a switch, then a connection
- * problem, then the Task surface. It also closes the phone's navigation drawer once a switch
- * starts, so the page is what the user sees.
+ * problem, then the Task surface. A switch shows as a page only while the navigation is out of
+ * sight; otherwise the navigation shows the wait and the failure (`ComputerSwitchStatus`) and the
+ * Task stays on screen (ADR-0070).
  */
-export function WorkbenchConnectionSurface({ appServerError, appServerProblem, children, closeNavigation, onOpenSettings, onRetry, serverName, snapshot, switcher }: {
+export function WorkbenchConnectionSurface({ appServerError, appServerProblem, children, drawerOpen, onOpenSettings, onRetry, serverName, snapshot, switcher }: {
   appServerError?: string;
   appServerProblem?: ConnectionProblem;
   children: ReactNode;
-  closeNavigation: () => void;
+  /** Whether the phone's navigation drawer is open; absent at desktop sizes, where the sidebar decides. */
+  drawerOpen?: boolean;
   onOpenSettings?: () => void;
   onRetry: () => void;
   serverName?: string;
@@ -74,10 +77,9 @@ export function WorkbenchConnectionSurface({ appServerError, appServerProblem, c
 }) {
   const state = useComputerSwitch(switcher);
   const switching = state.pending !== undefined || state.failed !== undefined;
-  useEffect(() => {
-    if (state.pending !== undefined) closeNavigation();
-  }, [state.pending, closeNavigation]);
-  if (switching && switcher) return <ComputerSwitchPage onOpenSettings={onOpenSettings} snapshot={snapshot} state={state} switcher={switcher} />;
+  const sidebarShown = useAppSidebarShown();
+  const navigationShown = drawerOpen ?? sidebarShown;
+  if (switching && switcher && !navigationShown) return <ComputerSwitchPage onOpenSettings={onOpenSettings} snapshot={snapshot} state={state} switcher={switcher} />;
   if (!appServerError) return <>{children}</>;
   const others = switcher && snapshot ? otherPlaces(snapshot) : [];
   return (

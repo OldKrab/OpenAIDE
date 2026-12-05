@@ -146,6 +146,10 @@ describe("ChatRow", () => {
     expect(html).toContain("chat-thought-block");
     expect(html).toContain("<span>Thinking</span>");
     expect(html).toContain("Check current files first.");
+    // It opens like the Thought rows of a step list: a button over a body that slides open, not a <details>.
+    expect(html).not.toContain("<details");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('class="activity-disclosure-body "');
   });
 
   it("enables Mermaid presentation only for ordinary Agent messages", async () => {
@@ -688,14 +692,17 @@ describe("ChatRow", () => {
     expect(editHtml).toContain("edit-tool-old-line-number");
     expect(editHtml).toContain("edit-tool-new-line-number");
     expect(editHtml).not.toContain("@@ (new file) @@");
-    expect(editHtml).toContain("Created workspace/notes.md");
+    // A successful edit shows its diff and no closing sentence; the row already says what was edited.
+    expect(editHtml).not.toContain("Created workspace/notes.md");
     expect(searchHtml).toContain("activity-tool-search-detail matched");
     expect(searchHtml).toContain("<mark>beta</mark>");
     expect(executeHtml).toContain("activity-tool-execute-detail completed");
     expect(executeHtml).toContain(
       '<span class="activity-step-action">Ran</span><code class="activity-step-command">pwd</code>',
     );
-    expect(executeHtml).toContain("exit 0");
+    // A command that went well ends with its output: no "Completed" line and no exit code.
+    expect(executeHtml).not.toContain("Completed");
+    expect(executeHtml).not.toContain("exit 0");
     expect(executeHtml).not.toContain("/usr/bin/zsh -lc");
   });
 
@@ -1572,7 +1579,46 @@ describe("ChatRow", () => {
     );
 
     expect(html).toContain("No output returned.");
-    expect(html).toContain("Completed");
+    expect(html).not.toContain("Completed");
+  });
+
+  it("ends a failed command with its exit code and a successful one with its output", async () => {
+    const { ChatToolDetails } = await import("./ChatToolDetailsView");
+    const step = { kind: "tool" as const, name: "execute", input_summary: "npm test" };
+    const failed = renderToStaticMarkup(
+      <ChatToolDetails
+        details={{ locations: [], content: [], output: { stdout: "1 failing", exit_code: 2, success: false, fields: [] } }}
+        step={{ ...step, status: "error" }}
+      />,
+    );
+    const passed = renderToStaticMarkup(
+      <ChatToolDetails
+        details={{ locations: [], content: [], output: { stdout: "all passing", exit_code: 0, success: true, fields: [] } }}
+        step={{ ...step, status: "completed" }}
+      />,
+    );
+
+    expect(failed).toContain('<p class="execute-result failed"><code>exit 2</code></p>');
+    expect(passed).toContain("all passing");
+    expect(passed).not.toContain("execute-result");
+  });
+
+  it("names each searched file once above its matching lines", async () => {
+    const { ChatToolDetails } = await import("./ChatToolDetailsView");
+    const html = renderToStaticMarkup(
+      <ChatToolDetails
+        details={{
+          locations: [],
+          content: [],
+          input: input({ command: ["rg", "-n", "beta", "."], query: "beta", cwd: "/workspace" }),
+          output: { stdout: "notes.md:2:beta one\nnotes.md:5:beta two\nplan.md:1:beta three", fields: [] },
+        }}
+        step={{ kind: "tool", name: "search", status: "completed", input_summary: 'Find "beta"' }}
+      />,
+    );
+
+    expect(html.match(/class="search-tool-result"/g)).toHaveLength(2);
+    expect(html.match(/search-tool-code-line/g)).toHaveLength(3);
   });
 
   it("opens tool paths through the rendered tool path button", async () => {
@@ -1705,11 +1751,11 @@ describe("ChatRow", () => {
       { id: "remember", label: "Remember", kind: "other" },
       { id: "reject", label: "Reject", kind: "reject_once" },
     ]).message as Extract<ChatMessage["message"], { kind: "permission" }>;
-    const element = ChatPermissionCard({ permission, onRespond });
-    const buttons = findElements(element, (candidate) => candidate.type === "button");
+    const element = renderPermissionCard(<ChatPermissionCard permission={permission} onRespond={onRespond} />);
+    const buttons = hostElements(element, (candidate) => candidate.type === "button");
     expect(buttons[1].props.disabled).toBe(true);
-    buttons[0].props.onClick(permissionActionEvent());
-    buttons[2].props.onClick(permissionActionEvent());
+    act(() => buttons[0].props.onClick(permissionActionEvent()));
+    act(() => buttons[2].props.onClick(permissionActionEvent()));
     expect(onRespond).toHaveBeenNthCalledWith(1, "request_p1", "allow_once");
     expect(onRespond).toHaveBeenNthCalledWith(2, "request_p1", "reject");
 
@@ -1717,26 +1763,33 @@ describe("ChatRow", () => {
       ...permission,
       app_server_request_id: "server-request-1",
     };
-    findElements(ChatPermissionCard({ permission: appServerPermission, onRespond }), (candidate) => candidate.type === "button")[0]
-      .props.onClick(permissionActionEvent());
+    const appServerButton = hostElements(
+      renderPermissionCard(<ChatPermissionCard permission={appServerPermission} onRespond={onRespond} />),
+      (candidate) => candidate.type === "button",
+    )[0];
+    act(() => appServerButton.props.onClick(permissionActionEvent()));
     expect(onRespond).toHaveBeenLastCalledWith("server-request-1", "allow_once");
 
-    const respondingElement = ChatPermissionCard({
-      permission: permissionMessage("p1", "mkdir archive", [{ id: "allow_once", label: "Allow once", kind: "allow_once" }]).message as Extract<
-        ChatMessage["message"],
-        { kind: "permission" }
-      >,
-      response: { responding: true },
-      onRespond,
-    });
-    expect(findElements(respondingElement, (candidate) => candidate.type === "button")[0].props.disabled).toBe(true);
+    const respondingElement = renderPermissionCard(
+      <ChatPermissionCard
+        permission={permissionMessage("p1", "mkdir archive", [{ id: "allow_once", label: "Allow once", kind: "allow_once" }]).message as Extract<
+          ChatMessage["message"],
+          { kind: "permission" }
+        >}
+        response={{ responding: true }}
+        onRespond={onRespond}
+      />,
+    );
+    expect(hostElements(respondingElement, (candidate) => candidate.type === "button")[0].props.disabled).toBe(true);
 
-    const failedElement = ChatPermissionCard({
-      permission,
-      response: { responding: false, error: "Permission response failed" },
-      onRespond,
-    });
-    const error = findElement(failedElement, (candidate) => candidate.props.className === "permission-error");
+    const failedElement = renderPermissionCard(
+      <ChatPermissionCard
+        permission={permission}
+        response={{ responding: false, error: "Permission response failed" }}
+        onRespond={onRespond}
+      />,
+    );
+    const error = hostElements(failedElement, (candidate) => candidate.props.className === "permission-error")[0];
     expect(error.props.role).toBe("alert");
   });
 
@@ -1885,17 +1938,17 @@ describe("ChatRow", () => {
     const permission = permissionMessage("p1", "mkdir archive", [
       { id: "allow_once", label: "Allow once", kind: "allow_once" },
     ]).message as Extract<ChatMessage["message"], { kind: "permission" }>;
-    const element = ChatPermissionCard({ permission, onRespond });
-    const card = findElement(element, (candidate) => candidate.type === "section");
-    const action = findElement(element, (candidate) => candidate.props.className === "permission-option permission-option-allow_once");
-    const status = findElement(element, (candidate) => (
+    const element = renderPermissionCard(<ChatPermissionCard permission={permission} onRespond={onRespond} />);
+    const card = hostElements(element, (candidate) => candidate.type === "section")[0];
+    const action = hostElements(element, (candidate) => candidate.props.className === "permission-option permission-option-allow_once")[0];
+    const status = hostElements(element, (candidate) => (
       candidate.props.className === "permission-title"
-    ));
-    action.props.onClick({
+    ))[0];
+    act(() => action.props.onClick({
       currentTarget: {
         closest: () => ({ focus }),
       },
-    });
+    }));
 
     expect(card.props.tabIndex).toBe(-1);
     expect(status.props).toMatchObject({
@@ -1916,6 +1969,19 @@ function findElement(element: ReactNode, predicate: (element: ReactElement<Recor
   const matches = findElements(element, predicate);
   if (!matches[0]) throw new Error("Expected React element was not found.");
   return matches[0];
+}
+
+/** The card keeps what was answered in state, so it is rendered rather than called as a function. */
+function renderPermissionCard(card: ReactElement) {
+  let tree: ReturnType<typeof create> | undefined;
+  act(() => {
+    tree = create(card);
+  });
+  return tree!.root;
+}
+
+function hostElements(root: ReactTestInstance, predicate: (element: ReactTestInstance) => boolean) {
+  return root.findAll((candidate) => typeof candidate.type === "string" && predicate(candidate));
 }
 
 function permissionActionEvent() {

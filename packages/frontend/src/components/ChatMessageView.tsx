@@ -1,4 +1,4 @@
-import { CircleAlert, ChevronRight, FileText } from "lucide-react";
+import { Brain, CircleAlert, FileText } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import type { ActivityStep, ActivityToolDetails, AgentCommandsCatalog, AgentMessagePart, Attachment, ChatMessage, ElicitationResponse } from "@openaide/app-shell-contracts";
 import type { ToolImagePreview } from "@openaide/app-server-client";
@@ -12,7 +12,7 @@ import {
 import { storedChatImageSize, StoredChatImagePlaceholder, useStoredChatImage } from "./StoredChatImage";
 import { CompactionView } from "./CompactionView";
 import { SentClock, StoppedTurnDuration, TurnDuration, formatClockTime, settledSpanSeconds } from "./timeMarks";
-import { ChatActivityView } from "./ChatActivityView";
+import { AnimatedDisclosure, ChatActivityView } from "./ChatActivityView";
 import { MessageCopyAction } from "./chatMessageActions";
 import { ChatPermissionCard } from "./ChatPermissionCard";
 import { ReferenceHoverLayer } from "./ComposerReferenceHover";
@@ -227,14 +227,14 @@ function AgentMessageRow({
   if (body.role === "thought") {
     return (
       <>
-        <details aria-busy={streaming || undefined} className="chat-thought-block">
-          <summary>
-            <ChevronRight className="chat-thought-disclosure" size={13} aria-hidden="true" />
-            <span>Thinking</span>
-          </summary>
+        <AnimatedDisclosure
+          busy={streaming}
+          className="chat-thought-block"
+          trigger={<><Brain aria-hidden="true" className="activity-kind-icon" size={12} /><span>Thinking</span></>}
+        >
           {content}
           {text ? <MessageCopyAction text={text} /> : null}
-        </details>
+        </AnimatedDisclosure>
         {openImage ? <AttachmentImagePreviewLightbox image={openImage} onClose={onCloseImage} /> : null}
       </>
     );

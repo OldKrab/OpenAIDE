@@ -390,8 +390,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .working-status-dots span,
-  .composer-submit-pending svg {
+  .working-status-dots span {
     animation: none;
   }
 }

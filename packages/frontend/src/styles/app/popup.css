@@ -30,9 +30,11 @@
   border: 1px solid var(--oa-border);
   border-radius: var(--oa-radius-lg);
   background: var(--oa-panel);
+  /* A shadow is dark in both themes. Mixed from the text colour it turned light in the
+     dark theme and drew a pale glow round every popup; there the border carries the edge instead. */
   box-shadow:
-    0 8px 24px color-mix(in oklch, var(--oa-text) 14%, transparent),
-    0 2px 6px color-mix(in oklch, var(--oa-text) 8%, transparent);
+    0 8px 24px oklch(0 0 0 / var(--oa-popup-shadow-strength, 0.14)),
+    0 2px 6px oklch(0 0 0 / calc(var(--oa-popup-shadow-strength, 0.14) * 0.6));
   color: var(--oa-text);
   overflow: auto;
   padding: 5px;
@@ -121,6 +123,57 @@
   background: var(--oa-raised);
 }
 
+/* A thin line between groups of a menu's items. Arrow keys skip it: it is not a menu item. */
+.oa-popup-menu-separator {
+  display: block;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--oa-border-subtle);
+}
+
+/* An item that destroys something reads red, icon included, and keeps a red tint under the pointer. */
+.oa-popup-menu [role^="menuitem"].danger,
+.oa-popup-menu [role^="menuitem"].danger > svg {
+  color: var(--oa-danger);
+}
+
+.oa-popup-menu [role^="menuitem"].danger:hover:not(:disabled),
+.oa-popup-menu [role^="menuitem"].danger:focus-visible {
+  background: color-mix(in oklch, var(--oa-danger) 12%, transparent);
+}
+
+/* The Composer's popups and the sidebar menus open the same way: the surface grows out of the corner
+   that touches its button and settles in 160 ms. The corner comes from the side Floating UI chose, so
+   a menu flipped above its button still grows from the button. Closing reverses it in 130 ms (inline
+   styles from `motion="pop"` in Popup.tsx). With reduced motion it only fades. */
+.oa-popup-surface.oa-popup-pop {
+  --oa-popup-pop-y: -4px;
+  transform-origin: top center;
+  /* Only the start is held (`backwards`): a held end frame would override the inline close
+     transition in Popup.tsx, and the surface would vanish instead of shrinking back. */
+  animation: oa-popup-pop 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.oa-popup-surface.oa-popup-pop[data-placement="bottom-start"] { transform-origin: top left; }
+.oa-popup-surface.oa-popup-pop[data-placement="bottom-end"] { transform-origin: top right; }
+.oa-popup-surface.oa-popup-pop[data-placement^="top"] { --oa-popup-pop-y: 4px; transform-origin: bottom center; }
+.oa-popup-surface.oa-popup-pop[data-placement="top-start"] { transform-origin: bottom left; }
+.oa-popup-surface.oa-popup-pop[data-placement="top-end"] { transform-origin: bottom right; }
+
+@keyframes oa-popup-pop {
+  from { opacity: 0; scale: 0.96; translate: 0 var(--oa-popup-pop-y); }
+}
+
+@keyframes oa-popup-fade {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-popup-surface.oa-popup-pop {
+    animation: oa-popup-fade 120ms ease-out backwards;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .oa-popup-hover,
   .oa-popup-listbox {
@@ -135,8 +188,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .oa-popup-menu,
-  .oa-popup-panel {
+  /* A pop surface fades out as long as it fades in (Popup.tsx); a fade moves nothing. */
+  .oa-popup-menu:not(.oa-popup-pop),
+  .oa-popup-panel:not(.oa-popup-pop) {
     transition-duration: 0.01ms !important;
   }
 }

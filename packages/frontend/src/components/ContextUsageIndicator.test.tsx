@@ -1,82 +1,80 @@
 // @vitest-environment jsdom
 
-import { act, create } from "react-test-renderer";
-import { describe, expect, it } from "vitest";
-import type { ConfigOptionsCatalog } from "@openaide/app-shell-contracts";
-import { ComposerWithContextUsage } from "./ContextUsageIndicator";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConfigOptionsCatalog, TaskContextUsage } from "@openaide/app-shell-contracts";
+import { ComposerContextUsageControl, ComposerWithContextUsage } from "./ContextUsageIndicator";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  // A computer window wider than a phone.
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render(usage: TaskContextUsage, configOptions?: ConfigOptionsCatalog) {
+  await act(async () => root.render(
+    <ComposerWithContextUsage configOptions={configOptions} usage={usage}>
+      <section className="composer">
+        <div className="composer-actions"><ComposerContextUsageControl /></div>
+      </section>
+    </ComposerWithContextUsage>,
+  ));
+}
+
+const button = () => container.querySelector<HTMLButtonElement>(".composer-actions .context-usage-compact");
+
 describe("Composer context usage", () => {
-  it("keeps numbers hidden until the edge meter opens the detached details panel", () => {
-    let tree!: ReturnType<typeof create>;
-    act(() => {
-      tree = create(
-        <ComposerWithContextUsage
-          configOptions={modelOptions}
-          usage={{
-            used_tokens: 31_000,
-            capacity_tokens: 258_400,
-            cost: { amount: "0.42", currency: "USD" },
-            last_turn: {
-              total_tokens: 168_500,
-              input_tokens: 1_700,
-              output_tokens: 118,
-              reasoning_tokens: 14,
-              cached_read_tokens: 166_700,
-              cached_write_tokens: 86,
-            },
-          }}
-        >
-          <section className="composer" />
-        </ComposerWithContextUsage>,
-      );
-    });
+  it("keeps the context in one button in the Composer row and opens its details above it", async () => {
+    await render({
+      used_tokens: 31_000,
+      capacity_tokens: 258_400,
+      cost: { amount: "0.42", currency: "USD" },
+      last_turn: {
+        total_tokens: 168_500,
+        input_tokens: 1_700,
+        output_tokens: 118,
+        reasoning_tokens: 14,
+        cached_read_tokens: 166_700,
+        cached_write_tokens: 86,
+      },
+    }, modelOptions);
 
-    const meter = tree.root.findByProps({
-      "aria-label": "Context usage: 12% used. Show details",
-    });
-    expect(meter.props["aria-expanded"]).toBe(false);
-    expect(tree.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+    expect(button()?.textContent).toBe("12%");
+    expect(button()?.getAttribute("aria-label")).toBe("Context usage: 12% used. Show details");
+    expect(button()?.querySelector(".context-usage-ring-fill")?.getAttribute("stroke-dasharray")).toBe("12 100");
+    expect(button()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
 
-    act(() => meter.props.onClick());
+    await act(async () => button()!.click());
 
-    expect(meter.props["aria-expanded"]).toBe(true);
-    const panel = tree.root.findByProps({ role: "dialog" });
-    expect(panel.props["data-placement"]).toBe("anchor");
-    expect(textContent(panel)).toContain("12% used");
-    expect(textContent(panel)).toContain("GPT-5.6-Sol");
-    expect(textContent(panel)).toContain("Cache read");
-    expect(textContent(panel)).toContain("Cache write");
-    expect(textContent(panel)).toContain("Session cost");
+    expect(button()?.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.querySelector('[role="dialog"]');
+    expect(panel?.classList.contains("composer-desktop-popup")).toBe(true);
+    expect(panel?.textContent).toContain("12% used");
+    expect(panel?.textContent).toContain("GPT-5.6-Sol");
+    expect(panel?.textContent).toContain("Cache read");
+    expect(panel?.textContent).toContain("Cache write");
+    expect(panel?.textContent).toContain("Session cost");
   });
 
-  it("keeps details closed on hover and anchors the tooltip to the filled percentage", () => {
-    let tree!: ReturnType<typeof create>;
-    act(() => {
-      tree = create(
-        <ComposerWithContextUsage
-          usage={{
-            used_tokens: 50_000,
-            capacity_tokens: 100_000,
-          }}
-        >
-          <section className="composer" />
-        </ComposerWithContextUsage>,
-      );
-    });
-
-    const meter = tree.root.findByProps({
-      "aria-label": "Context usage: 50% used. Show details",
-    });
-    expect(meter.props.onPointerEnter).toBeUndefined();
-    expect(meter.props.onPointerMove).toBeUndefined();
-
-    expect(tree.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
-    const tooltip = tree.root.findByProps({ role: "tooltip" });
-    expect(tooltip.props.style).toMatchObject({
-      "--context-usage-percent": "50%",
-    });
+  it("draws nothing while the context capacity is unknown", async () => {
+    await render({ used_tokens: 3_000, capacity_tokens: 0 });
+    expect(button()).toBeNull();
   });
 });
 
@@ -92,10 +90,3 @@ const modelOptions: ConfigOptionsCatalog = {
     values: [{ id: "gpt-5.6-sol", label: "GPT-5.6-Sol" }],
   }],
 };
-
-function textContent(node: ReturnType<ReturnType<typeof create>["root"]["findByProps"]>) {
-  return node.findAll(() => true)
-    .flatMap((child) => child.children)
-    .filter((child): child is string => typeof child === "string")
-    .join("");
-}

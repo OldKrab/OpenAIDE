@@ -1,9 +1,13 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, CheckCheck, CircleAlert, CircleX, Folder, LoaderCircle, ShieldCheck, ShieldX, X } from "lucide-react";
 import type { ActivityStep, ActivityToolDetails, NormalizedMessage, PermissionOption, PermissionOptionKind } from "@openaide/app-shell-contracts";
 import type { ToolImagePreview } from "@openaide/app-server-client";
 import { toolKindClass } from "../state/toolDetailsViewModel";
 import { ActivityStepRow } from "./ChatActivityView";
 import { toolKindIcon } from "./chatToolIcons";
+import { PhonePermissionAsk } from "./PhonePermissionAsk";
+import { foldPermissionCard } from "./permissionFold";
+import { usePhone } from "./usePhone";
 import { RequestWait } from "./timeMarks";
 
 type ToolStep = Extract<ActivityStep, { kind: "tool" }>;
@@ -42,6 +46,21 @@ export function ChatPermissionCard({
   const showFacts = Boolean(permission.scope || permission.risk);
   const showBody = !terminal || Boolean(display.description || showCommand || showFacts || response?.error);
 
+  const phone = usePhone();
+
+  // The answered card leaves by folding; one that is only scrolled out of the list does not.
+  const cardRef = useRef<HTMLElement>(null);
+  const answerRef = useRef<PermissionOption | undefined>(undefined);
+  const [answer, setAnswer] = useState<PermissionOption>();
+  useEffect(() => {
+    if (!response?.error) return;
+    answerRef.current = undefined;
+    setAnswer(undefined);
+  }, [response?.error]);
+  useLayoutEffect(() => () => {
+    if (answerRef.current && cardRef.current) foldPermissionCard(cardRef.current, permissionDecisionForOption(answerRef.current) === "approved");
+  }, []);
+
   const respond = (option: PermissionOption, action?: HTMLButtonElement) => {
     if (responding || terminal) return;
     const decision = permissionDecisionForOption(option);
@@ -49,6 +68,8 @@ export function ChatPermissionCard({
     // The action row disappears after resolution. Keep focus on the stable card
     // without letting native focus restoration move the Chat viewport.
     action?.closest<HTMLElement>(".permission-card")?.focus({ preventScroll: true });
+    answerRef.current = option;
+    setAnswer(option);
     onRespond(
       permission.app_server_request_id ?? permission.request_id,
       option.id,
@@ -59,8 +80,23 @@ export function ChatPermissionCard({
     <section
       className={`permission-card tool-${toolKindClass(permission.tool_call.kind ?? "other")} ${terminal ? "resolved" : "pending"}`}
       aria-label="Permission request"
+      ref={cardRef}
       tabIndex={-1}
     >
+      {phone && !terminal ? (
+        <PhonePermissionAsk
+          answer={answer}
+          canAnswer={(option) => permissionDecisionForOption(option) !== undefined}
+          onAnswer={respond}
+          onSubscribeToolDetail={onSubscribeToolDetail}
+          permission={permission}
+          queued={queued}
+          relatedTool={relatedTool}
+          response={response}
+          taskId={taskId}
+          toolDetails={toolDetails}
+        />
+      ) : <>
       <header className="permission-head">
         <span className="permission-icon" aria-hidden="true">
           {terminal ? toolKindIcon(permission.tool_call.kind, 14) : <ShieldCheck size={14} />}
@@ -136,12 +172,13 @@ export function ChatPermissionCard({
                   <button
                     key={option.id}
                     className={`permission-option permission-option-${option.kind ?? "other"}`}
+                    data-sending={(responding && answer?.id === option.id) || undefined}
                     disabled={responding || !permissionDecisionForOption(option)}
                     onClick={(event) => respond(option, event.currentTarget)}
                     type="button"
                   >
                     <span className="permission-option-icon" aria-hidden="true">
-                      {permissionOptionIcon(option.kind)}
+                      {responding && answer?.id === option.id ? <LoaderCircle size={14} /> : permissionOptionIcon(option.kind)}
                     </span>
                     <strong><PermissionOptionLabel label={option.label} /></strong>
                   </button>
@@ -152,6 +189,7 @@ export function ChatPermissionCard({
           {response?.error ? <p className="permission-error" role="alert">{response.error}</p> : null}
         </div>
       ) : null}
+      </>}
     </section>
   );
 }

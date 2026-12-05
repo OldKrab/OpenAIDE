@@ -12,7 +12,10 @@ describe("Composer view behavior", () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("renders removable attachments and closes open menus on Escape", () => {
     const onRemoveAttachment = vi.fn();
@@ -86,6 +89,7 @@ describe("Composer view behavior", () => {
   });
 
   it("applies a configuration choice after pointer down inside its menu", () => {
+    vi.useFakeTimers();
     const listeners = new Map<string, (event: Event) => void>();
     vi.stubGlobal("document", {
       addEventListener: vi.fn((type: string, listener: (event: Event) => void) => listeners.set(type, listener)),
@@ -102,8 +106,14 @@ describe("Composer view behavior", () => {
     } as unknown as Event));
 
     expect(menusByLabel(renderer.root, "Reasoning")).toHaveLength(1);
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    click(optionValue(renderer.root, "High"));
     expect(onSelectConfigOption).toHaveBeenCalledWith("reasoning", { type: "id", value: "high" });
+
+    // The menu lets the pick land, then closes.
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(menusByLabel(renderer.root, "Reasoning")).toHaveLength(0);
   });
 
   it("shows feedback after revealing an attachment", async () => {
@@ -416,7 +426,8 @@ describe("Composer view behavior", () => {
 
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(text(renderer.root)).toContain("Sends after upload");
+    expect(buttonByLabel(renderer.root, "Cancel sending after upload").props.title)
+      .toBe("Sends when the upload finishes. Click to cancel.");
 
     // App Server adds the uploaded Image to the draft before the upload settles.
     act(() => renderer.update(composerElement({
@@ -787,18 +798,18 @@ describe("Composer view behavior", () => {
     expect(text(reasoningMenu)).toContain("Reasoning");
     expect(text(reasoningMenu)).toContain("Reasoning effort.");
     expect(text(reasoningMenu)).toContain("Higher accuracy.");
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    click(optionValue(renderer.root, "High"));
     expect(onSelectConfigOption).toHaveBeenCalledWith("reasoning", { type: "id", value: "high" });
     const pendingControl = renderer.root.findByProps({
       "aria-label": "Balanced → High, updating Agent option",
     });
-    expect(text(pendingControl)).toBe("Balanced → High");
+    // The old value rolls out (hidden from screen readers) while the change rolls in.
+    expect(text(pendingControl.findByProps({ className: "rolling-text-now" }))).toBe("Balanced → High");
     expect(pendingControl.props["aria-busy"]).toBe(true);
 
     click(buttonByText(renderer.root, "Worktree"));
-    const worktreeButton = menuButtonByStrongLabel(renderer.root, "Worktree");
-    expect(worktreeButton.props["aria-checked"]).toBe(true);
-    click(menuButtonByStrongLabel(renderer.root, "Docker"));
+    expect(optionValue(renderer.root, "Worktree").props["aria-checked"]).toBe(true);
+    click(optionValue(renderer.root, "Docker"));
     expect(onSelectIsolation).toHaveBeenCalledWith("docker");
   });
 
@@ -829,14 +840,17 @@ describe("Composer view behavior", () => {
     });
 
     click(buttonByText(renderer.root, "GPT-5.6 · Balanced"));
-    expect(text(menuByLabel(renderer.root, "Options"))).toContain("Current: Balanced");
-
-    click(menuButtonByStrongLabel(renderer.root, "Reasoning"));
-    expect(text(menuByLabel(renderer.root, "Reasoning"))).toContain("Higher accuracy.");
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    const panel = menuByLabel(renderer.root, "Options");
+    // A model with one value reads as a fact. Reasoning's values carry descriptions, so they open as a
+    // list that shows each one before it is picked.
+    expect(text(panel)).toContain("ModelGPT-5.6");
+    click(optionSummary(panel, "Reasoning"));
+    expect(text(panel)).toContain("Higher accuracy.");
+    expect(optionValue(panel, "Balanced").props["aria-checked"]).toBe(true);
+    click(optionValue(panel, "High"));
 
     expect(onSelectConfigOption).toHaveBeenCalledWith("reasoning", { type: "id", value: "high" });
-    expect(text(menuByLabel(renderer.root, "Options"))).toContain("Reasoning");
+    expect(menusByLabel(renderer.root, "Options")).toHaveLength(1);
   });
 
   it("names the fully grouped trigger after the model and reasoning in use", () => {
@@ -870,7 +884,7 @@ describe("Composer view behavior", () => {
     expect(trigger(configOptions())).toBe("Options · 1");
   });
 
-  it("closes a grouped option submenu when Options is pressed again", () => {
+  it("closes the grouped options when Options is pressed again", () => {
     vi.stubGlobal("ResizeObserver", class {
       disconnect() {}
       observe() {}
@@ -894,12 +908,10 @@ describe("Composer view behavior", () => {
     });
 
     click(buttonByText(renderer.root, "GPT-5.6 · Balanced"));
-    click(menuButtonByStrongLabel(renderer.root, "Reasoning"));
-    expect(menuByLabel(renderer.root, "Reasoning")).toBeTruthy();
+    expect(menusByLabel(renderer.root, "Options")).toHaveLength(1);
 
     click(buttonByText(renderer.root, "GPT-5.6 · Balanced"));
 
-    expect(menusByLabel(renderer.root, "Reasoning")).toHaveLength(0);
     expect(menusByLabel(renderer.root, "Options")).toHaveLength(0);
   });
 
@@ -917,9 +929,12 @@ describe("Composer view behavior", () => {
     const compactAnchor = renderer.root.findByProps({ className: "composer-option-anchor composer-overflow-options-anchor" });
 
     click(compactAnchor.findByType("button"));
+    // A locked list still opens, so its values stay readable.
+    click(optionSummary(renderer.root, "Reasoning"));
 
-    expect(menuButtonByStrongLabel(renderer.root, "Reasoning").props.disabled).toBe(true);
-    expect(menuButtonByStrongLabel(renderer.root, "Isolation").props.disabled).toBe(false);
+    expect(optionValue(renderer.root, "High").props["aria-disabled"]).toBe(true);
+    click(optionSummary(renderer.root, "Isolation"));
+    expect(optionValue(renderer.root, "Docker").props["aria-disabled"]).toBeUndefined();
   });
 
   it("disables More when every grouped control is locked", () => {
@@ -935,7 +950,9 @@ describe("Composer view behavior", () => {
     });
     const compactAnchor = renderer.root.findByProps({ className: "composer-option-anchor composer-overflow-options-anchor" });
 
-    expect(compactAnchor.findByType("span").props.className).toContain("locked");
+    const trigger = compactAnchor.findByType("button");
+    expect(trigger.props.className).toContain("locked");
+    expect(trigger.props["aria-disabled"]).toBe(true);
   });
 
   it("keeps option controls stable while explaining a slow Agent change", () => {
@@ -1106,7 +1123,7 @@ describe("Composer view behavior", () => {
     const renderer = renderComposer({ configOptions: catalog });
 
     click(configControlButtonsByText(renderer.root, "Balanced")[0]);
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    click(optionValue(renderer.root, "High"));
     expect(renderer.root.findAllByProps({ "aria-label": "Balanced → High, updating Agent option" })).toHaveLength(1);
 
     act(() => {
@@ -1155,7 +1172,7 @@ describe("Composer view behavior", () => {
     const renderer = renderComposer({ configOptions: catalog });
 
     click(configControlButtonsByText(renderer.root, "Balanced")[0]);
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    click(optionValue(renderer.root, "High"));
 
     act(() => {
       renderer.update(composerElement({ configOptions: catalog, error: "Unable to update Agent option." }));
@@ -1203,7 +1220,9 @@ describe("Composer view behavior", () => {
 
     click(buttonByText(renderer.root, "Options · 1"));
     const overflow = menuByLabel(renderer.root, "Options");
-    const control = buttonByLabel(overflow, "Brave mode: Off");
+    const control = overflow.find((node) => node.type === "button" && node.props.role === "menuitemcheckbox");
+    expect(control.props["aria-checked"]).toBe(false);
+    expect(text(control)).toContain("Brave mode");
     click(control);
 
     expect(onSelectConfigOption).toHaveBeenCalledWith(
@@ -1213,7 +1232,7 @@ describe("Composer view behavior", () => {
     expect(menuByLabel(renderer.root, "Options")).toBeTruthy();
   });
 
-  it("keeps grouped configuration rows iconless and the boolean indicator beside its label", () => {
+  it("keeps grouped configuration rows iconless with the switch after its label", () => {
     vi.stubGlobal("ResizeObserver", class {
       disconnect() {}
       observe() {}
@@ -1229,20 +1248,16 @@ describe("Composer view behavior", () => {
 
     click(buttonByText(renderer.root, "Options · 2"));
     const overflow = menuByLabel(renderer.root, "Options");
-    const reasoning = menuButtonByStrongLabel(overflow, "Reasoning");
-    const boolean = buttonByLabel(overflow, "Brave mode: Off");
-    const booleanCopy = boolean.findByProps({ className: "composer-boolean-copy" });
+    const rows = overflow.findAll((node) => String(node.props.className ?? "").split(/\s+/).includes("composer-option-row"));
+    const boolean = overflow.find((node) => node.type === "button" && node.props.role === "menuitemcheckbox");
 
-    expect(reasoning.findAll((node) =>
+    expect(rows).toHaveLength(2);
+    expect(overflow.findAll((node) =>
       node.type === "svg" && String(node.props.className).includes("lucide-brain"),
     )).toHaveLength(0);
-    expect(booleanCopy.findAllByProps({ className: "composer-boolean-indicator" })).toHaveLength(1);
-
-    click(reasoning);
-    const high = menuButtonByStrongLabel(renderer.root, "High");
-    expect(high.findAll((node) =>
-      node.type === "svg" && String(node.props.className).includes("lucide-brain"),
-    )).toHaveLength(0);
+    const order = boolean.findAll((node) => typeof node.type === "string").map((node) => String(node.props.className ?? ""));
+    expect(order.indexOf("composer-option-label")).toBeGreaterThan(0);
+    expect(order.indexOf("composer-option-label")).toBeLessThan(order.indexOf("composer-switch"));
   });
 
   it("marks More as pending when the changing boolean is grouped", () => {
@@ -1458,7 +1473,7 @@ describe("Composer view behavior", () => {
 
     click(configControlButtonsByText(renderer.root, "Balanced")[0]);
     expect(text(menuByLabel(renderer.root, "Reasoning"))).toContain("Higher accuracy.");
-    click(menuButtonByStrongLabel(renderer.root, "High"));
+    click(optionValue(renderer.root, "High"));
     expect(onSelectConfigOption).toHaveBeenCalledWith("reasoning", { type: "id", value: "high" });
   });
 
@@ -1480,7 +1495,7 @@ describe("Composer view behavior", () => {
     expect(menusByLabel(renderer.root, "Reasoning")).toHaveLength(0);
   });
 
-  it("preserves locked controls while showing stop instead of send", () => {
+  it("keeps locked controls and shows Stop beside an empty Send while the Agent works", () => {
     const onSubmit = vi.fn();
     const onCancel = vi.fn();
     const lockedRenderer = renderComposer({
@@ -1495,7 +1510,7 @@ describe("Composer view behavior", () => {
       node.props.className.split(/\s+/).includes("composer-pill") &&
       node.props.className.split(/\s+/).includes("locked"),
     )).toHaveLength(3);
-    expect(buttonsByLabel(lockedRenderer.root, "Send message")).toHaveLength(0);
+    expect(buttonByLabel(lockedRenderer.root, "Send message").props.disabled).toBe(true);
     expect(buttonsByLabel(lockedRenderer.root, "Stop task")).toHaveLength(1);
     click(buttonByLabel(lockedRenderer.root, "Stop task"));
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -1505,17 +1520,17 @@ describe("Composer view behavior", () => {
     expect(sendButton.props.disabled).toBe(true);
   });
 
-  it("switches an active task from stop to send when the composer has a draft", () => {
+  it("keeps Stop in place while a follow-up is typed, and fills Send", () => {
     const onSubmit = vi.fn();
     const onCancel = vi.fn();
     const renderer = renderComposer({ onCancel, onSubmit });
 
     expect(buttonsByLabel(renderer.root, "Stop task")).toHaveLength(1);
-    expect(buttonsByLabel(renderer.root, "Send message")).toHaveLength(0);
+    expect(buttonByLabel(renderer.root, "Send message").props.disabled).toBe(true);
 
     inputText(textarea(renderer.root), "steer the current work");
 
-    expect(buttonsByLabel(renderer.root, "Stop task")).toHaveLength(0);
+    expect(buttonsByLabel(renderer.root, "Stop task")).toHaveLength(1);
     const sendButton = buttonByLabel(renderer.root, "Send message");
     expect(sendButton.props.disabled).toBe(false);
 
@@ -1531,7 +1546,7 @@ describe("Composer view behavior", () => {
 
     inputText(textarea(renderer.root), "Draft for later");
 
-    expect(buttonsByLabel(renderer.root, "Send message")).toHaveLength(0);
+    expect(buttonByLabel(renderer.root, "Send message").props.disabled).toBe(true);
     const stopButton = buttonByLabel(renderer.root, "Stop task");
     click(stopButton);
     expect(onCancel).toHaveBeenCalledOnce();
@@ -1553,14 +1568,19 @@ describe("Composer view behavior", () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it("hides Add to queue beside Stop when the composer is empty", () => {
+  it("hides the ways to send other than now while the composer is empty", () => {
     const renderer = renderComposer({
       onAddToQueue: vi.fn(),
       onCancel: vi.fn(),
+      onSchedule: vi.fn(),
     });
 
     expect(buttonsByLabel(renderer.root, "Stop task")).toHaveLength(1);
-    expect(buttonsByLabel(renderer.root, "Add to queue")).toHaveLength(0);
+    expect(buttonsByLabel(renderer.root, "Add to queue or send later")).toHaveLength(0);
+
+    inputText(textarea(renderer.root), "next step");
+
+    expect(buttonsByLabel(renderer.root, "Add to queue or send later")).toHaveLength(1);
   });
 
   it("submits from the textarea shortcut only when submit is enabled", () => {
@@ -1590,9 +1610,9 @@ describe("Composer view behavior", () => {
     const onSubmit = vi.fn();
     const preventDefault = vi.fn();
     const renderer = renderComposer({ onAddToQueue, onSubmit, prompt: "queue this" });
-    const queueButton = buttonByLabel(renderer.root, "Add to queue");
+    click(buttonByLabel(renderer.root, "Add to queue or send later"));
+    const queueButton = menuButtonByStrongLabel(renderer.root, "Add to queue");
 
-    expect(queueButton.props.title).toBe("Add to queue (Ctrl/Cmd+Shift+Enter)");
     expect(queueButton.props["aria-keyshortcuts"]).toBe("Control+Shift+Enter Meta+Shift+Enter");
 
     keyDown(textarea(renderer.root), {
@@ -2310,6 +2330,7 @@ function composerElement(overrides: Partial<ComposerTestProps> = {}) {
       loadComposerHistory={overrides.loadComposerHistory}
       onCancel={overrides.onCancel}
       onAddToQueue={overrides.onAddToQueue}
+      onSchedule={overrides.onSchedule}
       onChange={overrides.onChange ?? vi.fn()}
       onDismissError={overrides.onDismissError}
       onUnsupportedImageAttachment={overrides.onUnsupportedImagePaste ?? vi.fn()}
@@ -2348,6 +2369,7 @@ type ComposerTestProps = {
   loadComposerHistory: () => Promise<string[]>;
   onCancel: () => void;
   onAddToQueue: () => void;
+  onSchedule: (notBefore: string) => void;
   onChange: (prompt: string) => void;
   onDismissError: () => void;
   onUnsupportedImagePaste: (message?: string) => void;
@@ -2520,6 +2542,24 @@ function configControlButtonsByText(root: ReactTestInstance, label: string) {
       && String(candidate.props.className ?? "").includes("composer-config-control")
       && text(candidate).includes(label),
   );
+}
+
+/** A value in an option's menu or panel (a segment or a list row), found by its label. */
+function optionValue(root: ReactTestInstance, label: string) {
+  return root.findAll((candidate) =>
+    candidate.type === "button"
+      && candidate.props.role === "menuitemradio"
+      && candidate.findAll((child) => child.children.length === 1 && child.children[0] === label).length > 0,
+  )[0] ?? missing(label);
+}
+
+/** The row of a list option in the panel, which opens onto its values. */
+function optionSummary(root: ReactTestInstance, label: string) {
+  return root.findAll((candidate) =>
+    candidate.type === "button"
+      && String(candidate.props.className ?? "").split(/\s+/).includes("composer-option-summary")
+      && text(candidate).startsWith(label),
+  )[0] ?? missing(label);
 }
 
 function menuButtonByStrongLabel(root: ReactTestInstance, label: string) {

@@ -422,6 +422,10 @@ describe("TaskView timeline presentation", () => {
     act(() => {
       vi.advanceTimersByTime(2_000);
     });
+    // The notice ends here, and its words roll out of the status line before they leave the page.
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
     expect(JSON.stringify(tree.toJSON())).not.toContain("History updated");
 
     act(() => {

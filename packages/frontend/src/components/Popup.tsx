@@ -14,6 +14,7 @@ import {
   useRole,
   useTransitionStyles,
   type Placement,
+  type UseTransitionStylesProps,
 } from "@floating-ui/react";
 import {
   useEffect,
@@ -27,6 +28,8 @@ import {
   type RefObject,
 } from "react";
 import { useBackNavigation } from "./useBackNavigation";
+
+export type PopupMotion = "pop" | "shrink-out";
 
 export type PopupTriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   "data-oa-popup-trigger"?: true;
@@ -43,6 +46,15 @@ type AnchoredPopupProps = {
   onOpenChange: (open: boolean) => void;
   open: boolean;
   placement?: Placement;
+  /**
+   * `pop` is the shared motion of the desktop menus and Composer popups: the surface grows out
+   * of the corner touching its opener (`.oa-popup-pop` in CSS, which reads `data-placement`) and
+   * leaves the same way, shrinking back toward it while it fades, a little faster than it came.
+   * `shrink-out` is only that exit, without the translation, for a surface whose own CSS sets its
+   * opening and transform origin (the phone Composer's send options). Without either the surface
+   * fades in and out almost at once.
+   */
+  motion?: PopupMotion;
   trigger: (props: PopupTriggerProps) => ReactNode;
 };
 
@@ -325,6 +337,7 @@ function BrowserAnchoredPopup({
   children,
   className,
   label,
+  motion,
   onOpenChange,
   open,
   placement = "bottom-end",
@@ -332,7 +345,7 @@ function BrowserAnchoredPopup({
   trigger,
 }: AnchoredPopupProps & { surfaceRole: "dialog" | "menu" }) {
   const floatingId = useId();
-  const { context, floatingStyles, refs } = useFloating({
+  const { context, floatingStyles, placement: resolvedPlacement, refs } = useFloating({
     middleware: [
       offset(4),
       // Preserve the trigger's alignment while changing sides; shift only the
@@ -367,6 +380,11 @@ function BrowserAnchoredPopup({
   const click = useClick(context);
   const dismiss = useDismiss(context, {
     outsidePress: (event) => {
+      // Floating UI asks before it checks the target, so a press on this popup's own trigger
+      // arrives here too. Leave it alone: its click must reach the trigger, which then closes
+      // the popup. Swallowing it left the popup open on every second tap of its button.
+      const trigger = refs.domReference.current;
+      if (trigger && event.target instanceof Node && trigger.contains(event.target)) return false;
       swallowTouchDismissClick(event);
       return true;
     },
@@ -374,12 +392,7 @@ function BrowserAnchoredPopup({
   });
   const role = useRole(context, { role: surfaceRole });
   const { getFloatingProps, getReferenceProps } = useInteractions([click, dismiss, role]);
-  const transition = useTransitionStyles(context, {
-    close: { opacity: 0 },
-    duration: { close: 45, open: 45 },
-    initial: { opacity: 0 },
-    open: { opacity: 1 },
-  });
+  const transition = useTransitionStyles(context, popupTransition(motion, prefersReducedMotion()));
   const referenceProps = {
     ...getReferenceProps({
     "aria-controls": open ? floatingId : undefined,
@@ -391,16 +404,14 @@ function BrowserAnchoredPopup({
     <div
       {...getFloatingProps({
         "aria-label": label,
-        className: [
-          "oa-popup-surface",
-          surfaceRole === "menu" ? "oa-popup-menu" : "oa-popup-panel",
-          className,
-        ].filter(Boolean).join(" "),
+        className: surfaceClassName(surfaceRole, className, motion),
         id: floatingId,
         ref: refs.setFloating,
         style: { ...floatingStyles, ...transition.styles },
       })}
       aria-labelledby={undefined}
+      // The side Floating UI settled on after flipping, so CSS can grow the surface out of its opener.
+      data-placement={resolvedPlacement}
       onKeyDown={surfaceRole === "menu" ? moveMenuFocus : undefined}
     >
       {children}
@@ -427,6 +438,7 @@ function FallbackAnchoredPopup({
   children,
   className,
   label,
+  motion,
   onOpenChange,
   open,
   surfaceRole,
@@ -465,11 +477,7 @@ function FallbackAnchoredPopup({
       {open ? (
         <div
           aria-label={label}
-          className={[
-            "oa-popup-surface",
-            surfaceRole === "menu" ? "oa-popup-menu" : "oa-popup-panel",
-            className,
-          ].filter(Boolean).join(" ")}
+          className={surfaceClassName(surfaceRole, className, motion)}
           id={floatingId}
           role={surfaceRole}
         >
@@ -502,4 +510,48 @@ function moveMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
   const direction = event.key === "ArrowDown" ? 1 : -1;
   const fallbackIndex = direction === 1 ? -1 : 0;
   items[(currentIndex === -1 ? fallbackIndex : currentIndex + direction + items.length) % items.length].focus();
+}
+
+/** Shorter than the 160 ms pop opening: a closing surface should not hold up what comes next. */
+const SHRINK_CLOSE_MS = 130;
+/** Reduced motion fades a pop surface out as long as popup.css fades it in. */
+const POP_REDUCED_CLOSE_MS = 120;
+const QUICK_FADE_MS = 45;
+
+/** Inline enter and exit styles; the pop opening itself is the CSS animation `oa-popup-pop`. */
+function popupTransition(motion: PopupMotion | undefined, reducedMotion: boolean): UseTransitionStylesProps {
+  const fade = { initial: { opacity: 0 }, open: { opacity: 1 } };
+  if (motion === "pop") {
+    return reducedMotion
+      ? { ...fade, close: { opacity: 0 }, duration: { close: POP_REDUCED_CLOSE_MS, open: QUICK_FADE_MS } }
+      : {
+        ...fade,
+        // The pop opening reversed: back toward the opener along `--oa-popup-pop-y`. A plain
+        // ease-out keeps the fade visible; the opening's steeper curve hid it within ~40 ms.
+        close: { opacity: 0, scale: "0.96", translate: "0 var(--oa-popup-pop-y)" },
+        common: { transitionTimingFunction: "ease-out" },
+        duration: { close: SHRINK_CLOSE_MS, open: QUICK_FADE_MS },
+      };
+  }
+  if (motion === "shrink-out") {
+    return {
+      ...fade,
+      close: reducedMotion ? { opacity: 0 } : { opacity: 0, scale: "0.96" },
+      duration: { close: SHRINK_CLOSE_MS, open: QUICK_FADE_MS },
+    };
+  }
+  return { ...fade, close: { opacity: 0 }, duration: { close: QUICK_FADE_MS, open: QUICK_FADE_MS } };
+}
+
+function surfaceClassName(surfaceRole: "dialog" | "menu", className: string | undefined, motion: PopupMotion | undefined) {
+  return [
+    "oa-popup-surface",
+    surfaceRole === "menu" ? "oa-popup-menu" : "oa-popup-panel",
+    motion === "pop" ? "oa-popup-pop" : undefined,
+    className,
+  ].filter(Boolean).join(" ");
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }

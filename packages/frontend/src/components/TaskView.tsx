@@ -703,6 +703,7 @@ export function TaskView({
               configOptions={taskConfigOptions}
               commandCatalog={snapshot.agent_commands}
               error={taskInput.error ?? taskInput.configError?.message ?? taskConfigOptions?.error}
+              optionError={taskInput.configError?.message}
               fileBrowser={fileBrowser}
               imageAttachmentsAllowed={imageAttachmentsAllowed}
               historyScopeKey={`task:${snapshot.task.task_id}`}

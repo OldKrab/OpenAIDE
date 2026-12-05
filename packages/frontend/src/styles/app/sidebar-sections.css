@@ -278,9 +278,21 @@ body[data-shell="web"] .task-list {
 
 .project-task-group-actions { position: relative; }
 .project-task-group-actions > button { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: var(--oa-radius-sm); background: transparent; color: var(--oa-muted); }
+/* Tinted from the text colour, not the raised token: in the dark theme the raised grey equals the
+   desktop sidebar's own colour, so the button did not look pressed while its menu was open. */
 .project-task-group-actions > button:hover,
-.project-task-group-actions > button[aria-expanded="true"] { background: var(--oa-raised); color: var(--oa-text); }
+.project-task-group-actions > button[aria-expanded="true"] { background: color-mix(in oklch, var(--oa-text) 10%, transparent); color: var(--oa-text); }
 .project-task-group-menu { min-width: 164px; }
+/* The sidebar menus' rows answer the mouse like the Composer popup's rows: rounder, with a faint tint
+   from the text colour instead of the raised grey. Remove keeps its own red tint. */
+.oa-popup-menu:is(.project-task-group-menu, .task-row-menu) [role^="menuitem"] { border-radius: 6px; }
+.oa-popup-menu:is(.project-task-group-menu, .task-row-menu) [role^="menuitem"]:not(.danger):is(:hover:not(:disabled), :focus-visible) {
+  background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+}
+/* A finger needs taller rows; the task row menu uses the same size. */
+@media (max-width: 760px) {
+  .oa-popup-menu.project-task-group-menu [role^="menuitem"] { min-height: 42px; }
+}
 
 .project-task-group-environment {
   display: grid;

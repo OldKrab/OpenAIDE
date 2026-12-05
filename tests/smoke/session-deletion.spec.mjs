@@ -67,6 +67,8 @@ test("narrow navigation requires the extra active-work confirmation", async ({ p
   await send(page, "smoke:hold");
   await expect(page.getByText("Waiting for steering", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open task navigation", exact: true }).click();
+  // A touch on a drawer that is still sliding in catches the drawer instead of pressing the row.
+  await page.waitForFunction(() => document.querySelector(".web-workbench-shell .sidebar")?.getAnimations().length === 0);
   await longPressMenu(page, "smoke:hold");
   await page.getByRole("menuitem", { name: "Delete session…" }).click();
   const ordinary = page.getByRole("dialog", { name: "Delete session?" });
@@ -90,7 +92,8 @@ async function prepare(page) {
     await agent.click();
     await page.getByRole("menu", { name: "Agent" }).getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click();
   }
-  await expect(page.getByRole("button", { name: "Balanced", exact: true })).toBeEnabled();
+  // A phone keeps every option behind one chip that counts them.
+  await expect(page.getByRole("button", { name: /^(Balanced|Options · 1)$/ })).toBeEnabled();
 }
 async function send(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);

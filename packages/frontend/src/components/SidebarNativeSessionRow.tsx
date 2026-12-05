@@ -158,7 +158,9 @@ export function SidebarNativeSessionRow({
       data-archived-native-session={archived || undefined}
       data-menu-open={menuOpen || undefined}
       {...longPress}
-      onPointerEnter={() => rowRef.current && preview?.enter(previewContent(), rowRef.current)}
+      // The menu is a portal but belongs to this row, so a pointer reaching it across the gap below
+      // the row enters the row again: an open menu owns the row and no preview may start.
+      onPointerEnter={() => !menuOpen && rowRef.current && preview?.enter(previewContent(), rowRef.current)}
       onPointerLeave={(event) => preview?.leave(event.relatedTarget)}
       ref={rowRef}
       role="listitem"
@@ -195,7 +197,7 @@ export function SidebarNativeSessionRow({
           aria-label={`Open ${title}`}
           className="task-open"
           disabled={adopting || lifecyclePending}
-          onFocus={() => rowRef.current && preview?.enter(previewContent(), rowRef.current, true)}
+          onFocus={() => !menuOpen && rowRef.current && preview?.enter(previewContent(), rowRef.current, true)}
           onClick={openSession}
           type="button"
         >
@@ -208,6 +210,7 @@ export function SidebarNativeSessionRow({
             <PopupMenu
               anchorRef={rowRef}
               className="task-row-menu"
+              motion="pop"
               label={`Task actions for ${title}`}
               onBack={archiveOlder.state.kind !== "idle" ? archiveOlder.reset : detailsOpen ? () => setDetailsOpen(false) : undefined}
               onOpenChange={changeMenuOpen}
@@ -263,7 +266,7 @@ export function SidebarNativeSessionRow({
                 ) : null}
                 {archived ? <button onClick={() => { closeMenu(); onRestoreNativeSession(session); }} type="button" role="menuitem"><RotateCcw size={13} />Restore task</button> : <button onClick={archiveSession} type="button" role="menuitem"><Archive size={13} />Archive task</button>}
                 {!archived && onArchiveOlderNativeSessions ? <>
-                  <span className="task-row-menu-separator" role="separator" />
+                  <span className="oa-popup-menu-separator" role="separator" />
                   <button
                     onClick={() => {
                       setDetailsOpen(false);
@@ -274,7 +277,7 @@ export function SidebarNativeSessionRow({
                     role="menuitem"
                   ><ListFilter size={13} />Archive older tasks…</button>
                 </> : null}
-{onDeleteSession ? <button className="task-row-delete-action" onClick={() => { setMenuOpen(false); preview?.dismiss(); lifecycle.delete(); }} type="button" role="menuitem"><Trash2 size={13} />Delete session…</button> : null}
+{onDeleteSession ? <button className="danger" onClick={() => { setMenuOpen(false); preview?.dismiss(); lifecycle.delete(); }} type="button" role="menuitem"><Trash2 size={13} />Delete session…</button> : null}
               </>}
             </PopupMenu>
           </span>}

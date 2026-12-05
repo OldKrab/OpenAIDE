@@ -5,11 +5,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentAccountLimits } from "@openaide/app-server-client";
-import { ComposerWithContextUsage } from "./ContextUsageIndicator";
+import type { TaskContextUsage } from "@openaide/app-shell-contracts";
+import { ComposerContextUsageControl, ComposerWithContextUsage } from "./ContextUsageIndicator";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOON = Date.parse("2026-10-09T12:00:00");
+const CONTEXT: TaskContextUsage = { used_tokens: 40_000, capacity_tokens: 100_000 };
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -18,6 +20,7 @@ let media: EventTarget & { matches: boolean };
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOON);
+  // A computer window wider than a phone unless a test narrows it.
   media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("matchMedia", () => media);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -29,6 +32,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  delete document.body.dataset.shell;
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -44,44 +48,72 @@ function limits(fiveHour: number, overrides: Partial<AgentAccountLimits["windows
   };
 }
 
-async function render(accountLimits?: AgentAccountLimits) {
+async function render(accountLimits?: AgentAccountLimits, usage: TaskContextUsage | null = CONTEXT) {
   await act(async () => root.render(
-    <ComposerWithContextUsage accountLimits={accountLimits} agentLabel="Claude">
-      <section className="composer" />
+    <ComposerWithContextUsage accountLimits={accountLimits} agentLabel="Claude" usage={usage ?? undefined}>
+      <section className="composer">
+        <div className="composer-actions"><ComposerContextUsageControl /></div>
+      </section>
     </ComposerWithContextUsage>,
   ));
 }
 
+const usageButton = () => container.querySelector<HTMLButtonElement>(".composer-actions .context-usage-compact");
 const edge = () => container.querySelector<HTMLButtonElement>(".account-limits-edge");
 
 describe("Composer account limits", () => {
   it("draws nothing until the Agent has reported limits", async () => {
-    await render();
+    await render(undefined, null);
+    expect(usageButton()).toBeNull();
     expect(edge()).toBeNull();
   });
 
-  it("names the 5-hour window and keeps the per-model window off the border", async () => {
+  it("keeps the 5-hour and weekly limits in view after the context on a computer", async () => {
     await render(limits(38));
-    expect(edge()?.getAttribute("aria-label")).toBe("Claude 5-hour limit: 62% left. Show limits");
-    expect(container.querySelectorAll(".account-limits-segment")).toHaveLength(2);
+    expect(usageButton()?.getAttribute("aria-label"))
+      .toBe("Context usage: 40% used. 5-hour limit: 62% left. Weekly limit: 78% left. Show details");
+    expect(container.querySelectorAll(".usage-limit-gauge")).toHaveLength(2);
+    // Healthy windows show as gauges alone, with their words in the hover tip.
+    expect(container.querySelector(".usage-limit-figure")).toBeNull();
+    expect(container.querySelector(".usage-tip")?.textContent).toContain("5-hour limit62% left");
+    // The per-model window stays in the details panel.
     expect(container.textContent).not.toContain("Opus");
+    expect(edge()).toBeNull();
   });
 
-  it("leads with the window that is reached", async () => {
+  it("adds the figure of the window that is reached", async () => {
     const value = limits(40);
     value.windows[1] = { ...value.windows[1]!, status: "reached", usedPercent: 100 };
     await render(value);
-    expect(edge()?.getAttribute("aria-label")).toBe("Claude weekly limit: used up. Show limits");
-    expect(edge()?.classList.contains("account-limits-reached")).toBe(true);
+    const figure = container.querySelector(".usage-limit-figure");
+    expect(figure?.textContent).toBe("0%");
+    expect(figure?.classList.contains("account-limits-reached")).toBe(true);
+    expect(usageButton()?.getAttribute("aria-label")).toContain("Weekly limit: used up");
   });
 
-  it("opens every window with its reset in the details panel", async () => {
+  it("speaks about the limits on a phone only when the Agent warns", async () => {
+    document.body.dataset.shell = "web";
+    media.matches = true;
     await render(limits(38));
-    await act(async () => edge()!.click());
-    const panel = document.querySelector(".account-limits-panel");
+    expect(usageButton()?.textContent).toBe("40%");
+    expect(usageButton()?.querySelector(".context-usage-ring")).not.toBeNull();
+
+    await render(limits(91, { status: "warning" }));
+    // Spaces in the rolling figure are no-break spaces, so the words never split.
+    expect(usageButton()?.textContent?.replaceAll("\u00a0", " ")).toBe("5h: 9% left");
+    expect(usageButton()?.querySelector(".context-usage-ring")).toBeNull();
+    expect(usageButton()?.classList.contains("account-limits-warning")).toBe(true);
+    expect(usageButton()?.getAttribute("aria-label")).toBe("Context usage: 40% used. 5-hour limit: 9% left. Show details");
+  });
+
+  it("opens the context and every limit window with its reset in one panel", async () => {
+    await render(limits(38));
+    await act(async () => usageButton()!.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.querySelector(".context-usage-panel")?.textContent).toContain("40% used");
+    const panel = dialog?.querySelector(".account-limits-panel");
     expect(panel?.textContent).toContain("Claude limits");
     expect(panel?.textContent).toContain("Max");
-    expect(panel?.textContent).not.toContain("Shared by all tasks");
     expect(panel?.textContent).toContain("62% left");
     expect(panel?.querySelector<HTMLElement>(".account-limits-meter-track span")?.style.width).toBe("62%");
     expect(panel?.textContent).toContain("resets in 2 h 30 min");
@@ -92,15 +124,14 @@ describe("Composer account limits", () => {
   it("colours a window that drains faster than its time runs out", async () => {
     // At noon the 5-hour window is half over, so half of it should still be left.
     await render(limits(52));
-    const fiveHour = () => container.querySelector(".account-limits-segment");
+    const fiveHour = () => container.querySelector(".usage-limit-gauge");
     expect(fiveHour()?.classList.contains("account-limits-ok")).toBe(true);
 
     await render(limits(70));
     expect(fiveHour()?.classList.contains("account-limits-fast")).toBe(true);
-    expect(edge()?.classList.contains("account-limits-fast")).toBe(true);
   });
 
-  it("keeps both windows on the compact border", async () => {
+  it("keeps both windows on the border of a narrow computer window", async () => {
     media.matches = true;
     const value = limits(24);
     value.windows[1] = { ...value.windows[1]!, status: "warning", usedPercent: 91 };
@@ -112,27 +143,20 @@ describe("Composer account limits", () => {
     expect(edge()?.getAttribute("aria-label")).toBe("Claude weekly limit: 9% left. Show limits");
   });
 
-  it("closes the context details when the limits open, and the reverse", async () => {
-    await act(async () => root.render(
-      <ComposerWithContextUsage
-        accountLimits={limits(38)}
-        agentLabel="Claude"
-        usage={{ used_tokens: 40_000, capacity_tokens: 100_000 }}
-      >
-        <section className="composer" />
-      </ComposerWithContextUsage>,
-    ));
-    const context = () => container.querySelector<HTMLButtonElement>(".context-usage-meter")!;
-    const contextPanel = () => document.querySelector(".context-usage-panel-anchor");
+  it("closes the context details when the limits open, and the reverse, in a narrow computer window", async () => {
+    media.matches = true;
+    await render(limits(38));
+    // A closing panel stays mounted for its exit, so the triggers say what is open.
+    const contextOpen = () => usageButton()!.getAttribute("aria-expanded") === "true";
     const limitsOpen = () => edge()!.getAttribute("aria-expanded") === "true";
 
-    await act(async () => context().click());
-    expect(contextPanel()).not.toBeNull();
+    await act(async () => usageButton()!.click());
+    expect(contextOpen()).toBe(true);
     await act(async () => edge()!.click());
     expect(limitsOpen()).toBe(true);
-    expect(contextPanel()).toBeNull();
-    await act(async () => context().click());
-    expect(contextPanel()).not.toBeNull();
+    expect(contextOpen()).toBe(false);
+    await act(async () => usageButton()!.click());
+    expect(contextOpen()).toBe(true);
     expect(limitsOpen()).toBe(false);
   });
 });

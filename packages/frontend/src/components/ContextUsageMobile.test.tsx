@@ -53,17 +53,20 @@ it("shows context beside Send without an edge target, and dismisses details with
   expect(container.querySelector('[role="textbox"]')?.textContent).toBe("Unsent draft");
 });
 
-it("restores the desktop edge and closes the mobile popup on resize", async () => {
+it("closes the open details when the window widens to a computer", async () => {
   await act(async () => root.render(composer()));
   await act(async () => container.querySelector<HTMLButtonElement>(".context-usage-compact")!.click());
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   await act(async () => {
     media.matches = false;
     media.dispatchEvent(new Event("change"));
   });
-  expect(container.querySelector(".context-usage-compact")).toBeNull();
-  expect(container.querySelector(".context-usage-edge")).not.toBeNull();
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(container.querySelector(".context-usage-meter")?.getAttribute("aria-expanded")).toBe("false");
+  // A computer keeps the same place in the row, as the one usage button.
+  const button = container.querySelector<HTMLButtonElement>(".composer-actions .context-usage-compact");
+  expect(button?.getAttribute("title")).toBe("Usage");
+  // Both buttons hold the same popup, which plays its exit, so the trigger says it is closed.
+  expect(button?.getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelector(".context-usage-edge")).toBeNull();
 });
 
 it("omits unknown capacity and clamps the warning percentage", async () => {

@@ -1,7 +1,7 @@
 import { CircleX } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ActivityStep, ActivityToolDetails } from "@openaide/app-shell-contracts";
-import { caretLine, cleanShellError, searchDetailInfo } from "../state/toolDetailsViewModel";
+import { cleanShellError, searchDetailInfo } from "../state/toolDetailsViewModel";
 import { ToolPath } from "./ChatToolBlocks";
 
 export function SearchToolDetails({
@@ -31,21 +31,18 @@ export function SearchToolDetails({
           {info.mode === "files" ? `No files matching ${info.query}` : `No matches in ${info.path}`}
         </p>
       ) : info.matches.length ? (
+        // Matches gather under their file, named once, the way a search tool prints them.
         <div className="search-tool-results">
-          {info.matches.map((match, index) => (
-            <section className="search-tool-result" key={`${match.path}-${match.lineNumber}-${index}`}>
-              <ToolPath className="search-tool-file" label={match.displayPath} line={match.lineNumber} path={match.path} />
+          {groupByFile(info.matches).map(([path, matches]) => (
+            <section className="search-tool-result" key={path}>
+              <ToolPath className="search-tool-file" label={matches[0]!.displayPath} path={path} />
               <pre className="search-tool-code">
-                <span className="search-tool-code-line">
-                  <span className="search-tool-line-number">{match.lineNumber}</span>
-                  <span className="search-tool-line-text">{highlightSearchText(match.text, info.query)}</span>
-                </span>
-                {caretLine(match.text, info.query) ? (
-                  <span className="search-tool-code-line search-tool-caret-line">
-                    <span className="search-tool-line-number" />
-                    <span className="search-tool-line-text">{caretLine(match.text, info.query)}</span>
+                {matches.map((match, index) => (
+                  <span className="search-tool-code-line" key={`${match.lineNumber}-${index}`}>
+                    <span className="search-tool-line-number">{match.lineNumber}</span>
+                    <span className="search-tool-line-text">{highlightSearchText(match.text, info.query)}</span>
                   </span>
-                ) : null}
+                ))}
               </pre>
             </section>
           ))}
@@ -75,4 +72,10 @@ function highlightSearchText(text: string, query: string): ReactNode[] {
     <mark key="match">{text.slice(index, index + query.length)}</mark>,
     text.slice(index + query.length),
   ];
+}
+
+function groupByFile<T extends { path: string }>(matches: T[]): [string, T[]][] {
+  const groups = new Map<string, T[]>();
+  for (const match of matches) groups.set(match.path, [...(groups.get(match.path) ?? []), match]);
+  return [...groups];
 }

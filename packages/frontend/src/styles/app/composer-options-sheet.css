@@ -1,0 +1,142 @@
+/*
+ * The phone's Agent options as a sheet from the bottom edge (ComposerOptionsSheet.tsx).
+ * Its rows are the Options panel's own (composer-options-panel.css); this file shapes the sheet:
+ * full width, the app's sheet corners and scrim (settings-phone.css), a grab handle and a header,
+ * and a body that scrolls on its own. Movement is the component's (WAAPI); reduced motion is handled
+ * there.
+ */
+@media (max-width: 760px) {
+  body[data-shell="web"] dialog.oa-popup-surface.composer-options-sheet {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: min(88dvh, calc(100dvh - 48px));
+    padding: 0;
+    border: 0;
+    border-top: 1px solid var(--oa-border);
+    border-radius: 20px 20px 0 0;
+    background: var(--oa-panel);
+    box-shadow: 0 -8px 32px color-mix(in oklch, black 18%, transparent);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: none;
+  }
+
+  body[data-shell="web"] dialog.oa-popup-surface.composer-options-sheet:not([open]) {
+    display: none;
+  }
+
+  dialog.composer-options-sheet::backdrop {
+    background: color-mix(in oklch, black 40%, transparent);
+  }
+
+  /* The handle and the header are where a finger drags the sheet down. */
+  .composer-options-sheet .composer-sheet-grip {
+    flex: none;
+    padding: 6px 6px 2px;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .composer-options-sheet .composer-sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto 2px;
+    border-radius: 2px;
+    background: color-mix(in oklch, var(--oa-text) 22%, transparent);
+  }
+
+  .composer-options-sheet .composer-sheet-header {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    align-items: center;
+    min-height: 48px;
+  }
+
+  .composer-options-sheet .composer-sheet-header > button:first-child:not(:last-child) {
+    grid-column: 1;
+  }
+
+  .composer-options-sheet .composer-sheet-title {
+    grid-column: 2;
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    color: var(--oa-text);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .composer-options-sheet .composer-sheet-title .rolling-text {
+    display: inline-grid;
+    max-width: 100%;
+  }
+
+  .composer-options-sheet .composer-sheet-icon-button {
+    grid-column: 3;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: var(--oa-muted);
+    display: grid;
+    place-items: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .composer-options-sheet .composer-sheet-icon-button:active {
+    background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  }
+
+  .composer-options-sheet .composer-sheet-icon-button:focus-visible {
+    outline: 2px solid var(--oa-focus);
+    outline-offset: -2px;
+  }
+
+  .composer-options-sheet .composer-sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .composer-options-sheet .composer-sheet-description {
+    margin: 0 12px 10px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--oa-muted);
+    text-align: center;
+  }
+
+  /* Rows a little taller than in the popover: the sheet has the width, and the thumb has the room. */
+  .oa-popup-surface.composer-options-sheet .composer-options-panel :is(.composer-option-summary, .composer-option-switch, .composer-option-fixed) {
+    min-height: 56px;
+  }
+
+  .oa-popup-surface.composer-options-sheet .composer-options-panel .composer-option-value-row {
+    min-height: 56px;
+  }
+
+  /* On its own page a list is the page: the sheet's body scrolls, not the list. */
+  .oa-popup-surface.composer-options-sheet .composer-options-panel .composer-option-values {
+    max-height: none;
+    overflow: visible;
+  }
+
+  /* The chevron points where the values go: to their page. */
+  .oa-popup-surface.composer-options-sheet .composer-option-nav .composer-option-chevron {
+    color: var(--oa-muted);
+    transform: none;
+  }
+}

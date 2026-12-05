@@ -1,10 +1,13 @@
-import { Brain, ChevronLeft, ChevronRight, CircleAlert, Code2, Cpu, LoaderCircle, Shield, SlidersHorizontal } from "lucide-react";
+import { Brain, CircleAlert, Code2, Cpu, LoaderCircle, Shield, SlidersHorizontal } from "lucide-react";
 import type { ConfigOption, ConfigOptionCurrentValue, ConfigOptionsCatalog, IsolationKind } from "@openaide/app-shell-contracts";
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { isolationOptions, type ComposerSelection } from "../state/composerOptions";
-import { MenuButton, PopoverBackButton, PopoverHeader, Selector } from "./ComposerPrimitives";
+import { Selector } from "./ComposerPrimitives";
 import { PopupMenu } from "./Popup";
 import { useComposerOptionPacking } from "./useComposerOptionPacking";
+import { ComposerPhoneOptions } from "./ComposerPhoneOptions";
+import { ComposerOptionMenu, ComposerOptionsPanel, type PanelOption, type SelectOption } from "./ComposerOptionsPanel";
+import { usePhone } from "./usePhone";
 
 export type ComposerRunMenu = "options" | "isolation" | `config:${string}`;
 type ComposerMenu = "add" | "agent" | ComposerRunMenu;
@@ -15,6 +18,7 @@ type RunControl =
 
 type ComposerRunOptionsProps = {
   configChangeLabel?: string;
+  optionError?: string;
   configLocked: boolean;
   configOptions?: ConfigOptionsCatalog;
   loadingLabel?: string;
@@ -34,6 +38,7 @@ type ComposerRunOptionsProps = {
 /** Renders the Agent-owned controls directly until their trailing suffix no longer fits. */
 export function ComposerRunOptions({
   configChangeLabel,
+  optionError,
   configLocked,
   configOptions,
   loadingLabel,
@@ -50,6 +55,8 @@ export function ComposerRunOptions({
   toggleMenu,
 }: ComposerRunOptionsProps) {
   const [optionHoverActive, setOptionHoverActive] = useState(false);
+  // A phone puts every option behind one chip (ComposerPhoneOptions).
+  const phone = usePhone();
   const options = configOptions?.options ?? [];
   const pendingChange = configOptions?.pending_change;
   const catalogLoading = configOptions?.status === "loading";
@@ -66,9 +73,6 @@ export function ComposerRunOptions({
   const packing = useComposerOptionPacking(controls.length, measurementKey);
   const visibleControls = controls.slice(0, packing.visibleCount);
   const hiddenControls = controls.slice(packing.visibleCount);
-  const hiddenMenuControl = openMenu
-    ? hiddenControls.find((control) => menuForControl(control) === openMenu)
-    : undefined;
   const overflowLocked = hiddenControls.length > 0 && hiddenControls.every((control) =>
     control.kind === "config" ? configLocked : controlsLocked);
 
@@ -96,6 +100,31 @@ export function ComposerRunOptions({
 
   if (controls.length === 0) return null;
 
+  // The phone panel and the computer's menus draw the same rows from these.
+  const toPanel = (control: RunControl) => panelOption(control, {
+    configLocked, controlsLocked, onSelectConfigOption, onSelectIsolation, pendingChange, selection,
+  });
+
+  if (phone) {
+    const panelOptions = controls.map(toPanel);
+    const allLocked = controls.every((control) => control.kind === "config" ? configLocked : controlsLocked);
+    return (
+      <div className={`composer-adaptive-options composer-phone-options${pendingChange ? " mutation-pending" : ""}`}>
+        <ComposerPhoneOptions
+          disabled={disabled}
+          count={controls.length}
+          error={optionError}
+          onOpenChange={(nextOpen) => setOpenMenu(nextOpen ? "options" : undefined)}
+          open={openMenu === "options"}
+          options={panelOptions}
+          parts={phoneChipParts(controls)}
+          pending={Boolean(pendingChange)}
+          status={pendingChange ? configChangeLabel : allLocked ? "Locked after task start" : undefined}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`composer-adaptive-options${pendingChange ? " mutation-pending" : ""}`}
@@ -111,10 +140,10 @@ export function ComposerRunOptions({
           controlsLocked={controlsLocked}
           key={controlKey(control)}
           hoverSequenceActive={optionHoverActive}
+          menuOption={toPanel(control)}
           onHoverSequenceActivate={() => setOptionHoverActive(true)}
           onHoverSequenceReset={() => setOptionHoverActive(false)}
           onSelectConfigOption={onSelectConfigOption}
-          onSelectIsolation={onSelectIsolation}
           openMenu={openMenu}
           pendingChange={pendingChange}
           selectAndClose={selectAndClose}
@@ -124,12 +153,13 @@ export function ComposerRunOptions({
       ))}
       {hiddenControls.length > 0 ? (
         <div className="composer-option-anchor composer-overflow-options-anchor">
+          {/* Every option the row has no room for, as the phone panel's rows. */}
           <PopupMenu
-            className="composer-popover composer-overflow-menu"
-            label={hiddenMenuControl ? controlLabel(hiddenMenuControl) : visibleControls.length ? "More options" : "Options"}
-            onBack={hiddenMenuControl ? () => setOpenMenu("options") : undefined}
+            className={`composer-popover composer-overflow-menu composer-options-popup composer-desktop-popup${pendingChange ? " mutation-pending" : ""}`}
+            motion="pop"
+            label={visibleControls.length ? "More options" : "Options"}
             onOpenChange={(nextOpen) => setOpenMenu(nextOpen ? "options" : undefined)}
-            open={openMenu === "options" || hiddenMenuControl !== undefined}
+            open={openMenu === "options"}
             placement="top-start"
             trigger={(popupTrigger) => (
               <Selector
@@ -138,56 +168,18 @@ export function ComposerRunOptions({
                 icon={<SlidersHorizontal size={12} />}
                 label={overflowTriggerLabel(controls, hiddenControls.length)}
                 locked={overflowLocked}
-                menuOpen={openMenu === "options" || hiddenMenuControl !== undefined}
+                menuOpen={openMenu === "options"}
                 pending={hiddenControls.some((control) =>
                   control.kind === "config" && pendingChange?.option_id === control.option.id)}
                 popupTrigger={popupTrigger}
               />
             )}
           >
-            {openMenu === "options" ? (
-              <>
-              {hiddenControls.map((control) => (
-                control.kind === "config" && control.option.kind === "boolean" ? (
-                  <BooleanConfigControl
-                    compact={false}
-                    disabled={configLocked}
-                    key={controlKey(control)}
-                    onToggle={() => onSelectConfigOption?.(
-                      control.option.id,
-                      { type: "boolean", value: !displayedBooleanValue(control.option, pendingChange) },
-                    )}
-                    option={control.option}
-                    pendingValue={pendingBooleanValue(control.option, pendingChange)}
-                  />
-                ) : (
-                  <MenuButton
-                    className="composer-overflow-menu-row"
-                    description={controlDescription(control, pendingChange, selection)}
-                    disabled={control.kind === "config" ? configLocked : controlsLocked}
-                    endIcon={<ChevronRight size={12} />}
-                    icon={control.kind === "config" ? undefined : controlIcon(control, 13)}
-                    key={controlKey(control)}
-                    label={controlLabel(control)}
-                    onClick={() => {
-                      const menu = menuForControl(control);
-                      if (menu) setOpenMenu(menu);
-                    }}
-                  />
-                )
-              ))}
-              </>
-            ) : hiddenMenuControl ? (
-              <GroupedControlMenu
-                configLocked={configLocked}
-                control={hiddenMenuControl}
-                controlsLocked={controlsLocked}
-                onSelectConfigOption={onSelectConfigOption}
-                onSelectIsolation={onSelectIsolation}
-                selection={selection}
-                setOpenMenu={setOpenMenu}
-              />
-            ) : null}
+            <ComposerOptionsPanel
+              error={optionError}
+              options={hiddenControls.map(toPanel)}
+              status={pendingChange ? configChangeLabel : undefined}
+            />
           </PopupMenu>
         </div>
       ) : null}
@@ -211,10 +203,10 @@ function DirectRunControl({
   control,
   controlsLocked,
   hoverSequenceActive,
+  menuOption,
   onHoverSequenceActivate,
   onHoverSequenceReset,
   onSelectConfigOption,
-  onSelectIsolation,
   openMenu,
   pendingChange,
   selectAndClose,
@@ -226,10 +218,10 @@ function DirectRunControl({
   control: RunControl;
   controlsLocked: boolean;
   hoverSequenceActive: boolean;
+  menuOption: PanelOption;
   onHoverSequenceActivate: () => void;
   onHoverSequenceReset: () => void;
   onSelectConfigOption?: (configId: string, value: ConfigOptionCurrentValue) => void;
-  onSelectIsolation?: (isolation: IsolationKind) => void;
   openMenu?: ComposerMenu;
   pendingChange?: NonNullable<ConfigOptionsCatalog["pending_change"]>;
   selectAndClose: (select: () => void) => void;
@@ -311,9 +303,10 @@ function DirectRunControl({
       className={`composer-option-anchor ${control.kind === "config" ? `composer-config-control-anchor${mutationTarget ? " is-mutation-target" : mutationSibling ? " is-mutation-locked" : ""}` : "composer-isolation-control-anchor"}`}
       {...hoverOwnerProps}
     >
-      {menu ? (
+      {menu && menuOption.kind === "select" ? (
         <PopupMenu
-          className="composer-popover composer-model-menu"
+          className="composer-popover composer-options-popup composer-desktop-popup composer-option-menu-popup"
+          motion="pop"
           label={controlLabel(control)}
           onOpenChange={(nextOpen) => {
             if ((openMenu === menu) !== nextOpen) toggleMenu(menu);
@@ -337,16 +330,7 @@ function DirectRunControl({
             />
           )}
         >
-          <ControlValueMenuContent
-            configLocked={configLocked}
-            control={control}
-            controlsLocked={controlsLocked}
-            onSelectConfigOption={(optionId, value) =>
-              selectAndClose(() => onSelectConfigOption?.(optionId, value))}
-            onSelectIsolation={(isolation) =>
-              selectAndClose(() => onSelectIsolation?.(isolation))}
-            selection={selection}
-          />
+          <ComposerOptionMenu onDone={() => selectAndClose(() => undefined)} option={menuOption} />
         </PopupMenu>
       ) : null}
       {optionInfo ? (
@@ -363,93 +347,6 @@ function DirectRunControl({
         </span>
       ) : null}
     </div>
-  );
-}
-
-function GroupedControlMenu({
-  configLocked,
-  control,
-  controlsLocked,
-  onSelectConfigOption,
-  onSelectIsolation,
-  selection,
-  setOpenMenu,
-}: {
-  configLocked: boolean;
-  control: RunControl;
-  controlsLocked: boolean;
-  onSelectConfigOption?: (configId: string, value: ConfigOptionCurrentValue) => void;
-  onSelectIsolation?: (isolation: IsolationKind) => void;
-  selection: ComposerSelection;
-  setOpenMenu: Dispatch<SetStateAction<ComposerMenu | undefined>>;
-}) {
-  return (
-    <ControlValueMenuContent
-      configLocked={configLocked}
-      control={control}
-      controlsLocked={controlsLocked}
-      onBack={() => setOpenMenu("options")}
-      onSelectConfigOption={(optionId, value) => {
-        onSelectConfigOption?.(optionId, value);
-        setOpenMenu("options");
-      }}
-      onSelectIsolation={(isolation) => {
-        onSelectIsolation?.(isolation);
-        setOpenMenu("options");
-      }}
-      selection={selection}
-    />
-  );
-}
-
-function ControlValueMenuContent({
-  configLocked,
-  control,
-  controlsLocked,
-  onBack,
-  onSelectConfigOption,
-  onSelectIsolation,
-  selection,
-}: {
-  configLocked: boolean;
-  control: RunControl;
-  controlsLocked: boolean;
-  onBack?: () => void;
-  onSelectConfigOption: (configId: string, value: ConfigOptionCurrentValue) => void;
-  onSelectIsolation: (isolation: IsolationKind) => void;
-  selection: ComposerSelection;
-}) {
-  const label = controlLabel(control);
-  const optionLabel = control.kind === "config" ? control.option.label.trim() || label : label;
-  const optionDescription = control.kind === "config" ? control.option.description : undefined;
-  return (
-    <>
-      {onBack ? (
-        <PopoverBackButton ariaLabel="Back to options" description={optionDescription} icon={<ChevronLeft size={13} />} label={optionLabel} onClick={onBack} />
-      ) : null}
-      {control.kind === "config" && !onBack ? <PopoverHeader description={optionDescription} label={optionLabel} /> : null}
-      {control.kind === "config" ? control.option.values.map((value) => (
-        <MenuButton
-          active={currentId(control.option) === value.id}
-          description={value.description ?? value.group_label ?? control.option.description ?? ""}
-          disabled={configLocked}
-          icon={undefined}
-          key={value.id}
-          label={value.label}
-          onClick={() => onSelectConfigOption(control.option.id, { type: "id", value: value.id })}
-        />
-      )) : isolationOptions.map((isolation) => (
-        <MenuButton
-          active={selection.isolation === isolation.id}
-          description={isolation.description}
-          disabled={controlsLocked}
-          icon={<Shield size={13} />}
-          key={isolation.id}
-          label={isolation.label}
-          onClick={() => onSelectIsolation(isolation.id)}
-        />
-      ))}
-    </>
   );
 }
 
@@ -520,6 +417,43 @@ function MeasurementSurface({
   );
 }
 
+/** One control as the phone panel and the computer's option menus draw it. */
+function panelOption(control: RunControl, context: {
+  configLocked: boolean;
+  controlsLocked: boolean;
+  onSelectConfigOption?: (configId: string, value: ConfigOptionCurrentValue) => void;
+  onSelectIsolation?: (isolation: IsolationKind) => void;
+  pendingChange?: ConfigOptionsCatalog["pending_change"];
+  selection: ComposerSelection;
+}): PanelOption {
+  const { configLocked, controlsLocked, onSelectConfigOption, onSelectIsolation, pendingChange, selection } = context;
+  if (control.kind === "isolation") {
+    return {
+      key: "isolation", kind: "select", label: "Isolation", disabled: controlsLocked, current: selection.isolation,
+      values: isolationOptions.map((option) => ({ id: option.id, label: option.label, description: option.description })),
+      choose: (id) => onSelectIsolation?.(id as IsolationKind),
+    };
+  }
+  const option = control.option;
+  const requested = pendingChange?.option_id === option.id ? pendingChange.requested_value : undefined;
+  if (option.kind === "boolean") {
+    return {
+      key: option.id, kind: "boolean", label: controlLabel(control), description: option.description, disabled: configLocked,
+      current: option.current_value.type === "boolean" ? option.current_value.value : false,
+      pending: requested?.type === "boolean" ? requested.value : undefined,
+      toggle: () => onSelectConfigOption?.(option.id, { type: "boolean", value: !displayedBooleanValue(option, pendingChange) }),
+    };
+  }
+  return {
+    key: option.id, kind: "select", label: controlLabel(control), description: option.description, disabled: configLocked,
+    current: currentId(option), pending: requested?.type === "id" ? requested.value : undefined,
+    values: option.values.map((value) => ({
+      id: value.id, label: normalizedConfigValueLabel(value.label) ?? value.id, description: value.description, group: value.group_label,
+    })),
+    choose: (id) => onSelectConfigOption?.(option.id, { type: "id", value: id }),
+  } satisfies SelectOption;
+}
+
 function menuForControl(control: RunControl): ComposerRunMenu | undefined {
   if (control.kind === "config" && control.option.kind === "boolean") return undefined;
   return control.kind === "config" ? `config:${control.option.id}` : "isolation";
@@ -531,20 +465,6 @@ function controlKey(control: RunControl) {
 
 function controlLabel(control: RunControl) {
   return control.kind === "config" ? runOptionLabel(control.option) : "Isolation";
-}
-
-function controlDescription(
-  control: RunControl,
-  pendingChange: ConfigOptionsCatalog["pending_change"],
-  selection: ComposerSelection,
-) {
-  if (control.kind === "isolation") return `Current: ${isolationLabel(selection.isolation)}`;
-  const label = (value: ConfigOptionCurrentValue) => value.type === "boolean"
-    ? value.value ? "On" : "Off"
-    : configOptionLabel(control.option, value);
-  const current = `Current: ${label(control.option.current_value)}`;
-  return pendingChange?.option_id === control.option.id
-    ? `${current}; requested: ${label(pendingChange.requested_value)}` : current;
 }
 
 function controlDirectLabel(control: RunControl, displayedValue: ConfigOptionCurrentValue | undefined, selection: ComposerSelection) {
@@ -567,6 +487,22 @@ function overflowTriggerLabel(controls: RunControl[], hiddenCount: number) {
   if (!model) return `Options · ${hiddenCount}`;
   const reasoning = selectedValueLabel(controls, "thought_level");
   return reasoning ? `${model} · ${reasoning}` : model;
+}
+
+/**
+ * The phone chip's words: the model, then the reasoning level when the Agent has one. Without a
+ * model there are none and the chip counts the options. Confirmed values only; a pending one rolls
+ * in when the Agent confirms it.
+ */
+function phoneChipParts(controls: RunControl[]) {
+  const selects = controls.flatMap((control) => control.kind === "config" && control.option.kind === "select" ? [control.option] : []);
+  const preferred = [
+    selects.find((option) => option.category === "model"),
+    selects.find((option) => option.category === "thought_level"),
+  ].filter((option): option is ConfigOption => option !== undefined);
+  // The spec's naming rule: the model, then the reasoning level; without a model the chip counts (`Options · N`).
+  const chosen = preferred[0]?.category === "model" ? preferred : [];
+  return chosen.map((option) => ({ key: option.id, text: configOptionLabel(option) }));
 }
 
 function selectedValueLabel(controls: RunControl[], category: ConfigOption["category"]) {

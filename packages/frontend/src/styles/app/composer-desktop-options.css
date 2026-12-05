@@ -1,0 +1,326 @@
+/*
+ * The computer's option chips, their menus, the card, and the card's working line.
+ *
+ * Each chip opens its own option drawn like its row in the phone panel (ComposerOptionMenu): a few
+ * short values as segments with a thumb that travels to the pick, anything longer as a list with a
+ * marker that travels. "More" holds the options the row has no room for as the panel's own rows.
+ * This file sets the mouse density for those rows (composer-options-panel.css draws them) and wins
+ * by one extra class, `body[data-shell] .oa-popup-surface.composer-desktop-popup`.
+ */
+
+/* ---- The chips ------------------------------------------------------------------------------ */
+/* Quiet until touched: the value in the text colour, the chevron muted and turning when open. */
+.composer[data-desktop] .composer-adaptive-options .composer-pill {
+  min-height: 28px;
+  gap: 5px;
+  padding: 0 7px 0 9px;
+  border-radius: 8px;
+  color: color-mix(in oklch, var(--oa-text) 80%, var(--oa-muted));
+  font-size: 12.5px;
+  transition: background-color 140ms ease-out, color 140ms ease-out, scale 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill > svg:first-child {
+  color: var(--oa-muted);
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill > svg:last-child {
+  color: var(--oa-muted);
+  transition: rotate 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill[aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill:hover:not(:disabled, .locked) {
+  background: color-mix(in oklch, var(--oa-text) 7%, transparent);
+  color: var(--oa-text);
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill[aria-expanded="true"] {
+  background: color-mix(in oklch, var(--oa-text) 10%, transparent);
+  color: var(--oa-text);
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill:active:not(:disabled, .locked) {
+  scale: 0.97;
+}
+
+.composer[data-desktop] .composer-adaptive-options .composer-pill:focus-visible,
+.composer[data-desktop] .composer-boolean-control:focus-visible {
+  outline: 2px solid var(--oa-focus);
+  outline-offset: 1px;
+}
+
+.composer[data-desktop] .composer-boolean-control {
+  min-height: 28px;
+  padding: 0 8px 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: color-mix(in oklch, var(--oa-text) 80%, var(--oa-muted));
+}
+
+/* ---- Their menus ---------------------------------------------------------------------------- */
+body[data-shell] .oa-popup-surface.composer-desktop-popup.composer-options-popup {
+  --oa-popup-content-max-height: min(520px, calc(100dvh - 120px));
+  max-height: min(520px, calc(100dvh - 120px));
+  width: 340px;
+  padding: 4px;
+}
+
+/* A list's descriptions fit one line at this width; segments need less. */
+body[data-shell] .oa-popup-surface.composer-desktop-popup.composer-option-menu-popup:not(:has(.composer-option-segmented)) {
+  width: 360px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup.composer-option-menu-popup:has(.composer-option-segmented) {
+  width: 320px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-label > span {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-label > small {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-option-summary, .composer-option-switch, .composer-option-fixed) {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  gap: 8px;
+  cursor: pointer;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-list-row {
+  border-radius: 8px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-option-value, .composer-option-pending-target) {
+  font-size: 13px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-pending {
+  font-size: 12px;
+  gap: 5px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-summary > svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A mouse shows where it is: a faint surface under the row it points at. The chosen value keeps
+   its lifted marker, which this sits over without hiding. */
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-option-summary, .composer-option-switch, .composer-option-value-row):hover:not([aria-disabled="true"]) {
+  background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-segment:hover:not([aria-disabled="true"], [aria-checked="true"]) {
+  color: var(--oa-text);
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-option-value-row, .composer-segment):not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+/* The option's name over its list, in the chip's own menu. */
+.composer-option-menu-head {
+  padding: 7px 10px 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-values {
+  max-height: 300px;
+  padding-bottom: 2px;
+  gap: 1px;
+  /* A list taller than its room scrolls; its rows keep their height instead of being squeezed. */
+  grid-auto-rows: max-content;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-value-group {
+  gap: 1px;
+  grid-auto-rows: max-content;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-value-row {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 8px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-group {
+  padding: 8px 10px 3px;
+  font-size: 11.5px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-option-marker, .composer-segment-thumb) {
+  border-radius: 6px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-option-segmented {
+  padding: 7px 10px 8px;
+  gap: 7px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-segments {
+  border-radius: 8px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-segment {
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-switch {
+  width: 30px;
+  height: 18px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-switch > span {
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel .composer-switch[data-on] > span {
+  translate: 12px 0;
+}
+
+body[data-shell] .oa-popup-surface.composer-desktop-popup .composer-options-panel :is(.composer-options-status-line, .composer-options-error) {
+  margin: 4px 10px 4px;
+  font-size: 12px;
+}
+
+/* The phone's spin lives in its media block; the menus need it at every width. */
+.composer-desktop-popup .composer-option-spinner {
+  animation: composer-spin 900ms linear infinite;
+}
+
+/* ---- The card ------------------------------------------------------------------------------ */
+/* It sits a little above the Chat: an opaque surface and a soft shadow below. Like today's
+   Composer it does not light up while focused (the caret says where typing goes); only a file
+   dragged over it takes the accent. */
+.composer[data-desktop] {
+  border-color: color-mix(in oklch, var(--oa-border) 80%, transparent);
+  border-radius: 18px;
+  background: var(--oa-panel);
+  box-shadow:
+    0 1px 2px oklch(0 0 0 / calc(var(--oa-card-shadow-strength, 0.05))),
+    0 8px 24px -12px oklch(0 0 0 / calc(var(--oa-card-shadow-strength, 0.05) * 3));
+  transition: border-color 160ms ease-out;
+}
+
+body[data-theme="dark"] .composer[data-desktop] {
+  --oa-card-shadow-strength: 0.16;
+  border-color: color-mix(in oklch, var(--oa-text) 13%, transparent);
+}
+
+.composer[data-desktop][data-file-drop="true"] {
+  border-color: var(--oa-focus);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--oa-focus) 22%, transparent);
+}
+
+/* ---- The working line ----------------------------------------------------------------------- */
+/*
+ * While the Agent works, a soft spot of accent runs along the card's top edge, so the Composer
+ * itself says "busy" next to the Stop circle. When the Agent finishes, the light spreads from the
+ * middle over the whole top edge and fades: the one moment the card marks the turn coming back.
+ *
+ * The light is painted on the card's own border, not on a separate bar: the pseudo-element is the
+ * card's outline (same corners, a 1.5 px ring cut out with a mask), and only the light under it
+ * shows. So the light bends round the corners and fades down the sides instead of ending square.
+ * Reduced motion shows the top edge lit and still, and a plain fade at the finish.
+ */
+.composer[data-desktop]::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  /* A long, eased falloff (not a straight fade) so each end of the light thins out gradually. */
+  --composer-agent-light: radial-gradient(closest-side,
+    var(--oa-focus),
+    color-mix(in oklch, var(--oa-focus) 88%, transparent) 14%,
+    color-mix(in oklch, var(--oa-focus) 62%, transparent) 32%,
+    color-mix(in oklch, var(--oa-focus) 34%, transparent) 50%,
+    color-mix(in oklch, var(--oa-focus) 14%, transparent) 68%,
+    color-mix(in oklch, var(--oa-focus) 4%, transparent) 84%,
+    transparent);
+  background: var(--composer-agent-light) no-repeat -90% -32px / 45% 64px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  transition: opacity 240ms ease-out;
+}
+
+.composer[data-desktop][data-agent="working"]::before {
+  opacity: 1;
+  animation: composer-agent-run 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.composer[data-desktop][data-agent="finished"]::before {
+  opacity: 1;
+  background-position: 50% -40px;
+  animation: composer-agent-done 1s cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+@keyframes composer-agent-run {
+  /* The light rises out of nothing on the left and sinks away on the right, both slowly, so it
+     never pops in at a corner or vanishes at one. */
+  0% { background-position: -15% -32px; opacity: 0; }
+  35% { opacity: 1; }
+  65% { opacity: 1; }
+  100% { background-position: 115% -32px; opacity: 0; }
+}
+
+@keyframes composer-agent-done {
+  from { opacity: 1; background-size: 30% 80px; }
+  55% { opacity: 1; background-size: 280% 80px; }
+  to { opacity: 0; background-size: 280% 80px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer[data-desktop][data-agent="working"]::before {
+    animation: none;
+    background: linear-gradient(to bottom, color-mix(in oklch, var(--oa-focus) 70%, transparent), transparent 28px);
+  }
+
+  .composer[data-desktop][data-agent="finished"]::before {
+    background: linear-gradient(to bottom, color-mix(in oklch, var(--oa-focus) 70%, transparent), transparent 28px);
+    animation: composer-fade-out-line 400ms ease-out both;
+  }
+
+
+  .composer[data-desktop] .composer-adaptive-options .composer-pill:active:not(:disabled, .locked) {
+    scale: none;
+  }
+
+  .composer[data-desktop] .composer-adaptive-options .composer-pill > svg:last-child {
+    transition: none;
+  }
+}
+
+@keyframes composer-fade-out-line {
+  from { opacity: 0.6; }
+  to { opacity: 0; }
+}

@@ -1,0 +1,151 @@
+/*
+ * A computer's rarely used ways to send (Add to queue, Send later) behind one small dot on Send.
+ * Send is the plain 32 px circle of composer-desktop.css and Stop its own grey circle beside it, so
+ * the dot never holds Stop. It appears only with a draft, because both choices need a message.
+ */
+
+/* A small clock on Send's shoulder. It sits on Send's edge at the top right, where a
+   badge sits, and comes with the draft: it grows out of Send as Send fills, and goes when the
+   draft goes. It is drawn like an avatar's status dot: Stop's grey, set into a notch cut out of
+   Send by a ring of the card's own colour, with no outline and no shadow, so it reads as part of
+   the row's grey-and-blue set rather than a sticker laid on top. Its pointer target reaches
+   outward, away from Send, so a press aimed at Send's middle never lands on it, and a press near
+   Send's corner opens the menu, which sends nothing. */
+/* Send gives up 3 px on its right so the dot keeps clear of the card's rounded corner. */
+.composer[data-desktop] .composer-send-anchor {
+  position: relative;
+  display: inline-grid;
+  margin-right: 3px;
+}
+
+.composer[data-desktop] .composer-send-anchor > .composer-send-options-slot[data-look="dot"] {
+  /* Its centre sits 20 px from Send's, so the disc covers only Send's outer 5 px towards the top
+     right (the notch 2 px more): a press within 60% of Send's radius in that direction, and
+     anywhere else on Send, still sends. Only the disc takes presses, not the box around it. */
+  pointer-events: none;
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  z-index: 1;
+  transform-origin: 0 100%;
+  transition: opacity 120ms ease-out, scale 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  @starting-style {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
+.composer[data-desktop] .composer-send-anchor > .composer-send-options-slot[data-look="dot"][data-leaving] {
+  opacity: 0;
+  scale: 0.4;
+  transition-duration: 120ms;
+}
+
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button {
+  position: relative;
+  pointer-events: auto;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--oa-raised);
+  /* The notch: a ring of the card's colour (the card is --oa-panel) cut into Send. */
+  box-shadow: 0 0 0 2px var(--oa-panel);
+  color: color-mix(in oklch, var(--oa-text) 78%, var(--oa-muted));
+  transition: background-color 120ms ease-out, color 120ms ease-out, scale 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* 24 px wide and tall, all of the extra outward (up and to the right), none over Send. */
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button::after {
+  content: "";
+  position: absolute;
+  inset: -6px -6px 0 0;
+  border-radius: 999px;
+}
+
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button:is(:hover:not(:disabled), [aria-expanded="true"]) {
+  background: color-mix(in oklch, var(--oa-text) 12%, var(--oa-raised));
+  color: var(--oa-text);
+}
+
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button:active:not(:disabled) {
+  scale: 0.9;
+}
+
+.composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button:focus-visible {
+  outline: 2px solid var(--oa-focus);
+  outline-offset: 2px;
+}
+
+/* Its words, above it, as soon as the pointer rests (or keyboard focus lands); never while its menu is open. */
+.composer-send-dot-tip {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  display: grid;
+  gap: 2px;
+  padding: 6px 9px;
+  border: 1px solid var(--oa-border);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-panel);
+  box-shadow: 0 6px 18px oklch(0 0 0 / var(--oa-popup-shadow-strength, 0.14));
+  color: var(--oa-text);
+  font-size: 12px;
+  white-space: nowrap;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 3px;
+  transition: opacity 120ms ease-out, translate 120ms ease-out;
+}
+
+.composer-send-dot-tip strong {
+  font-weight: 500;
+}
+
+.composer-send-dot-tip small {
+  color: var(--oa-muted);
+  font-size: 11px;
+}
+
+.composer-send-options-slot[data-look="dot"]:has(.composer-send-options-button:is(:hover, :focus-visible):not([aria-expanded="true"])) .composer-send-dot-tip {
+  opacity: 1;
+  translate: 0 0;
+  transition-delay: 250ms;
+}
+
+/* Not usable yet (the draft cannot be queued right now): the clock fades, the dot stays put. */
+.composer-send-options-slot[data-look="dot"] .composer-send-options-button:disabled svg {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The dot only fades. */
+  .composer[data-desktop] .composer-send-anchor > .composer-send-options-slot[data-look="dot"],
+  .composer[data-desktop] .composer-send-anchor > .composer-send-options-slot[data-look="dot"][data-leaving] {
+    scale: 1;
+    @starting-style {
+      scale: 1;
+    }
+  }
+
+  .composer[data-desktop] .composer-actions .composer-send-options-slot[data-look="dot"] .composer-send-options-button:active:not(:disabled) {
+    scale: none;
+  }
+
+  .composer-send-dot-tip {
+    translate: none;
+    transition: opacity 120ms ease-out;
+  }
+}

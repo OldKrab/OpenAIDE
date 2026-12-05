@@ -37,7 +37,7 @@ State now travels in three shapes, chosen by what the data is like, on a transpo
 - `navigation/frame` is both the subscribe baseline and every later change. For each changed Project group it carries the complete ordered row ids, bodies only for new or changed rows, the total, hidden, and undiscovered counts, and the discovery state (settled, loading, or failed), plus the group order when it changes. The client rebuilds the group from the order, taking each row from the frame or from its previous copy. There are no insert, remove, or move operations.
 - One recompute emits the frames of every affected view together, so a row moving between sections, or a Native Session replaced by the Task that adopted it, never appears twice or goes missing between frames.
 - A mutation's frames are sent by its commit, before the mutation's reply.
-- Collapsing a Project hides its non-live rows locally at once, using each row's live flag, and then lowers the history limit.
+- Collapsing a Project hides its non-live rows locally at once, using each row's live flag, and then lowers the history limit to the default window rather than zero, so re-expanding renders the default rows without a round trip.
 - **Discovery depth is a count target.** Each Agent listing is paged until it has supplied enough rows to fill the largest history limit among current views, or is exhausted. A page that changes no view sends nothing. The Archive view never drives discovery. Discovery keeps polling, and `taskNavigation/refresh` keeps its name as the explicit request for a new pass; Codex's list-change push is out of scope.
 - The open Task comes from its Task subscription and a worktree's linked Tasks from worktree data; no client code assumes Navigation holds every row.
 

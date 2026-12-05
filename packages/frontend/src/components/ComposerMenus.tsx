@@ -11,6 +11,7 @@ import { AgentIcon } from "./AgentIcon";
 import { IconButton, MenuButton, Selector } from "./ComposerPrimitives";
 import { ComposerRunOptions, type ComposerRunMenu } from "./ComposerRunOptions";
 import { PopupMenu } from "./Popup";
+import { usePhone } from "./usePhone";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import type { ComposerFileUpload } from "./ComposerAttachments";
 import { composerErrorMessage } from "./composerDraftPolicy";
@@ -32,6 +33,7 @@ type WebFileUploadItem = {
 type ComposerControlsProps = {
   agentLocked: boolean;
   configChangeLabel?: string;
+  optionError?: string;
   agents?: AgentOption[];
   configLocked: boolean;
   configLoadingLabel?: string;
@@ -62,6 +64,7 @@ type ComposerControlsProps = {
 export function ComposerControls({
   agentLocked,
   configChangeLabel,
+  optionError,
   agents = agentOptions,
   configLocked,
   configLoadingLabel,
@@ -88,6 +91,8 @@ export function ComposerControls({
 }: ComposerControlsProps) {
   const controlsLocked = disabled || agentLocked;
   const configControlsLocked = disabled || configLocked;
+  // The phone grows the Add menu from its own CSS; the desktop opens it as the other Composer popups.
+  const phone = usePhone();
   const imageUploadRef = useRef<HTMLInputElement | null>(null);
   const photoCaptureRef = useRef<HTMLInputElement | null>(null);
   const fileUploadRef = useRef<HTMLInputElement | null>(null);
@@ -263,6 +268,7 @@ export function ComposerControls({
         <PopupMenu
           className="composer-popover"
           label="Add context"
+          motion={phone ? undefined : "pop"}
           onOpenChange={(nextOpen) => setOpenMenu(nextOpen ? "add" : undefined)}
           open={openMenu === "add"}
           placement="top-start"
@@ -346,6 +352,7 @@ export function ComposerControls({
       ) : null}
       <ComposerRunOptions
         configChangeLabel={configChangeLabel}
+        optionError={optionError}
         configLocked={configControlsLocked}
         configOptions={configOptions}
         loadingLabel={configLoadingLabel}

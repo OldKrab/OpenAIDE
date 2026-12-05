@@ -495,19 +495,6 @@
   font: inherit;
 }
 
-.composer-actions .composer-queue-button {
-  min-width: 32px;
-  min-height: 32px;
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  background: transparent;
-}
-
-.composer-queue-button:not(:disabled) {
-  color: color-mix(in oklch, var(--oa-text) 82%, var(--oa-muted));
-}
-
 @media (hover: hover) {
   .task-message-queue-actions {
     opacity: 0;
@@ -560,6 +547,23 @@
 
   .task-message-queue-actions button::after {
     display: none;
+  }
+}
+
+/*
+ * A touch screen wider than a phone (a
+ * tablet, or a computer-sized page on a phone) has no hover, so the first message's buttons always
+ * show, and "Sends next" sat in the same cell on top of them. Without hover the label takes its own
+ * column after the buttons, as on a phone.
+ */
+@media (hover: none) and (min-width: 761px) {
+  .task-message-queue-items > li:first-child {
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  }
+
+  .task-message-queue-items > li:first-child::after {
+    grid-column: 4;
+    padding-left: 6px;
   }
 }
 
