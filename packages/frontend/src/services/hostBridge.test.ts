@@ -383,7 +383,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/" },
+      ...webPage("/"),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -437,7 +437,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/" },
+      ...webPage("/"),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -483,7 +483,7 @@ describe("host bridge", () => {
     vi.stubGlobal("document", documentState);
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/" },
+      ...webPage("/"),
       addEventListener: listen(windowListeners),
       removeEventListener: vi.fn(),
     });
@@ -518,8 +518,9 @@ describe("host bridge", () => {
   });
 
   it("routes web shell surface navigation through browser history without reloading", async () => {
-    const pushState = vi.fn();
+    const page = webPage("/new-task");
     const reload = vi.fn();
+    Object.assign(page.location, { reload });
     const dispatchEvent = vi.fn();
     vi.stubGlobal("document", {
       body: {
@@ -536,8 +537,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location: { pathname: "/new-task", reload },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent,
       removeEventListener: vi.fn(),
@@ -546,13 +546,13 @@ describe("host bridge", () => {
     const { openTaskSurface } = await installedHostBridge();
     openTaskSurface("task/1");
 
-    expect(pushState).toHaveBeenCalledWith(null, "", "/task/task%2F1");
+    expect(page.history.pushState).toHaveBeenCalledWith(null, "", "/task/task%2F1?computer=local");
     expect(reload).not.toHaveBeenCalled();
     expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "openaide:webRoute" }));
   });
 
   it("routes web shell project-scoped new task navigation through browser history", async () => {
-    const pushState = vi.fn();
+    const page = webPage("/task/task_1");
     vi.stubGlobal("document", {
       body: {
         dataset: {
@@ -568,8 +568,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location: { pathname: "/task/task_1", search: "" },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -578,23 +577,17 @@ describe("host bridge", () => {
     const { openNewTaskSurface } = await installedHostBridge();
     openNewTaskSurface("project/1");
 
-    expect(pushState).toHaveBeenCalledWith(null, "", "/new-task?projectId=project%2F1");
+    expect(page.history.pushState).toHaveBeenCalledWith(null, "", "/new-task?projectId=project%2F1&computer=local");
   });
 
   it("routes Native Session opening through encoded browser history identity", async () => {
-    const location = { pathname: "/new-task", search: "" };
-    const pushState = vi.fn((_state: unknown, _title: string, path: string) => {
-      const next = new URL(path, "http://localhost");
-      location.pathname = next.pathname;
-      location.search = next.search;
-    });
+    const page = webPage("/new-task");
     vi.stubGlobal("document", {
       body: { dataset: { shell: "web", navigationMode: "project", surface: "task" } },
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location,
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -603,7 +596,7 @@ describe("host bridge", () => {
     const { getBootstrap, openNativeSessionSurface } = await installedHostBridge();
     openNativeSessionSurface("agent/one", "session/two");
 
-    expect(pushState).toHaveBeenCalledWith(null, "", "/session/agent%2Fone/session%2Ftwo");
+    expect(page.history.pushState).toHaveBeenCalledWith(null, "", "/session/agent%2Fone/session%2Ftwo?computer=local");
     expect(getBootstrap()).toMatchObject({
       surface: "nativeSession",
       agentId: "agent/one",
@@ -612,12 +605,7 @@ describe("host bridge", () => {
   });
 
   it("reads archive navigation from browser history", async () => {
-    const location = { pathname: "/new-task", search: "" };
-    const pushState = vi.fn((_state: unknown, _title: string, path: string) => {
-      const next = new URL(path, "http://localhost");
-      location.pathname = next.pathname;
-      location.search = next.search;
-    });
+    const page = webPage("/new-task");
     vi.stubGlobal("document", {
       body: {
         dataset: {
@@ -633,8 +621,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location,
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -643,7 +630,7 @@ describe("host bridge", () => {
     const { getBootstrap } = await installedHostBridge();
     window.history.pushState(null, "", "/archive");
 
-    expect(pushState).toHaveBeenCalledWith(null, "", "/archive");
+    expect(page.history.pushState).toHaveBeenCalledWith(null, "", "/archive");
     expect(getBootstrap()).toMatchObject({ archived: true });
   });
 
@@ -664,8 +651,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState: vi.fn() },
-      location: { pathname: "/archive", search: "" },
+      ...webPage("/archive"),
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -696,7 +682,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/settings", search: "?tab=skills" },
+      ...webPage("/settings", "?tab=skills"),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -721,7 +707,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/settings", search: "?tab=unknown" },
+      ...webPage("/settings", "?tab=unknown"),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -736,7 +722,7 @@ describe("host bridge", () => {
   });
 
   it("replaces the web settings route when a tab is selected", async () => {
-    const replaceState = vi.fn();
+    const page = webPage("/settings");
     const dispatchEvent = vi.fn();
     vi.stubGlobal("document", {
       body: {
@@ -748,8 +734,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { replaceState },
-      location: { pathname: "/settings", search: "" },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent,
       removeEventListener: vi.fn(),
@@ -758,19 +743,18 @@ describe("host bridge", () => {
     const { replaceSettingsTabRoute } = await installedHostBridge();
     replaceSettingsTabRoute("skills");
 
-    expect(replaceState).toHaveBeenCalledWith(null, "", "/settings?tab=skills");
+    expect(page.history.replaceState).toHaveBeenLastCalledWith(null, "", "/settings?tab=skills&computer=local");
     expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "openaide:webRoute" }));
   });
 
   it("carries a diagnostics wizard intent through web Settings navigation", async () => {
-    const pushState = vi.fn();
+    const page = webPage("/");
     vi.stubGlobal("document", {
       body: { dataset: { shell: "web", navigationMode: "project" } },
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location: { pathname: "/", search: "" },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -782,22 +766,21 @@ describe("host bridge", () => {
       requestId: "diagnostics-1",
     });
 
-    expect(pushState).toHaveBeenCalledWith(
+    expect(page.history.pushState).toHaveBeenCalledWith(
       { openaideSettingsReturn: true },
       "",
-      "/settings?tab=troubleshooting&intent=openSupportExport&intentRequestId=diagnostics-1",
+      "/settings?tab=troubleshooting&intent=openSupportExport&intentRequestId=diagnostics-1&computer=local",
     );
   });
 
   it("opens an Agent's settings on the Agents tab", async () => {
-    const pushState = vi.fn();
+    const page = webPage("/");
     vi.stubGlobal("document", {
       body: { dataset: { shell: "web", navigationMode: "project" } },
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { pushState },
-      location: { pathname: "/", search: "" },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
       removeEventListener: vi.fn(),
@@ -806,15 +789,15 @@ describe("host bridge", () => {
     const { openSettingsSurface } = await installedHostBridge();
     openSettingsSurface("claude-code", true);
 
-    expect(pushState).toHaveBeenCalledWith(
+    expect(page.history.pushState).toHaveBeenCalledWith(
       { openaideSettingsReturn: true },
       "",
-      "/settings?tab=agents&agentId=claude-code&returnToNewTask=true",
+      "/settings?tab=agents&agentId=claude-code&returnToNewTask=true&computer=local",
     );
   });
 
   it("writes the open Agent into the web settings route", async () => {
-    const replaceState = vi.fn();
+    const page = webPage("/settings", "?tab=agents");
     const dispatchEvent = vi.fn();
     vi.stubGlobal("document", {
       body: {
@@ -826,8 +809,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      history: { replaceState },
-      location: { pathname: "/settings", search: "?tab=agents" },
+      ...page,
       addEventListener: vi.fn(),
       dispatchEvent,
       removeEventListener: vi.fn(),
@@ -836,7 +818,7 @@ describe("host bridge", () => {
     const { replaceSettingsAgentRoute } = await installedHostBridge();
     replaceSettingsAgentRoute("codex");
 
-    expect(replaceState).toHaveBeenCalledWith(null, "", "/settings?tab=agents&agentId=codex");
+    expect(page.history.replaceState).toHaveBeenLastCalledWith(null, "", "/settings?tab=agents&agentId=codex&computer=local");
     expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "openaide:webRoute" }));
   });
 
@@ -852,7 +834,7 @@ describe("host bridge", () => {
     });
     vi.stubGlobal("window", {
       acquireVsCodeApi: undefined,
-      location: { pathname: "/settings", search: "?tab=agents&agentId=codex" },
+      ...webPage("/settings", "?tab=agents&agentId=codex"),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -865,7 +847,47 @@ describe("host bridge", () => {
       settingsAgentId: "codex",
     });
   });
+
+  it("names the page's computer in its address on load and keeps it on every route", async () => {
+    const desk = "d".repeat(64);
+    const page = webPage("/task/task_1");
+    vi.stubGlobal("document", {
+      body: { dataset: { shell: "web", navigationMode: "project", surface: "task", computerId: desk } },
+    });
+    vi.stubGlobal("window", {
+      acquireVsCodeApi: undefined,
+      ...page,
+      addEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const { getBootstrap, openSettingsSurface, openTaskSurface } = await installedHostBridge();
+    // A reload then asks the server for this computer, whatever another tab chose since (ADR-0082).
+    expect(page.history.replaceState).toHaveBeenCalledWith(null, "", `/task/task_1?computer=${desk}`);
+    expect(getBootstrap()).toMatchObject({ surface: "task", taskId: "task_1" });
+
+    openTaskSurface("task_2");
+    expect(page.history.pushState).toHaveBeenLastCalledWith(null, "", `/task/task_2?computer=${desk}`);
+    openSettingsSurface(undefined, undefined, undefined, "remote");
+    expect(page.history.pushState).toHaveBeenLastCalledWith({ openaideSettingsReturn: true }, "", `/settings?tab=remote&computer=${desk}`);
+  });
 });
+
+/**
+ * A browser page's address and history, as the web shell sees them. Each history call
+ * moves the address, as a browser's does.
+ */
+function webPage(pathname: string, search = "") {
+  const location = { pathname, search, hash: "" };
+  const move = (_state: unknown, _title: string, path: string) => {
+    const next = new URL(path, "http://localhost");
+    location.pathname = next.pathname;
+    location.search = next.search;
+    location.hash = next.hash;
+  };
+  return { location, history: { state: null, pushState: vi.fn(move), replaceState: vi.fn(move) } };
+}
 
 async function installedHostBridge() {
   Object.assign(window, { navigator: { userAgent: "Browser test" } });

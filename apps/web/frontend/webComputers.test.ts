@@ -23,8 +23,8 @@ function setUp(pinned?: string, paired = [{ id: DESK, name: "Desk" }, { id: LAPT
   const calls: { action: string; body: any }[] = [];
   const routes: Record<string, Route> = { list: list ?? (() => answer(200, { computers: paired })) };
   const logs: { level: string; event: string; fields: Record<string, unknown> }[] = [];
-  // Each reload records the client instance id the next page would find.
-  const reloads: (string | null)[] = [];
+  // Each page opened records its computer and the client instance id that page would find.
+  const opened: { computer: string | undefined; client: string | null }[] = [];
   const capability = createWebComputers({
     pinned,
     fetch: async (input, init) => {
@@ -33,10 +33,10 @@ function setUp(pinned?: string, paired = [{ id: DESK, name: "Desk" }, { id: LAPT
       calls.push({ action, body });
       return routes[action](body, init?.signal ?? undefined);
     },
-    reload: () => reloads.push(sessionStorage.getItem(CLIENT_KEY)),
+    open: (computer) => opened.push({ computer, client: sessionStorage.getItem(CLIENT_KEY) }),
     log: (level, event, fields) => logs.push({ level, event, fields }),
   });
-  return { capability, calls, routes, logs, reloads };
+  return { capability, calls, routes, logs, opened };
 }
 
 function answer(status: number, body: unknown) {
@@ -103,8 +103,8 @@ describe("Web App computers", () => {
     expect(capability.snapshot()).toEqual({ device: "computer", computers: [{ id: LAPTOP, name: "Laptop", current: true }] });
   });
 
-  it("reloads onto a computer as a new client only once the server reached it", async () => {
-    const { capability, calls, logs, reloads, routes } = setUp();
+  it("opens this page on a computer as a new client only once the server reached it", async () => {
+    const { capability, calls, logs, opened, routes } = setUp();
     await published(capability);
     const use = held();
     routes.use = use.route;
@@ -112,11 +112,11 @@ describe("Web App computers", () => {
     const switching = capability.use(DESK, "computer-switch-1");
     // The request is sent before `use` first yields.
     expect(calls.at(-1)).toEqual({ action: "use", body: { computer: DESK, operationId: "computer-switch-1" } });
-    expect(reloads).toEqual([]);
+    expect(opened).toEqual([]);
 
     use.open(answer(200, {}));
     expect(await switching).toBe("switched");
-    expect(reloads).toEqual([null]);
+    expect(opened).toEqual([{ computer: DESK, client: null }]);
     expect(logs.filter((log) => log.event === "web_computers_call_completed" && log.fields.action === "use"))
       .toEqual([expect.objectContaining({ level: "info", fields: expect.objectContaining({ operation_id: "computer-switch-1", outcome: "ok", status: 200 }) })]);
   });
@@ -132,21 +132,21 @@ describe("Web App computers", () => {
   });
 
   it("moves back to the Web App's own computer", async () => {
-    const { capability, calls, reloads, routes } = setUp(DESK);
+    const { capability, calls, opened, routes } = setUp(DESK);
     await published(capability);
     routes.use = () => answer(200, {});
     expect(await capability.use(undefined, "computer-switch-2")).toBe("switched");
     expect(calls.at(-1)).toEqual({ action: "use", body: { computer: null, operationId: "computer-switch-2" } });
-    expect(reloads).toEqual([null]);
+    expect(opened).toEqual([{ computer: undefined, client: null }]);
   });
 
   it("stays on the page with the server's sentence when the computer cannot be reached", async () => {
-    const { capability, logs, reloads, routes } = setUp();
+    const { capability, logs, opened, routes } = setUp();
     await published(capability);
     routes.use = () => refusal("unreachable", "Desk could not be reached.");
 
     await expect(capability.use(DESK, "computer-switch-3")).rejects.toThrow("Desk could not be reached.");
-    expect(reloads).toEqual([]);
+    expect(opened).toEqual([]);
     expect(logs.at(-1)).toEqual({
       level: "warn",
       event: "web_computers_call_completed",
@@ -164,7 +164,7 @@ describe("Web App computers", () => {
   });
 
   it("cancels a switch the server has not answered", async () => {
-    const { capability, calls, reloads, routes } = setUp();
+    const { capability, calls, opened, routes } = setUp();
     await published(capability);
     const use = held();
     routes.use = use.route;
@@ -173,11 +173,11 @@ describe("Web App computers", () => {
     expect(calls.at(-1)?.action).toBe("use");
     await capability.cancel!();
     expect(await switching).toBe("cancelled");
-    expect(reloads).toEqual([]);
+    expect(opened).toEqual([]);
   });
 
   it("finishes a switch whose answer arrived before the cancel, since the choice is already kept", async () => {
-    const { capability, calls, reloads, routes } = setUp();
+    const { capability, opened, routes } = setUp();
     await published(capability);
     let headersSent!: () => void;
     const answered = new Promise<void>((resolve) => { headersSent = resolve; });
@@ -196,11 +196,11 @@ describe("Web App computers", () => {
     await answered;
     await capability.cancel!();
     expect(await switching).toBe("switched");
-    expect(reloads).toEqual([null]);
+    expect(opened).toEqual([{ computer: DESK, client: null }]);
   });
 
   it("moves to the Web App's own computer when the computer in use is forgotten", async () => {
-    const { capability, calls, reloads, routes } = setUp(DESK);
+    const { capability, calls, opened, routes } = setUp(DESK);
     await published(capability);
     routes.forget = () => answer(200, {});
     routes.use = () => answer(200, {});
@@ -210,11 +210,11 @@ describe("Web App computers", () => {
       { action: "forget", body: { computer: DESK } },
       { action: "use", body: { computer: null } },
     ]);
-    expect(reloads).toEqual([null]);
+    expect(opened).toEqual([{ computer: undefined, client: null }]);
   });
 
   it("reads the list again after forgetting another computer", async () => {
-    const { capability, calls, reloads, routes } = setUp(DESK);
+    const { capability, calls, opened, routes } = setUp(DESK);
     await published(capability);
     routes.forget = () => {
       routes.list = () => answer(200, { computers: [{ id: DESK, name: "Desk" }] });
@@ -224,11 +224,11 @@ describe("Web App computers", () => {
     await capability.forget(LAPTOP);
     expect(calls.slice(1).map((call) => call.action)).toEqual(["forget", "list"]);
     expect(capability.snapshot()?.computers).toEqual([{ id: DESK, name: "Desk", current: true }]);
-    expect(reloads).toEqual([]);
+    expect(opened).toEqual([]);
   });
 
   it("uses a computer once paired, and keeps a paired one it could not reach listed", async () => {
-    const { capability, calls, logs, reloads, routes } = setUp(undefined, []);
+    const { capability, calls, logs, opened, routes } = setUp(undefined, []);
     await published(capability);
     routes.pair = () => {
       routes.list = () => answer(200, { computers: [{ id: DESK, name: "Desk" }] });
@@ -241,12 +241,12 @@ describe("Web App computers", () => {
       { action: "list", body: undefined },
     ]);
     expect(capability.snapshot()?.computers).toEqual([{ id: DESK, name: "Desk", current: false }]);
-    expect(reloads).toEqual([]);
+    expect(opened).toEqual([]);
 
     routes.pair = () => answer(200, { computer: { id: LAPTOP, name: "Laptop" } });
     await capability.pair!("secret-code");
     expect(calls.at(-1)).toEqual({ action: "pair", body: { code: "secret-code", inUse: null } });
-    expect(reloads).toEqual([null]);
+    expect(opened).toEqual([{ computer: LAPTOP, client: null }]);
     expect(JSON.stringify(logs)).not.toContain("secret-code");
   });
 });

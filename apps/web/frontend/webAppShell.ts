@@ -29,6 +29,7 @@ import { writeBrowserClipboardText } from "../../../packages/frontend/src/shells
 import { createWebSecretStore } from "./webSecretVault";
 import { createWebSecretMessageHandler } from "./webSecrets";
 import { createWebComputers } from "./webComputers";
+import { COMPUTER_PARAMETER, OWN_COMPUTER, addressOn } from "../src/page-computer-address.mjs";
 
 const WEB_ROUTE_EVENT = "openaide:webRoute";
 const logger = createRuntimeLogger("openaide-webview");
@@ -77,6 +78,13 @@ export function createWebAppShell(): FrontendShell {
     },
   });
   const bootstrap = () => webBootstrapForLocation();
+  const connectionSettings = androidConnectionSettings(window);
+  // The paired computer this page opened on; undefined on the Web App's own (ADR-0082).
+  const pinned = document.body.dataset.computerId || undefined;
+  // In a browser every address this page moves to names its computer, so reloading the tab
+  // stays on it. The Android App keeps its computer natively, so its addresses stay plain.
+  const pageAddress = connectionSettings ? (route: string) => route : (route: string) => addressOn(route, pinned);
+  if (!connectionSettings) nameComputerInAddress(pageAddress, pinned);
   const post = (message: HostChannelMessage) => {
     switch (message.type) {
       case "webview.telemetry":
@@ -98,18 +106,18 @@ export function createWebAppShell(): FrontendShell {
   // `returnState` marks an entry that its close action leaves with Back, as Settings does.
   // `replace` takes the current entry's place. Moving between New Task routes (the start page
   // included) always does, so Back never steps through New Task twice.
-  const navigate = (path: string, returnState: Record<string, true> | null = null, replace = false) => {
+  const navigate = (route: string, returnState: Record<string, true> | null = null, replace = false) => {
+    const path = pageAddress(route);
     if (window.location.pathname + window.location.search === path) return;
-    const enteringSettings = path.startsWith("/settings") && window.location.pathname !== "/settings";
-    if (path.startsWith("/settings") && isSettingsPath(window.location.pathname)) window.history.replaceState(window.history.state, "", path);
-    else if (replace || (isNewTaskPath(path) && isNewTaskLocation())) window.history.replaceState(returnState, "", path);
+    const enteringSettings = route.startsWith("/settings") && window.location.pathname !== "/settings";
+    if (route.startsWith("/settings") && isSettingsPath(window.location.pathname)) window.history.replaceState(window.history.state, "", path);
+    else if (replace || (isNewTaskPath(route) && isNewTaskLocation())) window.history.replaceState(returnState, "", path);
     else window.history.pushState(enteringSettings ? { openaideSettingsReturn: true } : returnState, "", path);
     publishRoute();
   };
   const publishRoute = () => {
     window.dispatchEvent(new CustomEvent(WEB_ROUTE_EVENT, { detail: bootstrap() }));
   };
-  const connectionSettings = androidConnectionSettings(window);
   // The Android App's WebView has no Notification API and pauses while hidden, so the
   // app's background service presents Task Attention Events natively instead.
   const taskNotifications = connectionSettings ? undefined : createWebTaskNotificationManager(
@@ -117,9 +125,10 @@ export function createWebAppShell(): FrontendShell {
   );
   // The Android App keeps its computers natively; in a browser the Web App's server keeps them (ADR-0082).
   const computers = connectionSettings?.computers ?? createWebComputers({
-    pinned: document.body.dataset.computerId || undefined,
+    pinned,
     fetch: (input, init) => window.fetch(input, init),
-    reload: () => window.location.reload(),
+    // Replaces this history entry, as the reload it stands for did.
+    open: (computer) => window.location.replace(addressOn(window.location.pathname + window.location.search, computer)),
     log: (level, event, fields) => logger[level](event, fields),
   });
   return {
@@ -186,25 +195,25 @@ export function createWebAppShell(): FrontendShell {
         if (window.history.state?.openaideProjectFilesReturn) window.history.back();
         else {
           // Reached by reload or a link, so there is no entry of ours behind it to go back to.
-          window.history.replaceState(null, "", newTaskPath(projectId));
+          window.history.replaceState(null, "", pageAddress(newTaskPath(projectId)));
           publishRoute();
         }
       },
       closeSettings(taskId, projectId) {
         if (window.history.state?.openaideSettingsReturn) window.history.back();
         else {
-          window.history.replaceState(null, "", taskId ? `/task/${encodeURIComponent(taskId)}` : newTaskPath(projectId));
+          window.history.replaceState(null, "", pageAddress(taskId ? `/task/${encodeURIComponent(taskId)}` : newTaskPath(projectId)));
           publishRoute();
         }
       },
       replaceSettingsTab(tab) {
-        replaceSettingsSearch(publishRoute, (search) => {
+        replaceSettingsSearch(publishRoute, pageAddress, (search) => {
           search.set("tab", tab);
           if (tab !== "agents") search.delete("agentId");
         });
       },
       replaceSettingsAgent(agentId) {
-        replaceSettingsSearch(publishRoute, (search) => {
+        replaceSettingsSearch(publishRoute, pageAddress, (search) => {
           if (!search.get("tab")) search.set("tab", "agents");
           if (agentId) search.set("agentId", agentId);
           else search.delete("agentId");
@@ -443,16 +452,34 @@ function isSettingsPath(pathname: string) {
 
 function replaceSettingsSearch(
   publishRoute: () => void,
+  pageAddress: (route: string) => string,
   mutate: (search: URLSearchParams) => void,
 ) {
   if (!isSettingsPath(window.location.pathname)) return;
   const search = new URLSearchParams(window.location.search);
   mutate(search);
   const query = search.toString();
-  const next = query ? `/settings?${query}` : "/settings";
+  const next = pageAddress(query ? `/settings?${query}` : "/settings");
   if (`${window.location.pathname}${window.location.search}` === next) return;
   window.history.replaceState(window.history.state, "", next);
   publishRoute();
+}
+
+/**
+ * Makes the address name the computer this page opened on. A new tab's address names
+ * none, and an address naming a computer no longer paired opened on the Web App's own,
+ * so either is replaced in place before anything reads or reloads it.
+ */
+function nameComputerInAddress(pageAddress: (route: string) => string, pinned: string | undefined) {
+  const current = window.location.pathname + window.location.search;
+  const named = pageAddress(current);
+  if (named === current) return;
+  const previous = new URLSearchParams(window.location.search).get(COMPUTER_PARAMETER);
+  window.history.replaceState(window.history.state, "", named + window.location.hash);
+  logger.info("web_page_address_named_computer", {
+    target: pinned ? "computer" : "this_device",
+    previous: previous === null ? "none" : previous === (pinned ?? OWN_COMPUTER) ? "same" : "other",
+  });
 }
 
 function settingsTabFromSearch() {

@@ -511,7 +511,8 @@ test("reviews changes and files beside Chat, comments on lines, and browses a Pr
     const viewer = page.getByRole("region", { name: "Project files", exact: true });
     await expect(viewer.getByRole("button", { name: "Files", exact: true })).toHaveAttribute("aria-pressed", "true");
     // The page is a route: reload keeps it, and Back returns to the Task it was opened from.
-    await expect(page).toHaveURL(/\/new-task\?projectId=[^&]+&view=files$/);
+    // The address also names the computer, so reload stays on it (ADR-0082).
+    await expect(page).toHaveURL(/\/new-task\?projectId=[^&]+&view=files&computer=local$/);
     await page.reload();
     await expect(viewer.getByRole("treeitem", { name: filename })).toBeVisible();
     await page.goBack();
@@ -530,7 +531,7 @@ test("reviews changes and files beside Chat, comments on lines, and browses a Pr
     await expect(ask).toHaveText("Ask in a new Task 2");
     await page.screenshot({ path: path.join(shots, "project-viewer.png") });
     await ask.click();
-    await expect(page).toHaveURL(/\/new-task\?projectId=[^&]+$/);
+    await expect(page).toHaveURL(/\/new-task\?projectId=[^&]+&computer=local$/);
     const draft = page.getByRole("textbox", { name: "Message" });
     await expect(draft).toContainText(`${filename}:1`);
     await expect(draft).toContainText(`${filename}:3`);

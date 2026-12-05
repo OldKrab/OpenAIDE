@@ -19,8 +19,11 @@ export type WebComputersEnvironment = {
   /** The computer this page opened on (`data-computer-id`); undefined on the Web App's own. */
   pinned: string | undefined;
   fetch: typeof fetch;
-  /** Loads the page again; the server opens it on the browser's choice. */
-  reload(): void;
+  /**
+   * Loads this page's place again on `computer`, or on the Web App's own computer when
+   * undefined. The page's address names its computer, so a plain reload would stay put.
+   */
+  open(computer: string | undefined): void;
   log(level: "info" | "warn", event: string, fields: Record<string, unknown>): void;
 };
 
@@ -30,9 +33,10 @@ class Cancelled extends Error {}
 /**
  * The Web App's paired computers (ADR-0082). The Web App's server keeps the list
  * and the browser's choice; this page only asks it. A page stays on the computer
- * it opened on, so a switch asks the server to reach the chosen computer and keep
- * it as the browser's choice, then reloads this tab onto it as a new client
- * (ADR-0070). Other tabs move when they next load.
+ * it opened on, and its address names that computer, so reloading the tab keeps it
+ * there. A switch asks the server to reach the chosen computer and keep it as the
+ * browser's choice for new tabs, then opens this tab on it as a new client
+ * (ADR-0070). Other tabs stay where they are.
  */
 export function createWebComputers(environment: WebComputersEnvironment): ComputersCapability {
   const { pinned, log } = environment;
@@ -98,14 +102,14 @@ export function createWebComputers(environment: WebComputersEnvironment): Comput
     throw new Error(typeof message === "string" && message && message.length <= MAX_MESSAGE_LENGTH ? message : REFUSED);
   }
 
-  /** Replaces this page with one on the browser's new choice, as a new client of it. */
-  function leave(action: Action, operationId: string | undefined) {
-    log("info", "web_computer_switch_page_reload", { action, operation_id: operationId });
+  /** Replaces this page with one on `computer` (the Web App's own when undefined), as a new client of it. */
+  function leave(action: Action, operationId: string | undefined, computer: string | undefined) {
+    log("info", "web_computer_switch_page_reload", { action, operation_id: operationId, target: computer ? "computer" : "this_device" });
     // The App Server left keeps this page's client until its reconnect grace ends. Unlike the
     // Desktop's, a Web App's App Server has no update a lingering client could hold up, so the
     // page leaves without detaching.
     forgetClientInstanceId();
-    environment.reload();
+    environment.open(computer);
   }
 
   void read();
@@ -130,7 +134,7 @@ export function createWebComputers(environment: WebComputersEnvironment): Comput
       } finally {
         if (switching === controller) switching = undefined;
       }
-      leave("use", operationId);
+      leave("use", operationId, id);
       return "switched";
     },
     cancel: async () => {
@@ -145,17 +149,24 @@ export function createWebComputers(environment: WebComputersEnvironment): Comput
       // Forgetting the computer in use moves this tab to the Web App's own computer, even when
       // another tab chose a different one since.
       await call("use", { computer: null });
-      leave("forget", undefined);
+      leave("forget", undefined, undefined);
     },
     async pair(code: string, inUse?: ComputerInUse) {
+      let computer: string | undefined;
       try {
-        await call("pair", { code, inUse: inUse ?? null });
+        computer = pairedComputerId(await call("pair", { code, inUse: inUse ?? null }));
       } catch (error) {
         // A computer paired but not reached now stays in the list, as on the Desktop.
         await read();
         throw error;
       }
-      leave("pair", undefined);
+      if (!computer) {
+        // Paired, but this page cannot name it; the list shows it, so the user can switch from there.
+        log("warn", "web_computers_pair_answer_unreadable", {});
+        await read();
+        throw new Error(REFUSED);
+      }
+      leave("pair", undefined, computer);
     },
   };
 }
@@ -167,6 +178,12 @@ function rows(pinned: string | undefined, paired: { id: string; name: string }[]
   // it reloads; listing it keeps the switcher's way back to the Web App's own computer.
   if (pinned && !computers.some((computer) => computer.current)) computers.push({ id: pinned, name: "", current: true });
   return computers;
+}
+
+/** The id of the computer a pairing answer names; undefined when it names none. */
+function pairedComputerId(answer: unknown): string | undefined {
+  const id = (answer as { computer?: { id?: unknown } } | undefined)?.computer?.id;
+  return typeof id === "string" && /^[0-9a-f]{64}$/.test(id) ? id : undefined;
 }
 
 function pairedComputers(answer: unknown): { id: string; name: string }[] {
