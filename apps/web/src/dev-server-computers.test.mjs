@@ -45,7 +45,7 @@ test("each page reaches the computer it opened on", { timeout: 60_000 }, async (
     headers: { "content-type": "application/json", origin, ...(cookie ? { cookie } : {}) },
     body: JSON.stringify(body),
   });
-  const page = async (cookie) => (await fetch(origin, { headers: cookie ? { cookie } : {} })).text();
+  const page = async (cookie, search = "") => (await fetch(`${origin}/${search}`, { headers: cookie ? { cookie } : {} })).text();
 
   assert.doesNotMatch(await page(), /data-computer-id/);
 
@@ -59,6 +59,9 @@ test("each page reaches the computer it opened on", { timeout: 60_000 }, async (
   const remotePage = await page(cookie);
   assert.match(remotePage, new RegExp(`data-computer-id="${DESK}"`));
   assert.match(remotePage, new RegExp(`/__openaide-app-server/computer/${DESK}/probe`));
+  // A reloaded tab opens on the computer its address names, whatever the browser chose since.
+  assert.doesNotMatch(await page(cookie, "?computer=local"), /data-computer-id/);
+  assert.match(await page(undefined, `?computer=${DESK}`), new RegExp(`data-computer-id="${DESK}"`));
 
   const remote = await post(`/__openaide-app-server/computer/${DESK}/probe`, rpc(), cookie);
   assert.equal(remote.status, 200);
@@ -79,6 +82,7 @@ test("each page reaches the computer it opened on", { timeout: 60_000 }, async (
   assert.equal(gone.status, 503);
   assert.equal(await gone.text(), "That computer is no longer paired here.");
   assert.doesNotMatch(await page(cookie), /data-computer-id/);
+  assert.doesNotMatch(await page(undefined, `?computer=${DESK}`), /data-computer-id/);
 });
 
 function rpc() {

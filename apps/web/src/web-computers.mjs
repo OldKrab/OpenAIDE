@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ComputerRefusal } from "./computer-gateway.mjs";
 import { isComputerId } from "./dev-server-routes.mjs";
+import { COMPUTER_PARAMETER, OWN_COMPUTER } from "./page-computer-address.mjs";
 
 const ROUTES_PREFIX = "/__openaide-computers/";
 const MAX_BODY_BYTES = 16 * 1024;
@@ -20,40 +21,66 @@ export function computerCookieName(folder) {
 }
 
 /**
- * The computers a browser can use through this Web App. The browser's choice is
- * a cookie and decides only which computer a page opens on; the page then
- * addresses that computer in its App Server paths, so another tab of the same
- * browser switching does not move it. Using a computer reaches it first, so a
- * browser only moves to a computer that answers (ADR-0070).
+ * The computers a browser can use through this Web App. A page opens on the computer
+ * its address names, so a reloaded tab stays where it was; an address naming none,
+ * such as a new tab's, opens on the browser's choice, a cookie kept by the last
+ * switch. The page then addresses that computer in its App Server paths, so another
+ * tab of the same browser switching does not move it. Using a computer reaches it
+ * first, so a browser only moves to a computer that answers (ADR-0070).
  */
 export function createWebComputers({ gateway, logger, cookieName, pageChoiceWaitMs = PAGE_CHOICE_WAIT_MS }) {
+  /** Whether `computer` is still paired here; one that cannot be checked in time stands. */
+  async function stillPaired(computer, source) {
+    let timer;
+    try {
+      const paired = await Promise.race([
+        gateway.computers(),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new ComputerRefusal("timeout", "")), pageChoiceWaitMs);
+        }),
+      ]);
+      if (paired.some((entry) => entry.id === computer)) return true;
+      logger.info("web_computer_choice_dropped", { source, reason: "not_paired" });
+      return false;
+    } catch (error) {
+      // Unverified, the choice stands: the page then says why that computer cannot be used.
+      logger.warn("web_computer_choice_unverified", { source, reason: refusalReason(error) });
+      return true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The computer a page opens on, from its address or else the browser's choice. */
+  async function choosePage(req) {
+    const named = new URL(req.url ?? "/", "http://page.invalid").searchParams.get(COMPUTER_PARAMETER);
+    if (named === OWN_COMPUTER) return { source: "address", computer: undefined };
+    // A computer the address names but that is no longer paired leaves the browser's
+    // choice alone: the choice may name another computer, chosen in another tab.
+    if (isComputerId(named)) return { source: "address", computer: await stillPaired(named, "address") ? named : undefined };
+    // An address naming nothing readable is treated as naming nothing; the page then names its computer.
+    const chosen = readCookie(req.headers.cookie, cookieName);
+    if (chosen === undefined) return { source: "none", computer: undefined };
+    if (!isComputerId(chosen)) return { source: "cookie", computer: undefined, setCookie: clearedCookie(req, cookieName) };
+    if (await stillPaired(chosen, "cookie")) return { source: "cookie", computer: chosen };
+    return { source: "cookie", computer: undefined, setCookie: clearedCookie(req, cookieName) };
+  }
+
   return {
     /**
-     * The computer a page opens on, and a cookie header to send when the choice
-     * names a computer no longer paired here.
+     * The computer a page opens on, and a cookie header to send when the browser's
+     * choice names a computer no longer paired here.
      */
     async pageComputer(req) {
-      const chosen = readCookie(req.headers.cookie, cookieName);
-      if (chosen === undefined) return { computer: undefined };
-      if (!isComputerId(chosen)) return { computer: undefined, setCookie: clearedCookie(req, cookieName) };
-      let timer;
-      try {
-        const paired = await Promise.race([
-          gateway.computers(),
-          new Promise((_resolve, reject) => {
-            timer = setTimeout(() => reject(new ComputerRefusal("timeout", "")), pageChoiceWaitMs);
-          }),
-        ]);
-        if (paired.some((computer) => computer.id === chosen)) return { computer: chosen };
-        logger.info("web_computer_choice_dropped", { reason: "not_paired" });
-        return { computer: undefined, setCookie: clearedCookie(req, cookieName) };
-      } catch (error) {
-        // Unverified, the choice stands: the page then says why that computer cannot be used.
-        logger.warn("web_computer_choice_unverified", { reason: refusalReason(error) });
-        return { computer: chosen };
-      } finally {
-        clearTimeout(timer);
-      }
+      const startedAt = Date.now();
+      const { source, computer, setCookie } = await choosePage(req);
+      // One line per served page, so a tab that opened on an unexpected computer shows why.
+      logger.info("web_page_computer_chosen", {
+        source,
+        target: computer ? "computer" : "this_device",
+        duration_ms: Date.now() - startedAt,
+      });
+      return setCookie ? { computer, setCookie } : { computer };
     },
 
     /** The endpoint for a paired computer; rejects with a `ComputerRefusal`. */

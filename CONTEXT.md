@@ -317,7 +317,7 @@ A Linux computer reached over SSH where an App Shell installs, starts, and keeps
 _Avoid_: Remote host, server, SSH remote
 
 **Computer**:
-A machine whose App Server an App Shell can use: the device it runs on (for the Web App, the machine serving it), a computer reached as a Remote Device, or an SSH Computer. Exactly one Computer is in use at a time in each App Shell, and in each browser of a Web App; switching to another leaves the work on the first running.
+A machine whose App Server an App Shell can use: the device it runs on (for the Web App, the machine serving it), a computer reached as a Remote Device, or an SSH Computer. Exactly one Computer is in use at a time in each App Shell, and in each tab of a Web App; switching to another leaves the work on the first running.
 _Avoid_: Server, host, place, merging several Computers into one navigation
 
 **Place**:

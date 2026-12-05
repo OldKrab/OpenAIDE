@@ -3,6 +3,7 @@ import http from "node:http";
 import test from "node:test";
 import { ComputerRefusal } from "./computer-gateway.mjs";
 import { appServerBase, appServerTarget, injectBootstrap } from "./dev-server-routes.mjs";
+import { addressOn } from "./page-computer-address.mjs";
 import { computerCookieName, createWebComputers } from "./web-computers.mjs";
 
 const DESK = "d".repeat(64);
@@ -164,6 +165,29 @@ test("a page opens on the browser's computer while it is still paired", async ()
   // When the list cannot be read, the choice stands and that page says why.
   assert.deepEqual(await page(`${COOKIE}=${DESK}`, fakeGateway({ failList: true })), { computer: DESK });
   assert.ok(events.some((entry) => entry.event === "web_computer_choice_unverified" && entry.fields.reason === "gateway_unavailable"));
+});
+
+test("a page opens on the computer its address names before the browser's choice", async () => {
+  const { events, logger } = recordingLogger();
+  const page = (url, cookie, gateway = fakeGateway()) => createWebComputers({ gateway, logger, cookieName: COOKIE })
+    .pageComputer({ url, headers: cookie === undefined ? {} : { cookie }, socket: {} });
+
+  // A tab reloaded on this computer stays on it after another tab chose Desk.
+  assert.deepEqual(await page("/task/t1?computer=local", `${COOKIE}=${DESK}`), { computer: undefined });
+  assert.deepEqual(await page(`/settings?tab=remote&computer=${DESK}`, undefined), { computer: DESK });
+  // An address naming a computer no longer paired opens on this computer and leaves the browser's choice alone.
+  assert.deepEqual(await page(`/?computer=${LAPTOP}`, `${COOKIE}=${DESK}`), { computer: undefined });
+  assert.ok(events.some((entry) => entry.event === "web_computer_choice_dropped" && entry.fields.source === "address"));
+  // An unreadable address falls back to the browser's choice.
+  assert.deepEqual(await page("/?computer=not-an-id", `${COOKIE}=${DESK}`), { computer: DESK });
+  assert.deepEqual(await page(`/?computer=${DESK}`, undefined, fakeGateway({ failList: true })), { computer: DESK });
+});
+
+test("a page's address names its computer once, after the place it shows", () => {
+  assert.equal(addressOn("/task/t1", DESK), `/task/t1?computer=${DESK}`);
+  assert.equal(addressOn(`/settings?computer=${DESK}&tab=remote`, undefined), "/settings?tab=remote&computer=local");
+  // Two addresses for one place compare equal however each was written.
+  assert.equal(addressOn("/new-task?projectId=a%20b", DESK), addressOn(`/new-task?computer=${LAPTOP}&projectId=a+b`, DESK));
 });
 
 test("a page does not wait on a gateway that never answers", async (t) => {
