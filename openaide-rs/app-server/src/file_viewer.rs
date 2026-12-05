@@ -211,7 +211,10 @@ enum LoadedFile {
 
 fn load_path(path: &Path) -> Result<LoadedFile, FileViewerError> {
     let metadata = std::fs::metadata(path).map_err(map_io_error)?;
-    if metadata.is_dir() || !metadata.is_file() {
+    if metadata.is_dir() {
+        return Err(FileViewerError::Directory);
+    }
+    if !metadata.is_file() {
         return Err(FileViewerError::NotAFile);
     }
     let mut file = std::fs::File::open(path).map_err(map_io_error)?;

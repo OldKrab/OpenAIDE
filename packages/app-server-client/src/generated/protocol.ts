@@ -1301,7 +1301,7 @@ truncated: boolean, error?: FileViewerError | null, focusLine?: number | null, }
 
 export type FileViewerKind = "markdown" | "source" | "image" | "pdf" | "binary" | "error";
 
-export type FileViewerError = "notFound" | "permissionDenied" | "notAFile" | "unsupported" | "unreadable";
+export type FileViewerError = "notFound" | "permissionDenied" | "directory" | "notAFile" | "unsupported" | "unreadable";
 
 export type ToolImagePreview = { label: string, mediaType: string, dataUrl: string, };
 

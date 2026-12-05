@@ -40,6 +40,19 @@ fn open_keeps_a_failed_tab_with_classified_error() {
 }
 
 #[test]
+fn open_names_a_folder_so_the_client_can_show_it_in_the_tree() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("re/shots")).unwrap();
+    let registry = FileViewerRegistry::new();
+
+    let snapshot = registry.open(&client(), dir.path().to_str().unwrap(), "re/shots", None);
+
+    assert_eq!(snapshot.kind, FileViewerKind::Error);
+    assert_eq!(snapshot.error, Some(FileViewerError::Directory));
+    assert_eq!(snapshot.basename, "shots");
+}
+
+#[test]
 fn relative_href_from_handle_opens_sibling_without_a_client_path() {
     let dir = tempfile::TempDir::new().unwrap();
     std::fs::write(dir.path().join("README.md"), "See [notes](notes.md)\n").unwrap();

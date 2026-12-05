@@ -10,7 +10,7 @@ import {
   FILE_VIEWER_OPEN,
   type ProjectFilesParams,
 } from "@openaide/app-server-client";
-import { ProjectFilesPanel } from "./ProjectFilesPanel";
+import { ProjectFilesPanel, type ProjectFileRequest } from "./ProjectFilesPanel";
 import type { FileNote, FileWorkspace } from "./projectFilesModel";
 import { useProjectChanges } from "./useProjectFiles";
 import { useTaskFileViewer } from "./useTaskFileViewer";
@@ -109,10 +109,13 @@ function Harness({
   request,
   onSaveNote,
   initial = home,
+  fileRequest,
 }: {
   request: ReturnType<typeof server>;
   onSaveNote: (note: FileNote, replaces?: FileNote) => void;
   initial?: FileWorkspace;
+  /** A path opened from Chat. */
+  fileRequest?: ProjectFileRequest;
 }) {
   const connection = { request: request as never };
   const [workspace, setWorkspace] = useState(initial);
@@ -123,6 +126,7 @@ function Harness({
     <ProjectFilesPanel
       changes={changes}
       connection={connection}
+      fileRequest={fileRequest}
       notes={notes}
       onClose={() => undefined}
       onRefresh={() => undefined}
@@ -262,4 +266,73 @@ it("remembers how changes are laid out and shown", async () => {
   await render({ request: server(), onSaveNote: vi.fn() });
   expect(button("One file at a time")?.getAttribute("aria-pressed")).toBe("true");
   expect(button("Show as tree")).toBeTruthy();
+});
+
+/** `src/auth` is a folder holding one file; opening a folder answers as App Server does, with the
+ * path it resolved against the workspace. */
+function serverWithFolders() {
+  const base = server();
+  return vi.fn(async (method: string, params: ProjectFilesParams & { path: string }) => {
+    if (method === FILE_VIEWER_LIST_DIRECTORY && params.path === "src")
+      return {
+        entries: [
+          { path: "src/auth", name: "auth", directory: true },
+          { path: "src/login.ts", name: "login.ts", directory: false },
+        ],
+        truncated: false,
+      };
+    if (method === FILE_VIEWER_LIST_DIRECTORY && params.path === "src/auth")
+      return { entries: [{ path: "src/auth/token.ts", name: "token.ts", directory: false }], truncated: false };
+    if (method === FILE_VIEWER_OPEN && !params.path.includes(".")) {
+      const displayPath = params.path.startsWith("/") ? params.path : `${home.path}/${params.path}`;
+      return {
+        handle: `handle:${displayPath}`,
+        displayPath,
+        basename: displayPath.split("/").at(-1),
+        kind: "error",
+        error: "directory",
+        truncated: false,
+      };
+    }
+    return base(method, params);
+  }) as ReturnType<typeof server>;
+}
+
+const row = (path: string) => shown(`[role="treeitem"][data-path="${path}"]`);
+
+it("opens a folder named in Chat in the tree, with its parents, instead of a File Tab", async () => {
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
+  try {
+    const request = serverWithFolders();
+    await render({ request, onSaveNote: vi.fn(), fileRequest: { path: "/work/app/src/auth", sequence: 1 } });
+
+    expect(request).toHaveBeenCalledWith(FILE_VIEWER_OPEN, expect.objectContaining({ path: "src/auth" }));
+    expect(button("Files")?.getAttribute("aria-pressed")).toBe("true");
+    expect(shown('[role="tab"]')).toBeUndefined();
+    expect(row("src")?.getAttribute("aria-expanded")).toBe("true");
+    expect(row("src/auth")?.getAttribute("aria-expanded")).toBe("true");
+    expect(row("src/auth")?.getAttribute("aria-current")).toBe("true");
+    expect(row("src/auth/token.ts")).toBeTruthy();
+    expect(scrolled).toEqual([row("src/auth")]);
+
+    // Choosing a file moves the mark from the folder to that file.
+    await click(row("src/auth/token.ts"));
+    expect(row("src/auth")?.getAttribute("aria-current")).toBeNull();
+    expect(shown('[role="tab"]')?.textContent).toBe("token.ts");
+  } finally {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+it("keeps a File Tab that says so for a folder outside the workspace", async () => {
+  const request = serverWithFolders();
+  await render({ request, onSaveNote: vi.fn(), fileRequest: { path: "/elsewhere/shots", sequence: 1 } });
+
+  expect(request).toHaveBeenCalledWith(FILE_VIEWER_OPEN, expect.objectContaining({ path: "/elsewhere/shots" }));
+  expect(shown('[role="tab"]')?.textContent).toBe("shots");
+  expect(shown('[role="alert"]')?.textContent).toContain("This is a folder");
+  expect(shown('[role="alert"]')?.textContent).toContain("Only folders inside the workspace open in the file tree.");
 });

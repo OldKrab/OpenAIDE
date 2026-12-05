@@ -135,7 +135,7 @@ async function requestFileViewerSnapshot(
   try {
     const snapshot = await connection.request(method, params as never);
     console.info(
-      `file_viewer_${operation}_completed operation_id=${operationId} ${extra} outcome=${snapshot.kind} duration_ms=${Math.round(performance.now() - startedAt)}`,
+      `file_viewer_${operation}_completed operation_id=${operationId} ${extra} outcome=${snapshot.kind}${snapshot.error ? ` error_kind=${snapshot.error}` : ""} duration_ms=${Math.round(performance.now() - startedAt)}`,
     );
     return snapshot;
   } catch (error) {
