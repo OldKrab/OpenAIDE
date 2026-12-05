@@ -37,7 +37,7 @@ import {
   type FileWorkspace,
 } from "./projectFilesModel";
 import { pageError, type useProjectChanges } from "./useProjectFiles";
-import type { useTaskFileViewer } from "./useTaskFileViewer";
+import type { FileViewerTab, useTaskFileViewer } from "./useTaskFileViewer";
 import { useBackNavigation } from "./useBackNavigation";
 import "../styles/app/project-files-panel.css";
 
@@ -146,6 +146,9 @@ export function ProjectFilesPanel({
   const [closedFolders, setClosedFolders] = useState(new Set<string>());
   const [folded, setFolded] = useState(new Set<string>());
   const [expanded, setExpanded] = useState(new Set<string>());
+  /** A folder opened from a reference, shown open and marked in the tree until a file is chosen. */
+  const [revealed, setRevealed] = useState<{ path: string; sequence: number }>();
+  const reveals = useRef(0);
   const [shownDiff, setShownDiff] = useState<string>();
   const [palette, setPalette] = useState<FileSearchMode>();
   const sections = useRef(new Map<string, HTMLElement>());
@@ -178,6 +181,7 @@ export function ProjectFilesPanel({
     setClosedFolders(new Set());
     setFolded(new Set());
     setExpanded(new Set());
+    setRevealed(undefined);
     setShownDiff(undefined);
     setPhonePage("list");
   }, [workspace.id]);
@@ -208,16 +212,44 @@ export function ProjectFilesPanel({
       return next;
     });
   }
+  /** The workspace-relative form of a path, "" for the root, or undefined outside the workspace. */
+  function insideWorkspace(path: string) {
+    const normalized = path.replaceAll("\\", "/").replace(/\/$/, "");
+    const root = workspace.path.replaceAll("\\", "/").replace(/\/$/, "");
+    if (normalized === root) return "";
+    // App Server resolves a relative path against this workspace.
+    const absolute = /^(?:\/|[a-z]:\/)/i.test(normalized);
+    if (absolute && !normalized.startsWith(`${root}/`)) return undefined;
+    const parts = (absolute ? normalized.slice(root.length + 1) : normalized)
+      .split("/")
+      .filter((part) => part && part !== ".");
+    return parts.includes("..") ? undefined : parts.join("/");
+  }
   function openFile(path: string, line?: number) {
     setView("files");
     setPhonePage("reader");
+    setRevealed(undefined);
     const existing = viewer.tabs.find(
       (tab) => relative(tab.displayPath) === path,
     );
     if (existing) {
       viewer.selectTab(existing.handle);
       viewer.focusTab(existing.handle, line);
-    } else void viewer.openPath(path, line);
+    } else void viewer.openPath(path, line).then(showFolder);
+  }
+  /** A File Tab shows only files, so a folder inside the workspace opens in the tree instead.
+   * A folder outside it cannot be browsed (ADR-0033), and its tab says it is a folder. */
+  function showFolder(tab: FileViewerTab | undefined) {
+    if (tab?.kind !== "error" || tab.error !== "directory") return;
+    const path = insideWorkspace(tab.displayPath);
+    console.info(
+      `project_files_folder_reference placement=${path === undefined ? "tab" : "tree"}${path ? ` depth=${path.split("/").length}` : ""}`,
+    );
+    if (path === undefined) return;
+    viewer.closeTab(tab.handle);
+    setView("files");
+    setPhonePage("list");
+    setRevealed({ path, sequence: ++reveals.current });
   }
   function openChange(path: string) {
     setView("changes");
@@ -547,8 +579,9 @@ export function ProjectFilesPanel({
                 onExpanded={setExpanded}
                 onOpen={openFile}
                 refresh={refresh}
+                reveal={revealed}
                 scope={workspace.scope}
-                selected={activePath}
+                selected={revealed?.path ?? activePath}
               />
             </div>
           )}
@@ -619,9 +652,14 @@ export function ProjectFilesPanel({
                 ) : undefined
               }
               onClose={viewer.closeTab}
-              onOpenFromHandle={viewer.openFromHandle}
+              onOpenFromHandle={(handle, href) =>
+                void viewer.openFromHandle(handle, href).then(showFolder)
+              }
               onRefresh={(handle) => void viewer.refresh(handle)}
-              onSelect={viewer.selectTab}
+              onSelect={(handle) => {
+                setRevealed(undefined);
+                viewer.selectTab(handle);
+              }}
               readerNotes={(displayPath) =>
                 reader("file", relative(displayPath))
               }

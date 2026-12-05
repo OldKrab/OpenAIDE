@@ -86,6 +86,10 @@ pub enum FileViewerKind {
 pub enum FileViewerError {
     NotFound,
     PermissionDenied,
+    /// The path names a folder. Project files shows a folder inside the workspace in its tree;
+    /// older clients show it as an unreadable file.
+    Directory,
+    /// Neither a regular file nor a folder, such as a socket or a device.
     NotAFile,
     Unsupported,
     Unreadable,

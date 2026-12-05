@@ -96,8 +96,9 @@ export function useTaskFileViewer({
     },
     [owner, update],
   );
+  /** Resolves to the tab the open settled into, or undefined when the result was dropped. */
   const openPath = useCallback(
-    async (path: string, line?: number) => {
+    async (path: string, line?: number): Promise<FileViewerTab | undefined> => {
       if (!enabled || !owner.connection || !path.trim()) return;
       const key = path.trim();
       const pendingHandle = owner.pending.get(key);
@@ -122,28 +123,28 @@ export function useTaskFileViewer({
           return;
         }
         settle(snapshot, pending.handle, sequence === owner.sequence);
+        return snapshot;
       } catch {
-        if (currentOwner.current === owner && owner.pending.get(key) === pending.handle)
-          settle(
-            {
-              handle: pending.handle as FileViewerSnapshot["handle"],
-              displayPath: key,
-              basename: pending.basename,
-              kind: "error",
-              error: "unreadable",
-              truncated: false,
-            },
-            pending.handle,
-            sequence === owner.sequence,
-          );
+        if (currentOwner.current !== owner || owner.pending.get(key) !== pending.handle) return;
+        const failed: FileViewerSnapshot = {
+          handle: pending.handle as FileViewerSnapshot["handle"],
+          displayPath: key,
+          basename: pending.basename,
+          kind: "error",
+          error: "unreadable",
+          truncated: false,
+        };
+        settle(failed, pending.handle, sequence === owner.sequence);
+        return failed;
       } finally {
         if (owner.pending.get(key) === pending.handle) owner.pending.delete(key);
       }
     },
     [enabled, owner, settle, taskId, projectId, worktreeId],
   );
+  /** Resolves to the opened tab, or undefined when it was dropped or failed. */
   const openFromHandle = useCallback(
-    async (handle: string, href: string) => {
+    async (handle: string, href: string): Promise<FileViewerTab | undefined> => {
       if (!enabled || !owner.connection) return;
       const sequence = ++owner.sequence;
       try {
@@ -153,6 +154,7 @@ export function useTaskFileViewer({
           return;
         }
         settle(snapshot, "", sequence === owner.sequence);
+        return snapshot;
       } catch {
         /* The originating tab remains available for retry. */
       }

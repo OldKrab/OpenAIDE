@@ -225,7 +225,11 @@ function ViewerBody({
         {tab.kind === "error" ? (
           <div className="file-viewer-fallback" data-kind="error" role="alert">
             <strong>{errorLabel(tab.error)}</strong>
-            <span>This File Tab stays open. Composer is unchanged.</span>
+            <span>
+              {tab.error === "directory"
+                ? "Only folders inside the workspace open in the file tree."
+                : "This File Tab stays open. Composer is unchanged."}
+            </span>
             <div>
               <button className="file-viewer-header-action" onClick={() => onRefresh(tab.handle)} type="button">Retry</button>
               <button className="file-viewer-header-action" onClick={() => onClose(tab.handle)} type="button">Close</button>
@@ -272,6 +276,7 @@ function tabIcon(tab: FileViewerTab) {
 function errorLabel(error?: FileViewerError | null) {
   if (error === "permissionDenied") return "Permission denied";
   if (error === "notFound") return "File not found";
+  if (error === "directory") return "This is a folder";
   if (error === "notAFile") return "Not a file";
   if (error === "unsupported") return "This file cannot be previewed";
   return "Unable to read file";

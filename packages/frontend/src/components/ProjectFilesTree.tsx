@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "lucide-react";
 import type { BackendConnection, ProjectFileEntry } from "@openaide/app-server-client";
 import { ChangeCounts } from "./ProjectChangesView";
@@ -15,17 +15,20 @@ export function ProjectFilesTree({
   selected,
   changes,
   refresh,
+  reveal,
   onOpen,
 }: {
   connection: Pick<BackendConnection, "request">;
   scope: FileScope;
   expanded: Set<string>;
   onExpanded: (next: Set<string>) => void;
-  /** Workspace-relative path of the file open in the reader. */
+  /** Workspace-relative path of the file open in the reader, or of the folder just revealed. */
   selected?: string;
   /** Changed files, so the tree can show their counts. */
   changes: Map<string, ProjectFileEntry>;
   refresh: number;
+  /** A workspace-relative folder to open with its parents and scroll to; a new sequence asks again. */
+  reveal?: { path: string; sequence: number };
   onOpen: (path: string) => void;
 }) {
   const identity = scopeKey(scope);
@@ -48,7 +51,31 @@ export function ProjectFilesTree({
     // Expanding a folder reads it directly; this re-reads what is open on workspace change and refresh.
   }, [directory, refresh]);
 
+  // The folder's row exists only after its parent is read, so the scroll waits for that render.
+  const tree = useRef<HTMLDivElement>(null);
+  const scrollTo = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!reveal) return;
+    const parts = reveal.path.split("/").filter(Boolean);
+    const chain = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+    // A folder already expanded is either read or being read.
+    for (const path of chain) if (!directories[path] && !expanded.has(path)) directory(path);
+    onExpanded(new Set([...expanded, ...chain]));
+    scrollTo.current = reveal.path || undefined;
+  }, [reveal?.sequence]);
+  useEffect(() => {
+    const path = scrollTo.current;
+    if (!path) return;
+    const row = [...(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])].find(
+      (item) => item.dataset.path === path,
+    );
+    if (!row) return;
+    scrollTo.current = undefined;
+    row.scrollIntoView?.({ block: "center" });
+  });
+
   function toggle(item: ProjectFileEntry) {
+    scrollTo.current = undefined;
     const next = new Set(expanded);
     next.has(item.path) ? next.delete(item.path) : next.add(item.path);
     onExpanded(next);
@@ -107,7 +134,7 @@ export function ProjectFilesTree({
                 role="treeitem"
                 aria-level={depth + 1}
                 aria-expanded={item.directory ? open : undefined}
-                aria-current={!item.directory && selected === item.path ? "true" : undefined}
+                aria-current={selected === item.path ? "true" : undefined}
                 data-path={item.path}
                 style={{ paddingLeft: 10 + depth * 14 }}
                 onKeyDown={(event) => navigate(event, item)}
@@ -154,7 +181,7 @@ export function ProjectFilesTree({
     );
   }
   return (
-    <div role="tree" aria-label="Workspace files">
+    <div ref={tree} role="tree" aria-label="Workspace files">
       {level("", 0)}
     </div>
   );

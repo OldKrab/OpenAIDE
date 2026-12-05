@@ -21,7 +21,7 @@ it("discards and releases an open completed after switching workspaces", async (
   act(() => {
     tree = create(<Harness taskId="one" />);
   });
-  let opening!: Promise<void>;
+  let opening!: ReturnType<typeof viewer.openPath>;
   act(() => {
     opening = viewer.openPath("src/a.ts");
   });
