@@ -134,7 +134,7 @@ test("a manual workflow commits and tags an exact release version", () => {
   assert.match(versionBump, /workflow_dispatch:/);
   assert.match(versionBump, /version:/);
   assert.match(versionBump, /type: string/);
-  assert.match(versionBump, /release_notes:[\s\S]*Generated Markdown for this release[\s\S]*required: true/);
+  assert.match(versionBump, /release_notes:[\s\S]*required for a stable release[\s\S]*required: false/);
   assert.match(versionBump, /concurrency:[\s\S]*cancel-in-progress: false/);
   assert.match(versionBump, /actions\/create-github-app-token@[0-9a-f]{40}/);
   assert.match(versionBump, /client-id: \$\{\{ secrets\.RELEASE_APP_CLIENT_ID \}\}/);
@@ -147,7 +147,12 @@ test("a manual workflow commits and tags an exact release version", () => {
   assert.match(versionBump, /RELEASE_NOTES: \$\{\{ inputs\.release_notes \}\}/);
   assert.match(versionBump, /printf '%s\\n' "\$RELEASE_NOTES" > "\$notes_path"/);
   assert.match(versionBump, /node scripts\/validate-release-notes\.mjs/);
-  assert.doesNotMatch(versionBump, /releases\/generate-notes|cp release-notes\.md|git diff --quiet .*release-notes\.md/);
+  // Written notes, and every stable release, are validated before GitHub may list a prerelease's pull requests.
+  assert.match(
+    versionBump,
+    /-n "\$\{RELEASE_NOTES\/\/\[\[:space:\]\]\/\}" \|\| "\$RELEASE_VERSION" != \*-\*[\s\S]*validate-release-notes\.mjs[\s\S]*exit 0[\s\S]*releases\/generate-notes/,
+  );
+  assert.doesNotMatch(versionBump, /cp release-notes\.md|git diff --quiet .*release-notes\.md/);
   assert.match(versionBump, /node scripts\/update-extension-changelog\.mjs "\$RELEASE_VERSION" "\$notes_path"/);
   assert.match(versionBump, /git add package\.json package-lock\.json apps\/vscode-extension\/CHANGELOG\.md/);
   assert.match(versionBump, /git push --atomic origin "HEAD:refs\/heads\/main" "refs\/tags\/v\$RELEASE_VERSION"/);

@@ -54,23 +54,35 @@ Before that release:
 
 1. Confirm that `main` contains exactly the changes to release. Choose a new
    OpenAIDE version without a `v` prefix, such as `0.0.2-beta.1` or `0.0.2`.
-2. Have the release agent inspect the changes since the previous canonical
-   release and generate concise, user-facing Markdown for this release. Pass
+2. For a stable release, have the release agent inspect the changes since the
+   previous stable release, including everything its prereleases shipped, and
+   write concise, user-facing Markdown for this release. The previous stable
+   release is the first one listed by
+   `gh release list --exclude-drafts --exclude-pre-releases --limit 1`. Pass
    the final notes directly to `Version Bump`; they are not prepared, reviewed,
-   or committed as a separate repository file.
+   or committed as a separate repository file. A prerelease needs no written
+   notes; pass them only when testers must act on something, such as an App
+   Server Protocol major change.
 3. Run `Version Bump` on `main` in GitHub Actions, or dispatch it with:
 
    ```sh
+   # Prerelease: notes list the pull requests merged since the previous release.
+   gh workflow run version-bump.yml --ref main -f version=0.0.2-beta.1
+
+   # Stable release: written notes are required.
    gh workflow run version-bump.yml --ref main \
-     -f version=0.0.2-beta.1 \
+     -f version=0.0.2 \
      -f release_notes="$RELEASE_NOTES"
    ```
 
 4. `Version Bump` is serialized and cannot be cancelled in progress. It checks
    that the exact checked-out `main` commit has a completed successful CI push
-   run and validates the monotonic version and generated release notes. The
-   workflow uses those exact notes for the version commit, every GitHub Release,
-   and the stable extension changelog; prereleases do not add changelog entries.
+   run and validates the monotonic version and any written release notes. For
+   a prerelease without written notes, it asks GitHub to generate the list of
+   pull requests merged since the previous canonical release and fails if that
+   list is empty. The workflow uses those exact notes for the version commit,
+   every GitHub Release, and the stable extension changelog; prereleases do not
+   add changelog entries.
    It then updates the root package and lockfile, creates the explicit tag, and
    atomically pushes the `main` update and tag.
 5. The tag starts `Release`. It rejects tags not reachable from `main`, then

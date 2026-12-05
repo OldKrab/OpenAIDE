@@ -8,9 +8,10 @@ on:
         type: string
         required: true
       release_notes:
-        description: "Generated Markdown for this release"
+        description: "Written Markdown, required for a stable release. Leave empty for a prerelease to list its merged pull requests."
         type: string
-        required: true
+        required: false
+        default: ""
 
 permissions:
   actions: read
@@ -50,17 +51,46 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-release-main-ci.mjs --wait
 
-      - name: Validate release inputs
+      # Stable notes are written and validated. A prerelease without written notes
+      # gets GitHub's list of pull requests merged since the previous canonical release.
+      - name: Validate version and prepare release notes
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
+          # The generate-notes API documents no required permission; the App token can read and write contents.
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
         shell: bash
         run: |
           set -euo pipefail
           node scripts/release-version.mjs next "$RELEASE_VERSION"
           notes_path="$RUNNER_TEMP/release-notes.md"
-          printf '%s\n' "$RELEASE_NOTES" > "$notes_path"
-          node scripts/validate-release-notes.mjs "$RELEASE_VERSION" "$notes_path"
+          if [[ -n "${RELEASE_NOTES//[[:space:]]/}" || "$RELEASE_VERSION" != *-* ]]; then
+            printf '%s\n' "$RELEASE_NOTES" > "$notes_path"
+            node scripts/validate-release-notes.mjs "$RELEASE_VERSION" "$notes_path"
+            echo "release_notes_prepared source=written version=$RELEASE_VERSION"
+            exit 0
+          fi
+
+          # Draft releases are failed attempts, so they never start the listed range.
+          canonical_tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name')"
+          # shellcheck disable=SC2086 # Release tags contain no whitespace.
+          previous_tag="$(node scripts/release-version.mjs previous-tag "$RELEASE_VERSION" $canonical_tags)"
+          if [[ -z "$previous_tag" ]]; then
+            echo "No previous release to list changes from; pass release notes instead." >&2
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="v$RELEASE_VERSION" \
+            -f target_commitish="$(git rev-parse HEAD)" \
+            -f previous_tag_name="$previous_tag" \
+            --jq .body > "$notes_path"
+          pull_requests="$(grep -c '^\* ' "$notes_path" || true)"
+          if [[ "$pull_requests" -eq 0 ]]; then
+            echo "GitHub listed no pull requests since $previous_tag; pass release notes instead." >&2
+            exit 1
+          fi
+          echo "release_notes_prepared source=generated version=$RELEASE_VERSION previous_tag=$previous_tag pull_requests=$pull_requests"
 
       - name: Configure git
         run: |
