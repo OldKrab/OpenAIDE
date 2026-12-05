@@ -136,6 +136,15 @@ impl TaskProductApi {
             .filter(|(project_id, _)| self.native_catalog.discovery().target(project_id).is_some())
             .cloned()
             .collect::<Vec<_>>();
+        // One target per Project for the whole run, so the depth recorded as listed is the one
+        // every listing of that Project was asked for.
+        let targets = selected_workspaces
+            .iter()
+            .map(|(project_id, _)| {
+                let target = self.native_catalog.discovery().target(project_id);
+                (project_id.clone(), target.unwrap_or_default())
+            })
+            .collect::<HashMap<_, _>>();
         let mut outcomes = Vec::with_capacity(agents.len() * selected_workspaces.len());
         let mut first_error = None;
         let mut failed_projects = HashSet::<String>::new();
@@ -168,10 +177,7 @@ impl TaskProductApi {
                                 agent_id,
                                 project_id,
                                 workspace_root,
-                                self.native_catalog
-                                    .discovery()
-                                    .target(project_id)
-                                    .unwrap_or_default(),
+                                targets.get(*project_id).copied().unwrap_or_default(),
                                 &task_records,
                                 refresh_id,
                             ) {
@@ -217,6 +223,7 @@ impl TaskProductApi {
         if let Some(error) = first_error {
             return Err(error);
         }
+        self.native_catalog_refresh.record_listed_depths(targets);
 
         let mut discovered_counts = HashMap::<String, usize>::new();
         let mut projects_with_more = HashSet::<String>::new();

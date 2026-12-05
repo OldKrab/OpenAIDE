@@ -3717,6 +3717,65 @@ fn exhausted_project_deepening_does_not_restart_agent_history() {
 }
 
 #[test]
+fn deepening_no_deeper_than_already_listed_does_not_list_again() {
+    // Collapsing a Project lowers its target to 0 and expanding raises it back; the rows that
+    // target needs were listed already, so the Project must not list again or show loading.
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().join("state")).unwrap();
+    let workspace_root = temp.path().join("listed-project");
+    std::fs::create_dir_all(&workspace_root).unwrap();
+    let configured_projects = ConfiguredProjectRoots::default();
+    configured_projects
+        .enable_persistence(store.clone())
+        .unwrap();
+    let project = configured_projects
+        .add_project(&workspace_root.to_string_lossy())
+        .unwrap();
+    let project_id = project.project_id.as_str();
+    let resolver = StorageProjectResolver::new_with_configured_roots(
+        store.clone(),
+        configured_projects.clone(),
+    );
+    let agent = Arc::new(BoundedGlobalSessionAgent {
+        requested_cursors: Mutex::new(Vec::new()),
+        workspace_root: workspace_root.to_string_lossy().to_string(),
+    });
+    let api = TaskProductApi::new_with_server_requests_and_projects(
+        store,
+        Arc::new(resolver),
+        AgentRegistry::default_built_ins(),
+        agent.clone(),
+        TaskUpdateNotifier::disabled(),
+        ServerRequestRuntime::new(),
+        configured_projects,
+        crate::agent::status_cache::AgentStatusCache::default(),
+    )
+    .unwrap();
+
+    request_discovery(&api, project_id, 7);
+    wait_until(|| !project_is_loading(&api, project_id));
+    let calls_after_first_listing = agent.requested_cursors().len();
+    assert!(
+        api.native_session_catalog()
+            .discovery()
+            .project(project_id)
+            .undiscovered,
+        "the history has more rows, so it is not exhausted"
+    );
+
+    request_discovery(&api, project_id, 0);
+    request_discovery(&api, project_id, 7);
+
+    assert!(!project_is_loading(&api, project_id));
+    assert_eq!(agent.requested_cursors().len(), calls_after_first_listing);
+
+    request_discovery(&api, project_id, 12);
+    wait_until(|| !project_is_loading(&api, project_id));
+
+    assert!(agent.requested_cursors().len() > calls_after_first_listing);
+}
+
+#[test]
 fn background_native_catalog_refresh_does_not_replace_owned_task_title() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();

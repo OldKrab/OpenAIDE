@@ -76,6 +76,10 @@ impl Drop for CatalogListingPermit<'_> {
 #[derive(Default)]
 struct NativeCatalogRefreshState {
     exhausted_project_ids: HashSet<String>,
+    /// How many rows each Project's Agent listings were read to by a run that succeeded, since
+    /// the last ordinary refresh. A deepening no deeper than this lists nothing: re-expanding a
+    /// collapsed Project raises its target back to rows that were already listed.
+    listed_depths: HashMap<String, usize>,
     // TODO: unify global and Project demand by Agent plus canonical workspace;
     // separate coordinators can still repeat a context during overlapping refreshes.
     /// Projects with a deepening run in flight. Their target lives on the demand board.
@@ -173,11 +177,35 @@ impl NativeCatalogRefreshCoordinator {
     }
 
     fn begin_ordinary_refresh(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("Native Session catalog refresh state poisoned");
+        state.exhausted_project_ids.clear();
+        state.listed_depths.clear();
+    }
+
+    /// The depth a succeeded run listed this Project to, or `None` when no run has since the
+    /// last ordinary refresh.
+    fn listed_depth(&self, project_id: &str) -> Option<usize> {
         self.state
             .lock()
             .expect("Native Session catalog refresh state poisoned")
-            .exhausted_project_ids
-            .clear();
+            .listed_depths
+            .get(project_id)
+            .copied()
+    }
+
+    /// Records the targets a succeeded run listed its Projects to; a depth only grows.
+    pub(super) fn record_listed_depths(&self, depths: impl IntoIterator<Item = (String, usize)>) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("Native Session catalog refresh state poisoned");
+        for (project_id, depth) in depths {
+            let listed = state.listed_depths.entry(project_id).or_default();
+            *listed = (*listed).max(depth);
+        }
     }
 
     fn project_is_exhausted(&self, project_id: &str) -> bool {
@@ -324,6 +352,28 @@ impl TaskProductApi {
             self.native_catalog
                 .discovery()
                 .set_undiscovered(project_id.as_str(), false);
+            return;
+        }
+        let target_row_count = self
+            .native_catalog
+            .discovery()
+            .target(project_id.as_str())
+            .unwrap_or_default();
+        if let Some(listed_row_count) = self
+            .native_catalog_refresh
+            .listed_depth(project_id.as_str())
+            .filter(|listed| target_row_count <= *listed)
+        {
+            crate::logging::info(
+                "native_session_project_catalog_refresh_skipped",
+                serde_json::json!({
+                    "operation": "agent/list_sessions/project",
+                    "project_id": project_id.as_str(),
+                    "reason": "depth_already_listed",
+                    "target_row_count": target_row_count,
+                    "listed_row_count": listed_row_count,
+                }),
+            );
             return;
         }
         {
