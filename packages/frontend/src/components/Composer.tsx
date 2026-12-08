@@ -668,12 +668,20 @@ export function Composer({
       {slashPicker ? (
         <SlashCommandPicker
           activeIndex={slashPicker.activeIndex}
+          anchorRef={composerRef}
           commands={slashPicker.results}
           id={`${completionId}-commands`}
           onSelect={selectSlashCommand}
         />
       ) : null}
-      {filePicker ? <FileMentionPicker id={`${completionId}-files`} onSelect={selectFileMention} state={filePicker} /> : null}
+      {filePicker ? (
+        <FileMentionPicker
+          anchorRef={composerRef}
+          id={`${completionId}-files`}
+          onSelect={selectFileMention}
+          state={filePicker}
+        />
+      ) : null}
       <ComposerPreferencesStatus
         preferences={configOptions?.preferences}
         onResolve={onResolveConfigPreferences}

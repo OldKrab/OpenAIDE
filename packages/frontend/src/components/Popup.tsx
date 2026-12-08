@@ -20,6 +20,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEventHandler,
@@ -107,28 +108,98 @@ export function PopupPanel({ ...props }: AnchoredPopupProps) {
     : <FallbackAnchoredPopup {...props} surfaceRole="dialog" />;
 }
 
-/** Completion listbox whose editor keeps DOM focus and owns selection state. */
-export function EditorListbox({
-  children,
-  className,
-  id,
-  label,
-}: {
+type EditorListboxProps = {
+  /** The box the list opens beside, usually the whole Composer; the list renders inside it. */
+  anchorRef: RefObject<HTMLElement | null>;
   children: ReactNode;
   className?: string;
   id: string;
   label: string;
-}) {
+};
+
+/**
+ * Completion listbox whose editor keeps DOM focus and owns selection state.
+ *
+ * It opens above its anchor unless it fits only below (or, fitting on neither side, has more room
+ * below), and caps its height at the room on its side. On a phone that room ends at the page
+ * header and at the keyboard, which shrinks the page when it opens.
+ */
+export function EditorListbox(props: EditorListboxProps) {
+  const browser = typeof document !== "undefined"
+    && Boolean(document.body)
+    && typeof Element !== "undefined";
+  if (browser) return <BrowserEditorListbox {...props} />;
+  return (
+    <div aria-label={props.label} className={editorListboxClassName(props.className)} id={props.id} role="listbox">
+      {props.children}
+    </div>
+  );
+}
+
+type EditorListboxSide = "bottom-start" | "top-start";
+
+/**
+ * The gap between the list and its anchor's outer edge, as the Composer's CSS places it
+ * (6 px from inside its 1 px border). Floating UI needs it to measure the room on each side.
+ */
+const EDITOR_LISTBOX_GAP = 5;
+
+/**
+ * Floating UI only chooses the side and measures the room there; CSS pins the list's edge to the
+ * anchor on that side (`data-placement`). So when typing changes the number of results, the list
+ * grows and shrinks away from the anchor in the same frame, with no frame at a stale position.
+ */
+function BrowserEditorListbox({ anchorRef, children, className, id, label }: EditorListboxProps) {
+  // The side the list opened on stays preferred while it is open, so a list that shrinks as you
+  // type does not jump across the anchor; it changes side only when it no longer fits.
+  const [side, setSide] = useState<EditorListboxSide>("top-start");
+  const { placement, refs } = useFloating({
+    middleware: [
+      offset(EDITOR_LISTBOX_GAP),
+      // When neither side has room for the whole list, the default best-fit takes the side with more.
+      flip({
+        crossAxis: false,
+        fallbackPlacements: [side === "top-start" ? "bottom-start" : "top-start"],
+        padding: 8,
+      }),
+      size({
+        padding: 8,
+        apply({ availableHeight, elements }) {
+          // Whole pixels leave a little spare room: a list capped to fractional room can measure
+          // a hair too tall on the next pass, and flip would move it across for nothing.
+          elements.floating.style.setProperty("--oa-popup-available-height", `${Math.max(0, Math.floor(availableHeight))}px`);
+        },
+      }),
+    ],
+    placement: side,
+    // No portal and no fixed position: a list inside its anchor's scrolling ancestors measures
+    // the room inside them, below the page header, instead of in the whole window.
+    strategy: "absolute",
+    whileElementsMounted: autoUpdate,
+  });
+  useLayoutEffect(() => {
+    if (placement === "top-start" || placement === "bottom-start") setSide(placement);
+  }, [placement]);
+  useLayoutEffect(() => {
+    refs.setReference(anchorRef.current);
+    return () => refs.setReference(null);
+  }, [anchorRef, refs]);
   return (
     <div
       aria-label={label}
-      className={["oa-popup-surface", "oa-popup-listbox", className].filter(Boolean).join(" ")}
+      className={editorListboxClassName(className)}
+      data-placement={placement}
       id={id}
+      ref={refs.setFloating}
       role="listbox"
     >
       {children}
     </div>
   );
+}
+
+function editorListboxClassName(className: string | undefined) {
+  return ["oa-popup-surface", "oa-popup-listbox", className].filter(Boolean).join(" ");
 }
 
 type HoverSurfaceProps = {

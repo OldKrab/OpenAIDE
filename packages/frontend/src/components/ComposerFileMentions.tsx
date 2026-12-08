@@ -13,7 +13,7 @@ import {
   LoaderCircle,
   Presentation,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import { EditorListbox } from "./Popup";
 
@@ -209,7 +209,9 @@ export function useFileMentionPicker(
   return [visibleState, setState] as const;
 }
 
-export function FileMentionPicker({ id, state, onSelect }: {
+export function FileMentionPicker({ anchorRef, id, state, onSelect }: {
+  /** The Composer box the list opens beside. */
+  anchorRef: RefObject<HTMLElement | null>;
   id?: string;
   state: FileMentionPickerState;
   onSelect: (path: string) => void;
@@ -217,7 +219,7 @@ export function FileMentionPicker({ id, state, onSelect }: {
   const generatedId = useId();
   const listboxId = id ?? `workspace-files-${generatedId}`;
   return (
-    <EditorListbox className="composer-file-popover" id={listboxId} label="Workspace files">
+    <EditorListbox anchorRef={anchorRef} className="composer-file-popover" id={listboxId} label="Workspace files">
       {state.loading ? (
         <div className="composer-file-status" role="status">
           <LoaderCircle aria-hidden="true" size={13} /> Searching workspace…

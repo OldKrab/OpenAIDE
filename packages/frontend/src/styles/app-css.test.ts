@@ -396,10 +396,6 @@ describe("task list row styles", () => {
     expect(appCss).toMatch(/\.new-task-center\s*{[^}]*align-content:\s*start;[^}]*padding:\s*clamp\(28px,\s*16dvh,\s*112px\) 12px 12px;/);
   });
 
-  it("opens the mobile new-task slash menu below the composer instead of behind the header", () => {
-    expect(appCss).toMatch(/\.new-task-surface \.composer-slash-popover\s*{[^}]*bottom:\s*auto;[^}]*top:\s*calc\(100% \+ 6px\);/);
-  });
-
   it("keeps new-task context menus from resizing the composer layout", () => {
     expect(appCss).toMatch(/\.new-task-context-anchor\s*{[^}]*position:\s*static;/);
     expect(appCss).not.toMatch(/\.new-task-context-anchor\.context-menu-open\s*{[^}]*grid-row:\s*span 2;/);

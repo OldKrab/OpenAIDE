@@ -1442,6 +1442,31 @@ test("applies Agent options and inserts prepared slash commands", async ({ page 
   await expect(editor).toHaveText("/permission ");
 });
 
+// 390×440 is a phone with its keyboard open: the page has shrunk to the space above the
+// keyboard and the New task Composer sits in the middle of it, with less room below than above.
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 440 }]) {
+  test(`opens the slash-command list where it fits on the New task page at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await openPreparedNewTask(page);
+    await page.getByRole("textbox", { name: "Message" }).fill("/");
+    const commands = page.getByRole("listbox", { name: "Slash commands" });
+    await expect(commands.getByRole("option")).toHaveCount(3);
+    // The list is placed after it renders, so poll the settled geometry.
+    await expect.poll(async () => {
+      const [surface, composer, list] = await Promise.all([
+        page.locator(".new-task-surface").boundingBox(),
+        page.locator(".composer").boundingBox(),
+        commands.boundingBox(),
+      ]);
+      return {
+        belowPageTop: list.y >= surface.y,
+        abovePageBottom: list.y + list.height <= surface.y + surface.height,
+        besideComposer: list.y + list.height <= composer.y || list.y >= composer.y + composer.height,
+      };
+    }).toEqual({ belowPageTop: true, abovePageBottom: true, besideComposer: true });
+  });
+}
+
 test("closes the slash-command list on the platform Back action without leaving the Task", async ({ page }) => {
   await openPreparedNewTask(page);
   const editor = page.getByRole("textbox", { name: "Message" });
