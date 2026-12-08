@@ -25,6 +25,52 @@ export type SettingsRow = {
   error?: string;
   selected?: boolean;
   onOpen?: () => void;
+  /** Accessible name of `onOpen` when "Open <label>" misreads, as for a row named by an action ("Use another computer"). */
+  openLabel?: string;
+  /** The row's press waits, such as while a switch is under way; the row dims and keeps its shape. */
+  disabled?: boolean;
+  /**
+   * The row is the action that closes its list, such as "Use another computer", pressed through `onOpen`. It is one
+   * accent line without a description or chevron, so it never reads as one of the list's items.
+   */
+  action?: boolean;
+  /** Puts `status` at the start of the description line, for a row whose end holds its actions. */
+  statusInline?: boolean;
+  /** The row is one of a set to pick from, such as a computer to work on; see `SettingsRowChoice`. */
+  choice?: SettingsRowChoice;
+  /** Actions on the row's item that are not its main one, behind a ⋯ button at its end. */
+  menu?: SettingsRowMenu;
+};
+
+/**
+ * Pressing the whole row picks it, as a row of the Computers sheet does; there is no separate
+ * Use button. The one in use carries a check, the one being picked a ring in its place.
+ */
+export type SettingsRowChoice = {
+  /** Accessible name of the press, such as "Use Studio". */
+  label: string;
+  state: "available" | "chosen" | "pending";
+  onChoose: () => void;
+};
+
+export type SettingsRowAction = {
+  label: string;
+  /** Accessible name when the label needs the item's name, such as "Forget Studio". */
+  ariaLabel?: string;
+  icon?: ReactNode;
+  /** Destroys or removes something: reads red, and comes in the last group. */
+  danger?: boolean;
+  onSelect: () => void;
+};
+
+export type SettingsRowMenu = {
+  /** Accessible name of the ⋯ button and its menu, such as "Studio actions". */
+  label: string;
+  /** Facts about the item that the row leaves out, shown above the actions. */
+  details?: string;
+  /** Groups of actions, split by lines in the menu. */
+  groups: SettingsRowAction[][];
+  disabled?: boolean;
 };
 
 export type SettingsGroup = {
@@ -99,5 +145,5 @@ function groupText(group: SettingsGroup) {
 }
 
 function rowText(row: SettingsRow) {
-  return `${row.label} ${row.keywords ?? ""} ${row.description ?? ""} ${row.status?.text ?? ""} ${infoText(row.info)}`.toLowerCase();
+  return `${row.label} ${row.keywords ?? ""} ${row.description ?? ""} ${row.status?.text ?? ""} ${row.menu?.details ?? ""} ${infoText(row.info)}`.toLowerCase();
 }

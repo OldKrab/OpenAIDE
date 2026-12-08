@@ -10,9 +10,9 @@ import { errorSentence, SettingsButton, SettingsInlineError } from "./settingsKi
 
 /*
  * The two pairing dialogs of ADR-0081. Pairing has one direction: the computer to be
- * used shows a code ("Add a device"), and the device that will use it enters the code
- * ("Use another computer"). Each dialog draws that direction and names the other
- * side's control as a path, so the user knows where the code goes.
+ * used shows a code ("Give another device access"), and the device that will use it
+ * enters the code ("Use another computer"). Each dialog draws that direction and names
+ * the other side's control as a path, so the user knows where the code goes.
  */
 
 /** Names the relay at the moment pairing starts to use it: the public service (ADR 0062) or an Own Relay (ADR-0085). */
@@ -117,7 +117,7 @@ export function AddDeviceDialog({
   }, [expired, invite]);
   // A device that was not in the list when the dialog opened means the code was used.
   const paired = devices.find((device) => !knownDeviceIds.current.has(device.deviceId));
-  const title = `Add a device to ${computer}`;
+  const title = `Give another device access to ${computer}`;
 
   return (
     <PopupDialog className="settings-confirm settings-pairing" label={title} onOpenChange={(open) => { if (!open) onClose(); }} open>
@@ -167,17 +167,23 @@ export function AddDeviceDialog({
  * Spends the code another computer shows. The shell checks the code first, so a code
  * from the computer in use (named by `devices`) is refused before it is spent; success
  * moves the shell to that computer's work, and the work here keeps running.
+ *
+ * Starting OpenAIDE on a computer over SSH is the rare other way to use one, so it is a
+ * link here, offered only by a shell that can do it, rather than a row of Settings › Remote.
  */
 export function UseAnotherComputerDialog({
   device,
   devices,
   onClose,
+  onUseSsh,
   pair: spend,
 }: {
   device: "computer" | "phone";
   /** The devices snapshot of the App Server in use; its key is absent until that computer first made a code. */
   devices: DeviceCollectionSnapshot | undefined;
   onClose: () => void;
+  /** Replaces this dialog with the SSH Computer form. */
+  onUseSsh?: () => void;
   pair: (code: string, inUse?: ComputerInUse) => Promise<void>;
 }) {
   const inUse = devices?.serverKey ? { key: devices.serverKey, name: devices.serverName } : undefined;
@@ -215,7 +221,12 @@ export function UseAnotherComputerDialog({
         value={code}
       />
       {error ? <SettingsInlineError>{error}</SettingsInlineError> : null}
-      <PairingPath lead="Get the code on the computer:" steps={["Settings", "Remote", "Add a device"]} />
+      <PairingPath lead="Get the code on the computer:" steps={["Settings", "Remote", "Give another device access"]} />
+      {onUseSsh ? (
+        <button className="settings-dialog-alternative" disabled={busy} onClick={onUseSsh} type="button">
+          Use a computer over SSH instead
+        </button>
+      ) : null}
       <footer>
         <SettingsButton disabled={busy} onClick={onClose}>Cancel</SettingsButton>
         <SettingsButton busy={busy} disabled={!code.trim()} onClick={() => void pair()} variant="primary">{busy ? "Connecting…" : "Connect"}</SettingsButton>

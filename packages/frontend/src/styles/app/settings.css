@@ -393,8 +393,125 @@
   color: var(--oa-muted);
 }
 
-.settings-row:has(button.settings-row-main:hover) {
-  background: color-mix(in oklch, var(--oa-raised) 60%, transparent);
+/* A row that presses as a whole fills its height and reaches the card's left edge, so a slightly
+   missed tap still lands on it. Hover and press tint from the text colour, which shows on the card in
+   either theme; hover waits for a real pointer, so a tap on a phone leaves no tint behind. */
+.settings-row-line:has(> button.settings-row-main) {
+  padding-block: 0;
+}
+
+button.settings-row-main {
+  align-self: stretch;
+  margin-left: -16px;
+  padding: 10px 0 10px 16px;
+  border-radius: 8px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-view button.settings-row-main:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .settings-row:has(> .settings-row-line > button.settings-row-main:hover:not(:disabled)) {
+    background: color-mix(in oklch, var(--oa-text) 5%, transparent);
+  }
+}
+
+.settings-row:has(> .settings-row-line > button.settings-row-main:active:not(:disabled)) {
+  background: color-mix(in oklch, var(--oa-text) 9%, transparent);
+}
+
+/* The action that closes a list ("Use another computer"): one shorter line, its plus and words in the accent
+   colour, so it reads as something to do rather than one more item. Its plus keeps the items' icon
+   column, so its words start where their names do. */
+.settings-row.action > .settings-row-line {
+  min-height: 48px;
+}
+
+.settings-row.action .settings-row-leading,
+.settings-row.action .settings-row-copy strong {
+  color: var(--settings-accent, var(--oa-focus));
+}
+
+/* The computer in use, like the Computers sheet's: a faint tint, the icon in full colour, a check. */
+.settings-row[data-choice="chosen"] {
+  background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+}
+
+.settings-row[data-choice="chosen"] .settings-row-leading,
+.settings-row[data-choice="pending"] .settings-row-leading {
+  color: var(--oa-text);
+}
+
+.settings-row-check {
+  flex: none;
+  color: var(--oa-text);
+}
+
+/* While a switch is under way, every row but its target waits, dimmed as the sheet dims them. */
+.settings-row[data-disabled]:not([data-choice="pending"]) > .settings-row-line > .settings-row-main,
+.settings-row[data-disabled] .settings-row-chevron {
+  opacity: 0.5;
+}
+
+/* The ⋯ at a row's end. Its row keeps a tint while its menu is open, so the menu's owner is plain. */
+.settings-row-more {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  margin-right: -6px;
+  border-radius: 8px;
+  color: var(--oa-muted);
+  display: grid;
+  place-items: center;
+}
+
+button.settings-row-more[aria-expanded="true"] {
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  color: var(--oa-text);
+}
+
+@media (hover: hover) {
+  button.settings-row-more:hover:not(:disabled) {
+    background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+    color: var(--oa-text);
+  }
+}
+
+button.settings-row-more:disabled {
+  opacity: 0.5;
+}
+
+.settings-row:has(button.settings-row-more[aria-expanded="true"]) {
+  background: color-mix(in oklch, var(--oa-text) 5%, transparent);
+}
+
+.settings-row-menu-details {
+  max-width: 260px;
+  margin: 0;
+  padding: 6px 8px 4px;
+  color: var(--oa-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Status at the start of the description line: "● Offline · Last seen Dec 2, 23:19". Inline, not flex,
+   so the status words share the line's baseline and the line still ends in an ellipsis. */
+.settings-row-status-line > .settings-status {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+}
+
+.settings-row-status-line > .settings-status i {
+  display: inline-block;
+  margin: 0 6px 0 1px;
+  vertical-align: 0.1em;
+}
+
+.settings-row-status-line > .settings-status.ok {
+  color: var(--oa-text);
 }
 
 .settings-row:first-child {

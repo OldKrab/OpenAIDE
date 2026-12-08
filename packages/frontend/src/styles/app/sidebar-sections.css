@@ -283,15 +283,15 @@ body[data-shell="web"] .task-list {
 .project-task-group-actions > button:hover,
 .project-task-group-actions > button[aria-expanded="true"] { background: color-mix(in oklch, var(--oa-text) 10%, transparent); color: var(--oa-text); }
 .project-task-group-menu { min-width: 164px; }
-/* The sidebar menus' rows answer the mouse like the Composer popup's rows: rounder, with a faint tint
+/* The sidebar menus' rows, and the Settings rows' ⋯ menus, answer the mouse like the Composer popup's rows: rounder, with a faint tint
    from the text colour instead of the raised grey. Remove keeps its own red tint. */
-.oa-popup-menu:is(.project-task-group-menu, .task-row-menu) [role^="menuitem"] { border-radius: 6px; }
-.oa-popup-menu:is(.project-task-group-menu, .task-row-menu) [role^="menuitem"]:not(.danger):is(:hover:not(:disabled), :focus-visible) {
+.oa-popup-menu:is(.project-task-group-menu, .task-row-menu, .settings-row-menu) [role^="menuitem"] { border-radius: 6px; }
+.oa-popup-menu:is(.project-task-group-menu, .task-row-menu, .settings-row-menu) [role^="menuitem"]:not(.danger):is(:hover:not(:disabled), :focus-visible) {
   background: color-mix(in oklch, var(--oa-text) 6%, transparent);
 }
 /* A finger needs taller rows; the task row menu uses the same size. */
 @media (max-width: 760px) {
-  .oa-popup-menu.project-task-group-menu [role^="menuitem"] { min-height: 42px; }
+  .oa-popup-menu:is(.project-task-group-menu, .settings-row-menu) [role^="menuitem"] { min-height: 42px; }
 }
 
 .project-task-group-environment {

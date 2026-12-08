@@ -1,8 +1,9 @@
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Info } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Info, MoreHorizontal } from "lucide-react";
+import { Fragment, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { PopupDialog, PopupMenu, PopupPanel } from "../Popup";
-import { infoMatches, type InfoText, type SettingsGroup, type SettingsRow, type SettingsTone } from "./settingsModel";
+import { infoMatches, type InfoText, type SettingsGroup, type SettingsRow, type SettingsRowMenu, type SettingsTone } from "./settingsModel";
+import { useSettingsRowMotion } from "./settingsRowMotion";
 
 /** Wraps the part of `text` the search matched, so a result explains why it is listed. */
 export function mark(text: string, needle: string): ReactNode {
@@ -12,6 +13,8 @@ export function mark(text: string, needle: string): ReactNode {
 }
 
 export function SettingsGroupView({ group, needle = "" }: { group: SettingsGroup; needle?: string }) {
+  const list = useRef<HTMLUListElement>(null);
+  useSettingsRowMotion(list, group.rows.map((row) => row.id), `${needle}\u0000${group.title ?? ""}`);
   return (
     <section className="settings-group">
       {group.title || group.actions ? (
@@ -23,7 +26,7 @@ export function SettingsGroupView({ group, needle = "" }: { group: SettingsGroup
       ) : null}
       {group.notice}
       {group.rows.length ? (
-        <ul aria-label={group.title} className="settings-card">
+        <ul aria-label={group.title} className="settings-card" ref={list}>
           {group.rows.map((row) => <SettingsRowView key={row.id} needle={needle} row={row} />)}
         </ul>
       ) : group.empty ? <p className="settings-empty">{group.empty}</p> : null}
@@ -33,13 +36,33 @@ export function SettingsGroupView({ group, needle = "" }: { group: SettingsGroup
 
 export function SettingsRowView({ needle = "", row }: { needle?: string; row: SettingsRow }) {
   const label = <strong>{mark(row.label, needle)}</strong>;
-  const description = row.description ? <small>{mark(row.description, needle)}</small> : null;
+  const status = row.status ? <SettingsStatus tone={row.status.tone}>{mark(row.status.text, needle)}</SettingsStatus> : null;
+  const description = row.statusInline && status
+    ? <small className="settings-row-status-line">{status}{row.description ? <> · {mark(row.description, needle)}</> : null}</small>
+    : row.description ? <small>{mark(row.description, needle)}</small> : null;
   const leading = row.leading ? <span className="settings-row-leading">{row.leading}</span> : null;
+  const choice = row.choice;
+  // A row presses as a whole when it opens something or picks something that is not already picked.
+  const press = row.onOpen
+    ? { label: row.openLabel ?? `Open ${row.label}`, run: row.onOpen }
+    : choice && choice.state !== "chosen" ? { label: choice.label, run: choice.onChoose } : undefined;
   return (
-    <li className={["settings-row", row.selected ? "selected" : "", row.below ? "stacked" : ""].filter(Boolean).join(" ")}>
+    <li
+      className={["settings-row", row.selected ? "selected" : "", row.below ? "stacked" : "", row.action ? "action" : ""].filter(Boolean).join(" ")}
+      data-choice={choice?.state}
+      data-disabled={row.disabled || undefined}
+      data-row-key={row.id}
+    >
       <div className="settings-row-line">
-        {row.onOpen ? (
-          <button aria-label={`Open ${row.label}`} className="settings-row-main" onClick={row.onOpen} type="button">
+        {press ? (
+          <button
+            aria-busy={choice?.state === "pending" || undefined}
+            aria-label={press.label}
+            className="settings-row-main"
+            disabled={row.disabled || choice?.state === "pending"}
+            onClick={press.run}
+            type="button"
+          >
             {leading}
             <span className="settings-row-copy">{label}{description}</span>
           </button>
@@ -56,14 +79,66 @@ export function SettingsRowView({ needle = "", row }: { needle?: string; row: Se
           </span>
         )}
         <span className="settings-row-end">
-          {row.status ? <SettingsStatus tone={row.status.tone}>{mark(row.status.text, needle)}</SettingsStatus> : null}
+          {row.statusInline ? null : status}
           {row.control}
-          {row.onOpen ? <ChevronRight aria-hidden="true" className="settings-row-chevron" size={16} /> : null}
+          {/* The ring takes the check's place, so picking moves nothing at the row's end. */}
+          {choice?.state === "chosen" ? <Check aria-hidden="true" className="settings-row-check" size={18} /> : null}
+          {choice?.state === "pending" ? <span aria-hidden="true" className="place-ring settings-row-check" /> : null}
+          {/* A choice without a menu keeps the menu's place, so the checks of one list line up. */}
+          {row.menu ? <SettingsRowMenuButton menu={row.menu} /> : choice ? <span aria-hidden="true" className="settings-row-more" /> : null}
+          {row.onOpen && !row.action ? <ChevronRight aria-hidden="true" className="settings-row-chevron" size={16} /> : null}
         </span>
       </div>
       {row.below}
       {row.error ? <SettingsInlineError>{row.error}</SettingsInlineError> : null}
     </li>
+  );
+}
+
+/**
+ * A row's other actions, behind ⋯ at its end, so a phone row keeps one line and the main press
+ * stays the row's. The menu opens like the sidebar's Project and Task menus, and an item closes it
+ * before it acts, so a confirmation opens over the page instead of over the menu.
+ */
+function SettingsRowMenuButton({ menu }: { menu: SettingsRowMenu }) {
+  const [open, setOpen] = useState(false);
+  const groups = menu.groups.filter((group) => group.length > 0);
+  return (
+    <PopupMenu
+      className="settings-row-menu"
+      label={menu.label}
+      motion="pop"
+      onOpenChange={setOpen}
+      open={open}
+      placement="bottom-end"
+      trigger={(triggerProps) => (
+        <button {...triggerProps} aria-label={menu.label} className="settings-row-more" disabled={menu.disabled} type="button">
+          <MoreHorizontal aria-hidden="true" size={18} />
+        </button>
+      )}
+    >
+      {menu.details ? <p className="settings-row-menu-details" role="none">{menu.details}</p> : null}
+      {groups.map((group, index) => (
+        <Fragment key={group.map((action) => action.label).join("\u0000")}>
+          {index > 0 || menu.details ? <span className="oa-popup-menu-separator" role="separator" /> : null}
+          {group.map((action) => (
+            <button
+              aria-label={action.ariaLabel}
+              className={action.danger ? "danger" : undefined}
+              key={action.label}
+              onClick={() => {
+                setOpen(false);
+                action.onSelect();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              {action.icon}{action.label}
+            </button>
+          ))}
+        </Fragment>
+      ))}
+    </PopupMenu>
   );
 }
 

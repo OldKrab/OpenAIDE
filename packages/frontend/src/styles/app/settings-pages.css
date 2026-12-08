@@ -680,6 +680,29 @@
   font-size: 13px;
 }
 
+/* A rarer way to the same goal, such as SSH in "Use another computer": a quiet accent link. */
+.settings-dialog-alternative {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--oa-focus);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .settings-dialog-alternative:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+}
+
+.settings-dialog-alternative:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 @media (max-width: 760px) {
   .settings-identity h1 {
     font-size: 22px;

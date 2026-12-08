@@ -281,7 +281,10 @@ it("names the computer whose devices are listed and removes one after confirmati
   await mountSettings({ deviceIntents: intents, state: remoteState({ remoteAccess: "on", serverName: "workstation", devices: [phone] }) });
 
   expect([...document.querySelectorAll("h2")].map((heading) => heading.textContent)).toContain("Devices using workstation");
-  expect(row("Phone").textContent).toContain("Example 9");
+  expect(row("Phone").textContent).toContain("Offline");
+  // Who the device is and when it was paired wait in its menu, with Remove.
+  await click("Phone actions");
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain("Example 9");
 
   await click("Remove Phone");
   expect(intents.remove).not.toHaveBeenCalled();
@@ -296,11 +299,11 @@ it("adds a device with a single-use code, says where it goes, and withdraws the 
   const snapshot: DeviceCollectionSnapshot = { remoteAccess: "on", serverName: "workstation" };
   await mountSettings({ deviceIntents: intents, state: remoteState(snapshot) });
 
-  await click("Add a device");
+  await click("Give another device access");
   await settle();
 
   expect(intents.createInvite).toHaveBeenCalledOnce();
-  const adding = dialog("Add a device to workstation");
+  const adding = dialog("Give another device access to workstation");
   expect(adding?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("a new device uses workstation");
   expect(document.querySelector('[aria-label="Pairing code as a QR code"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="Pairing code text"]')?.textContent).toBe("OAI1 ABCD EFGH");
@@ -308,7 +311,7 @@ it("adds a device with a single-use code, says where it goes, and withdraws the 
     .toBe("On the other device: Settings, then Remote, then Use another computer, or the first screen of a new phone.");
 
   await mountSettings({ deviceIntents: intents, state: remoteState({ ...snapshot, devices: [phone] }) });
-  expect(dialog("Add a device to workstation")?.textContent).toContain("Phone can use workstation");
+  expect(dialog("Give another device access to workstation")?.textContent).toContain("Phone can use workstation");
 
   await click("Done");
   expect(intents.cancelInvite).toHaveBeenCalled();
@@ -334,10 +337,28 @@ it("shows which computer the Desktop is connected to and switches to another", a
   await settle();
 
   expect(row("This computer").textContent).toContain("In use");
+  // The computer in use is not pressable; every other row switches when pressed.
+  expect(buttons("Use This computer")).toHaveLength(0);
   await click("Use Studio");
   await settle();
 
   expect(computers.use).toHaveBeenCalledWith(studio.id, expect.stringMatching(/^computer-switch-/));
+});
+
+it("shows a switch under way on its target only, with Cancel there", async () => {
+  const computers = { ...desktopComputers(), use: vi.fn(() => new Promise<never>(() => undefined)), cancel: vi.fn(async () => undefined) };
+  useShell({ computers });
+  await mountSettings({ state: { activeTab: "remote", loading: false } });
+  await settle();
+
+  await click("Use Studio");
+  await settle();
+
+  expect(row("Studio").textContent).toContain("Connecting…");
+  expect(row("This computer").textContent).not.toContain("In use");
+  expect((button("Studio actions") as HTMLButtonElement).disabled).toBe(true);
+  await click("Cancel");
+  expect(computers.cancel).toHaveBeenCalled();
 });
 
 it("offers to set up a phone that cannot run its own workspace instead of switching to it", async () => {
@@ -363,6 +384,7 @@ it("forgets a paired computer only after saying what happens", async () => {
   await mountSettings({ state: { activeTab: "remote", loading: false } });
   await settle();
 
+  await click("Studio actions");
   await click("Forget Studio");
   expect(computers.forget).not.toHaveBeenCalled();
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Work moves to this computer");
@@ -380,13 +402,15 @@ it("ends the computers with Use another computer, which spends a pasted code and
   await mountSettings({ state: remoteState({ remoteAccess: "on", serverName: "workstation", serverKey }) });
   await settle();
 
-  const computerRows = [...document.querySelector('[aria-label="Open Use another computer"]')!.closest("ul")!.children];
+  const computerRows = [...document.querySelector('[aria-label="Use another computer"]')!.closest("ul")!.children];
   expect(computerRows.at(-1)?.textContent).toContain("Use another computer");
-  await click("Open Use another computer");
+  await click("Use another computer");
   const entering = dialog("Use another computer");
   expect(entering?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("This computer uses a computer");
   expect(entering?.querySelector(".settings-pairing-path")?.getAttribute("aria-label"))
-    .toBe("Get the code on the computer: Settings, then Remote, then Add a device");
+    .toBe("Get the code on the computer: Settings, then Remote, then Give another device access");
+  // A shell that cannot start OpenAIDE over SSH offers no way to.
+  expect(buttons("Use a computer over SSH instead")).toHaveLength(0);
   expect((button("Connect") as HTMLButtonElement).disabled).toBe(true);
   await type("Code from the computer", "OAI1 ABCD");
   await click("Connect");
@@ -409,14 +433,19 @@ function sshComputers(status = { computerId: devbox.id, runningVersion: "0.9.0",
   };
 }
 
-it("adds an SSH computer by host and offers the hosts from the SSH configuration", async () => {
+it("adds an SSH computer from Use another computer, by host, offering the hosts from the SSH configuration", async () => {
   const ssh = sshComputers();
   useShell({ computers: { ...desktopComputers([]), ssh } });
   await mountSettings({ state: { activeTab: "remote", loading: false } });
   await settle();
 
-  await click("Add SSH computer");
+  // SSH is the rare way to use a computer, so it is not a row of its own.
+  expect(buttons("Use a computer over SSH")).toHaveLength(0);
+  await click("Use another computer");
+  await click("Use a computer over SSH instead");
   await settle();
+  expect(dialog("Use another computer")).toBeFalsy();
+  expect(dialog("Use a computer over SSH")).toBeTruthy();
   expect([...document.querySelectorAll("#settings-ssh-hosts option")].map((option) => option.getAttribute("value"))).toEqual(["devbox", "build-1"]);
   expect((button("Add and connect") as HTMLButtonElement).disabled).toBe(true);
   await type("Host", " devbox ");
@@ -433,6 +462,7 @@ it("names an SSH computer by its destination and stops OpenAIDE there only after
   await settle();
 
   expect(row("devbox").textContent).toContain("SSH · me@devbox");
+  await click("devbox actions");
   await click("Stop OpenAIDE on devbox");
   expect(ssh.stop).not.toHaveBeenCalled();
   expect(dialog("Stop OpenAIDE on devbox?")?.textContent).toContain("ending work in progress");
@@ -487,7 +517,7 @@ function phoneShell(snapshot: object, listed: object[] = []) {
 const phoneDevbox = { id: "c".repeat(32), name: "devbox", destination: "me@devbox:2222", current: true };
 const phoneLab = { id: "d".repeat(32), name: "lab", destination: "me@lab", current: false };
 
-it("lists the phone's SSH computers beside paired ones and adds one through the phone", async () => {
+it("lists the phone's SSH computers beside paired ones, and leaves adding one to the phone's pairing screen", async () => {
   const execute = phoneShell({ remote: true, computer: "devbox", sshComputers: [phoneDevbox, phoneLab], sshAvailable: true, ssh: null });
   await mountSettings({ state: { activeTab: "remote", loading: false } });
   await settle();
@@ -495,8 +525,7 @@ it("lists the phone's SSH computers beside paired ones and adds one through the 
   expect(row("devbox").textContent).toContain("SSH · me@devbox:2222");
   await click("Use lab");
   expect(execute).toHaveBeenCalledWith({ action: "use_ssh", id: phoneLab.id });
-  await click("Add SSH computer");
-  expect(execute).toHaveBeenCalledWith({ action: "ssh_add" });
+  expect(buttons("Use a computer over SSH")).toHaveLength(0);
 });
 
 it("switches to a phone's SSH computer it lists with the others, and stops it through the phone", async () => {
@@ -508,6 +537,7 @@ it("switches to a phone's SSH computer it lists with the others, and stops it th
   await mountSettings({ state: { activeTab: "remote", loading: false } });
   await settle();
 
+  await click("lab actions");
   expect(buttons("Stop OpenAIDE on lab")).toHaveLength(1);
   await click("Stop OpenAIDE on lab");
   await click("Stop");
@@ -516,14 +546,6 @@ it("switches to a phone's SSH computer it lists with the others, and stops it th
   await click("Use lab");
   expect(execute.computers.use).toHaveBeenCalledWith(`ssh:${phoneLab.id}`, expect.any(String));
   expect(execute).not.toHaveBeenCalledWith({ action: "use_ssh", id: phoneLab.id });
-});
-
-it("offers no SSH computers on a phone build that cannot install on them", async () => {
-  phoneShell({ remote: false, computer: "", sshComputers: [], sshAvailable: false });
-  await mountSettings({ state: { activeTab: "remote", loading: false } });
-  await settle();
-
-  expect(buttons("Add SSH computer")).toHaveLength(0);
 });
 
 it("stops and updates the phone's SSH computer only after their warnings", async () => {
@@ -535,6 +557,7 @@ it("stops and updates the phone's SSH computer only after their warnings", async
   await mountSettings({ deviceIntents: intents, state: { activeTab: "remote", loading: false } });
   await settle();
 
+  await click("devbox actions");
   await click("Stop OpenAIDE on devbox");
   expect(execute).not.toHaveBeenCalledWith({ action: "stop_ssh", id: phoneDevbox.id });
   await click("Stop");
