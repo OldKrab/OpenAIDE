@@ -1,6 +1,6 @@
 # Pairing Has One Direction
 
-Status: accepted; replaces the join request of ADR-0062
+Status: accepted; replaces the join request of ADR-0062; action names and the place of SSH amended below
 
 [ADR-0062](0062-remote-devices-are-app-server-clients.md) paired in two directions. In an invite, the computer shows a code. In a join request, the new device shows a code and the computer reads it. Both directions used the same mirrored pair of buttons, "Show code" and "Enter code", and the code alone did not say which side should show it or which side should enter it. Users entered a code on the wrong device. The Web App also had no way to use another computer at all. Pairing now has only the invite direction. Each side's action is named by what the user wants to do there.
 
@@ -40,3 +40,12 @@ Status: accepted; replaces the join request of ADR-0062
 - Every Remote Device must update together with the computers it uses. A device with the older protocol major is refused with the usual message to update.
 - The Mobile App loses "Show my code". The `remote pair` command keeps printing an invite, and its text now names the other side's action.
 - To recognize the code of the Computer in use, a device needs that App Server's public key. The App Server Protocol carries it in the devices snapshot from version 4.0.
+
+## Amendment: the actions say who uses whom, and SSH is part of Use another computer
+
+"Add a device" and "Add SSH computer" used one verb for opposite directions. The first lets another device use this Computer; the second makes this device use another Computer. On the Remote page they looked alike, so a first-time user could not tell which way each one went.
+
+- **Add a device** is renamed **Give another device access**. Its dialog is titled "Give another device access to <computer>", and the entry dialog's path, the phone's pairing screen, and the message for a code from an older OpenAIDE name it.
+- **Use another computer** keeps its name and is the only action at the end of the Computers list.
+- **An SSH Computer is added from Use another computer.** Few users start OpenAIDE over SSH ([ADR-0069](0069-ssh-computers-are-started-like-termux.md)), so it has no row on Settings › Remote or on the phone's Connection page. Where the shell can start OpenAIDE over SSH, the code dialog offers "Use a computer over SSH instead", which replaces the dialog with the SSH form. The phone's pairing screen shows "Use a computer over SSH" on a line of its own, apart from Scan code and Enter code. The SSH form is titled "Use a computer over SSH".
+- The phone's first screen still offers an SSH Computer as one of its three choices.

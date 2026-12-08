@@ -98,6 +98,17 @@
     white-space: normal;
   }
 
+  .settings-row.action > .settings-row-line {
+    min-height: 52px;
+  }
+
+  /* A finger-sized ⋯; its icon stays where the card's padding ends. */
+  .settings-row-more {
+    width: 40px;
+    height: 40px;
+    margin-right: -10px;
+  }
+
   .settings-keys {
     display: none;
   }

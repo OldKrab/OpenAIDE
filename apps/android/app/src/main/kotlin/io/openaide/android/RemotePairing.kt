@@ -33,7 +33,7 @@ internal object RemotePairing {
         val invite = try { parseInvite(code) } catch (error: CodeException) {
             when (error) {
                 is CodeException.FromOlderOpenAide -> refuse("from_older_openaide", callback,
-                    "This code comes from an older OpenAIDE. Update OpenAIDE on that device, then make a code on the computer it should use: Settings › Remote › Add a device.")
+                    "This code comes from an older OpenAIDE. Update OpenAIDE on that device, then make a code on the computer it should use: Settings › Remote › Give another device access.")
                 is CodeException.Malformed -> refuse("malformed", callback, "The code is incomplete. Scan or paste it again.")
                 is CodeException.NotAPairingCode -> refuse("not_a_pairing_code", callback, "This isn’t an OpenAIDE code.")
             }

@@ -11,7 +11,7 @@ The Web App could use only the App Server of the machine that serves it. A user 
 - **Each tab keeps its Computer.** The Computer in use is chosen in each browser tab, not by the deployment. The server routes each page's requests to the App Server that page uses. When one tab switches, no other tab or browser moves, and reloading a tab keeps it on its Computer. A new tab opens on the Computer its browser chose last.
 - **The Web App's own App Server keeps running** while a browser uses another Computer, as on the Desktop.
 - **The other Computer sees one Remote Device**, named after the machine that serves the Web App, however many browsers use it.
-- **Sharing works as in any App Shell.** A browser adds a device to the Computer it is using with **Add a device**. To share a different Computer, it switches to that Computer first.
+- **Sharing works as in any App Shell.** A browser adds a device to the Computer it is using with **Give another device access**. To share a different Computer, it switches to that Computer first.
 
 ## Mechanism
 

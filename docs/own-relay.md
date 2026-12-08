@@ -34,7 +34,7 @@ The relay runs as its own user, `openaide-relay`, which must be able to read tho
 
 On the computer your phone connects to, open **Settings › Remote**, choose to use your own relay, and paste the relay key.
 
-Changing the relay removes every paired device, so pair your phone again afterwards with **Add a device**. The new Pairing Code tells the phone which relay to use.
+Changing the relay removes every paired device, so pair your phone again afterwards with **Give another device access**. The new Pairing Code tells the phone which relay to use.
 
 Without the desktop app, run `openaide-app-server remote relay set` on that computer, paste the key, and press Enter.
 

@@ -174,8 +174,8 @@ function render() {
         : computerRow(computer)).join('')
       + ssh.map(sshRow).join('')
       + '</div><div class="group">'
+      // SSH is the rare way to use a computer, offered inside Use another computer.
       + row('qr', 'Use another computer', 'remote_screen', '', 'Scan the code it shows')
-      + row('server', 'Add an SSH computer', 'ssh_add', '', sshDetail())
       + '</div><div class="group">'
       // A paired computer's Tasks only notify here; work on this phone or an SSH Computer
       // is also held by this phone in the background.
@@ -198,8 +198,11 @@ function render() {
     // Computers already paired can be used again without a new code.
     const known = (state.computers || []).filter(computer => !computer.current);
     page.innerHTML = heading('Use another computer') + direction()
-      + '<p class="intro">Get the code on the computer:</p>' + path('Settings', 'Remote', 'Add a device') + hint()
+      + '<p class="intro">Get the code on the computer:</p>' + path('Settings', 'Remote', 'Give another device access') + hint()
       + known.map(computer => `<div class="panel"><span class="copy"><h2>${escape(computer.name || 'Your computer')}</h2><small>Already paired</small></span><button class="mini" data-action="use_computer" data-id="${escape(computer.id)}">Use</button></div>`).join('')
+      // Starting OpenAIDE over SSH is the rare other way to use a computer: a line of its own
+      // here, apart from the code buttons at the bottom, rather than a row of Settings › Remote.
+      + (state.sshAvailable ? '<div class="group">' + row('server', 'Use a computer over SSH', 'ssh_add', '', 'A Linux computer you sign in to') + '</div>' : '')
       + '<div class="actions">'
       + (firstRun ? '' : '<p class="caution">Switching closes this view. Unsent drafts are lost.</p>')
       + `<form id="pair-form" ${pasteOpen ? '' : 'hidden'}><textarea id="code" name="code" rows="3" aria-label="Code from the computer" placeholder="OAI1…" autocapitalize="characters" autocomplete="off" spellcheck="false" required></textarea><button class="secondary" type="submit">Connect</button></form>`

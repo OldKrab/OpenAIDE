@@ -343,7 +343,8 @@ export function SettingsView({
               {current.action ? <span className="settings-header-end">{current.action}</span> : null}
             </header>
             {current.notice}
-            {current.groups.map((group) => <SettingsGroupView group={group} key={group.id} needle={needle} />)}
+            {/* Keyed by section too, so a group never animates into another section's group of the same id. */}
+            {current.groups.map((group) => <SettingsGroupView group={group} key={`${current.id}:${group.id}`} needle={needle} />)}
           </>
         ) : null)}
         {current ? sections.find((section) => section.id === current.id)?.overlay : null}

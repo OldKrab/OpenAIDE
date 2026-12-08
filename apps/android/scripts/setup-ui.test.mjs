@@ -56,9 +56,24 @@ test('the first screen offers to use another computer, which says this phone use
     view.document.querySelector('[data-screen="remote"]').click();
     assert.equal(view.document.querySelector('h1').textContent, 'Use another computer');
     assert.equal(view.document.querySelector('.direction').getAttribute('aria-label'), 'This phone uses a computer');
-    assert.equal(view.document.querySelector('.path').getAttribute('aria-label'), 'Settings, then Remote, then Add a device');
+    assert.equal(view.document.querySelector('.path').getAttribute('aria-label'), 'Settings, then Remote, then Give another device access');
     assert.equal(view.document.querySelector('#pair-form button[type="submit"]').textContent, 'Connect');
   } finally { view.close(); }
+});
+
+test('using another computer offers SSH on a line of its own, apart from the code buttons', () => {
+  const view = setup({ initial: 'remote', sshAvailable: true });
+  try {
+    const ssh = view.document.querySelector('[data-action="ssh_add"]');
+    assert.match(ssh.textContent, /Use a computer over SSH/);
+    assert.equal(ssh.closest('.actions'), null);
+    ssh.click();
+    assert.deepEqual(view.actions.at(-1), { action: 'ssh_add' });
+  } finally { view.close(); }
+  const without = setup({ initial: 'remote', sshAvailable: false });
+  try {
+    assert.equal(without.document.querySelector('[data-action="ssh_add"]'), null);
+  } finally { without.close(); }
 });
 
 test('pairing asks for a code, never an address or password, and keeps a pasted code through progress', () => {

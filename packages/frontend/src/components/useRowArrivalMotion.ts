@@ -32,7 +32,8 @@ export function useRowArrivalMotion(list: RefObject<HTMLElement | null>, rowKeys
   }, [signature, open, list]);
 }
 
-function growIn(row: HTMLElement, reduced: boolean) {
+/** Grows one row from nothing to its height while it fades in; with reduced motion it only fades in. */
+export function growIn(row: HTMLElement, reduced: boolean) {
   if (reduced) {
     row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: REDUCED_FADE_MS, easing: "ease-out" });
     return;

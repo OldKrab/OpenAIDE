@@ -12,7 +12,7 @@ pub fn refused_code(error: PairingCodeError) -> (&'static str, &'static str) {
     match error {
         PairingCodeError::FromOlderOpenAide => (
             "from_older_openaide",
-            "This code comes from an older OpenAIDE. Update OpenAIDE on that device, then make a code on the computer it should use: Settings › Remote › Add a device.",
+            "This code comes from an older OpenAIDE. Update OpenAIDE on that device, then make a code on the computer it should use: Settings › Remote › Give another device access.",
         ),
         PairingCodeError::Malformed => ("malformed", "The code is incomplete. Copy it again."),
         PairingCodeError::NotAPairingCode => ("not_a_code", "This isn't an OpenAIDE code."),

@@ -39,8 +39,8 @@ export function AddSshComputerDialog({ ssh, onClose }: { ssh: SshComputersCapabi
     }
   };
   return (
-    <PopupDialog className="settings-confirm" label="Add an SSH computer" onOpenChange={(open) => { if (!open && !busy) onClose(); }} open>
-      <strong>Add an SSH computer</strong>
+    <PopupDialog className="settings-confirm" label="Use a computer over SSH" onOpenChange={(open) => { if (!open && !busy) onClose(); }} open>
+      <strong>Use a computer over SSH</strong>
       <p>OpenAIDE installs itself on the Linux computer over SSH and keeps running there while agents work. It uses your SSH configuration and keys, and asks here for anything else. OpenAIDE then switches to that computer.</p>
       <SettingsField hint={hosts.length ? "Choose a host from your SSH configuration or type one." : undefined} label="Host">
         <input

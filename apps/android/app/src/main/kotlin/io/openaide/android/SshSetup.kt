@@ -50,7 +50,7 @@ internal class SshSetup private constructor(private val activity: Activity, priv
         val host = field(form, "Host", "user@host or user@host:port", destination)
         val label = field(form, "Name (optional)", "Build server", name)
         if (error != null) host.error = error
-        dialog("Add an SSH computer", form, "Next", { dialog ->
+        dialog("Use a computer over SSH", form, "Next", { dialog ->
             destination = host.text.toString().trim()
             name = label.text.toString()
             val parsed = SshComputers.parseDestination(destination, null)
