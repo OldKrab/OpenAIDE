@@ -1,3 +1,4 @@
+use crate::file_references::{FileReferencesParams, FileReferencesResult};
 use crate::project_files::{ProjectFilesParams, ProjectFilesResult};
 use crate::task::{
     TaskQueueResumeParams, TaskQueueResumeResult, TaskStopBackgroundCommandParams,
@@ -784,6 +785,12 @@ protocol_method!(
     FILE_VIEWER_EXISTING_FILES,
     ProjectFilesParams,
     ProjectFilesResult
+);
+protocol_method!(
+    FileViewerResolveReferences,
+    FILE_VIEWER_RESOLVE_REFERENCES,
+    FileReferencesParams,
+    FileReferencesResult
 );
 protocol_method!(
     FileViewerChanges,

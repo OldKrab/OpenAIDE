@@ -11,6 +11,7 @@ fn only_read_only_requests_that_already_run_off_the_protocol_lock_are_concurrent
         FILE_VIEWER_LIST_DIRECTORY,
         FILE_VIEWER_SEARCH,
         FILE_VIEWER_EXISTING_FILES,
+        FILE_VIEWER_RESOLVE_REFERENCES,
         FILE_VIEWER_CHANGES,
         FILE_VIEWER_DIFF,
         TASK_IMAGE,

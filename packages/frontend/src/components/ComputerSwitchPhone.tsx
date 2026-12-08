@@ -1,11 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { Check, ChevronsUpDown, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { ComputersSnapshot } from "../services/computers";
 import { useComputerSwitch, type ComputerSwitch } from "../services/computerSwitch";
 import { PlaceIcon, computerLinkWords, notePlaceInUse, phonePlaceOrder, placeInSentence, placeInUse, placesOf, type ComputerLink, type Place } from "./computerPlaces";
 import { usePlaceHold } from "./ComputerHoldMenu";
 import { focusPlaceControl } from "./ComputerSwitchStatus";
-import { reducedMotion, spring } from "./composerMotion";
+import { BottomSheet } from "./BottomSheet";
 import { rememberDrawerAfterSwitch } from "./switchArrival";
 
 /**
@@ -112,20 +112,9 @@ function PlaceState({ link }: { link: ComputerLink | "switching" | undefined }) 
   return <span aria-hidden="true" className="place-dot" data-link={link} />;
 }
 
-/** The sheet's opening and closing; the sheet header drags it down. */
-const SHEET_SPRING = 26;
-const SHEET_RETURN_SPRING = 30;
-const SHEET_CLOSE_MS = 200;
-const BACKDROP_FADE_IN_MS = 220;
-/** A drag past this share of the sheet's height, or a faster flick, closes it. */
-const CLOSE_DRAG_SHARE = 0.25;
-const CLOSE_FLICK_PX_PER_MS = 0.5;
-const FLICK_SPAN_MS = 100;
-
 /**
- * Every place, thumb high, and the way to add one. A native modal dialog, as the Composer's
- * options sheet: focus stays inside, Escape and a tap outside close it, focus returns to the
- * button. Picking a place closes the sheet at once; the switch shows the wait in the drawer.
+ * Every place, thumb high, and the way to add one, in the shared phone sheet. Picking a place
+ * closes the sheet at once; the switch shows the wait in the drawer.
  */
 function PlaceSheet({ device, inUse, linkOf, onChoose, onClose, onUseAnotherComputer, open, pending, places, returnFocus }: {
   device: ComputersSnapshot["device"];
@@ -139,94 +128,35 @@ function PlaceSheet({ device, inUse, linkOf, onChoose, onClose, onUseAnotherComp
   places: Place[];
   returnFocus: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [shown, setShown] = useState(open);
-  if (open && !shown) setShown(true);
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element || !shown) return undefined;
-    if (open) {
-      if (!element.open) element.showModal();
-      if (!reducedMotion() && typeof element.animate === "function") {
-        const { duration, easing } = spring(SHEET_SPRING);
-        element.animate([{ transform: "translateY(100%)" }, { transform: "translateY(0)" }], { duration, easing });
-        element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: BACKDROP_FADE_IN_MS, easing: "ease-out", pseudoElement: "::backdrop" });
-      }
-      return undefined;
-    }
-    // A tap does not always focus the button that opened the sheet, so focus is handed back to it.
-    const finish = () => {
-      element.close();
-      element.style.transform = "";
-      setShown(false);
-      setTimeout(returnFocus, 0);
-    };
-    if (reducedMotion() || typeof element.animate !== "function") {
-      finish();
-      return undefined;
-    }
-    const from = element.style.transform || "translateY(0)";
-    const leaving = element.animate([{ transform: from }, { transform: "translateY(100%)" }], { duration: SHEET_CLOSE_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" });
-    const fading = element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SHEET_CLOSE_MS, easing: "ease-in", fill: "forwards", pseudoElement: "::backdrop" });
-    leaving.onfinish = () => {
-      finish();
-      leaving.cancel();
-      fading.cancel();
-    };
-    return () => { leaving.onfinish = null; };
-    // The sheet opens and closes on `open`; `returnFocus` is read when it has closed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, shown]);
-
-  const drag = useSheetDrag(dialog, onClose);
-  if (!shown) return null;
   return (
-    <dialog
-      aria-labelledby={titleId}
-      className="place-sheet"
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      ref={dialog}
-    >
-      <div className="place-sheet-grip" {...drag}>
-        <span aria-hidden="true" className="place-sheet-handle" />
-        <div className="place-sheet-header">
-          <h2 id={titleId}>Computers</h2>
-          <button aria-label="Close computers" className="place-sheet-close" onClick={onClose} type="button"><X size={20} /></button>
-        </div>
-      </div>
-      {/* Buttons, not radios: a row acts at once, as a pick in a menu does, and arrows do not move a choice. */}
-      <div aria-labelledby={titleId} className="place-sheet-list" role="group">
-        {places.map((place) => {
-          const state = linkOf(place);
-          const kind = placeKind(place, state);
-          return (
-            <button
-              aria-current={place.id === inUse || undefined}
-              aria-disabled={pending !== undefined || undefined}
-              className="place-sheet-row"
-              data-chosen={place.id === (pending ?? inUse) || undefined}
-              key={place.id || "here"}
-              onClick={() => (pending === undefined ? onChoose(place) : undefined)}
-              type="button"
-            >
-              <span className="place-sheet-icon"><PlaceIcon device={device} kind={place.kind} size={20} /></span>
-              <span className="place-sheet-copy">
-                <span className="place-sheet-name">{place.label}</span>
-                {kind ? <small>{kind}</small> : null}
-              </span>
-              {state === "switching" ? <span aria-hidden="true" className="place-ring" /> : place.id === (pending ?? inUse) ? <Check aria-hidden="true" className="place-sheet-check" size={20} /> : null}
-            </button>
-          );
-        })}
-        <button className="place-sheet-row place-sheet-add" onClick={onUseAnotherComputer} type="button">
-          <span className="place-sheet-icon"><Plus aria-hidden="true" size={20} /></span>
-          <span className="place-sheet-copy"><span className="place-sheet-name">Use another computer</span></span>
-        </button>
-      </div>
-    </dialog>
+    <BottomSheet className="place-sheet" closeLabel="Close computers" onClose={onClose} open={open} returnFocus={returnFocus} title="Computers">
+      {places.map((place) => {
+        const state = linkOf(place);
+        const kind = placeKind(place, state);
+        return (
+          <button
+            aria-current={place.id === inUse || undefined}
+            aria-disabled={pending !== undefined || undefined}
+            className="bottom-sheet-row place-sheet-row"
+            data-chosen={place.id === (pending ?? inUse) || undefined}
+            key={place.id || "here"}
+            onClick={() => (pending === undefined ? onChoose(place) : undefined)}
+            type="button"
+          >
+            <span className="bottom-sheet-icon"><PlaceIcon device={device} kind={place.kind} size={20} /></span>
+            <span className="bottom-sheet-copy">
+              <span className="bottom-sheet-name">{place.label}</span>
+              {kind ? <small>{kind}</small> : null}
+            </span>
+            {state === "switching" ? <span aria-hidden="true" className="place-ring" /> : place.id === (pending ?? inUse) ? <Check aria-hidden="true" className="place-sheet-check" size={20} /> : null}
+          </button>
+        );
+      })}
+      <button className="bottom-sheet-row place-sheet-row place-sheet-add" onClick={onUseAnotherComputer} type="button">
+        <span className="bottom-sheet-icon"><Plus aria-hidden="true" size={20} /></span>
+        <span className="bottom-sheet-copy"><span className="bottom-sheet-name">Use another computer</span></span>
+      </button>
+    </BottomSheet>
   );
 }
 
@@ -235,47 +165,4 @@ function placeKind(place: Place, state: ComputerLink | "switching" | undefined) 
   const kind = place.kind === "here" ? "" : place.kind === "ssh" ? "Over SSH" : "Paired computer";
   const link = state === undefined ? "" : state === "connected" ? "In use" : computerLinkWords[state];
   return [kind, link].filter(Boolean).join(" · ");
-}
-
-/** The sheet's header follows a finger down; past a quarter of its height, or on a flick, it closes. */
-function useSheetDrag(dialog: RefObject<HTMLDialogElement | null>, close: () => void) {
-  const start = useRef<{ y: number; id: number; samples: { y: number; t: number }[] } | undefined>(undefined);
-  return {
-    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
-      if ((event.target as HTMLElement).closest("button")) return;
-      start.current = { y: event.clientY, id: event.pointerId, samples: [{ y: event.clientY, t: event.timeStamp }] };
-      event.currentTarget.setPointerCapture(event.pointerId);
-    },
-    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
-      const drag = start.current;
-      const element = dialog.current;
-      if (!drag || !element || drag.id !== event.pointerId) return;
-      drag.samples.push({ y: event.clientY, t: event.timeStamp });
-      element.style.transform = `translateY(${Math.max(0, event.clientY - drag.y)}px)`;
-    },
-    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
-      const drag = start.current;
-      const element = dialog.current;
-      start.current = undefined;
-      if (!drag || !element) return;
-      const last = drag.samples.at(-1)!;
-      const travelled = Math.max(0, last.y - drag.y);
-      const recent = drag.samples.filter((sample) => event.timeStamp - sample.t <= FLICK_SPAN_MS);
-      const first = recent[0] ?? last;
-      const speed = event.timeStamp - first.t > 0 ? (last.y - first.y) / (event.timeStamp - first.t) : 0;
-      if (travelled > element.offsetHeight * CLOSE_DRAG_SHARE || speed > CLOSE_FLICK_PX_PER_MS) {
-        close();
-        return;
-      }
-      element.style.transform = "";
-      if (travelled > 0 && !reducedMotion()) {
-        const { duration, easing } = spring(SHEET_RETURN_SPRING);
-        element.animate([{ transform: `translateY(${travelled}px)` }, { transform: "translateY(0)" }], { duration, easing });
-      }
-    },
-    onPointerCancel: () => {
-      start.current = undefined;
-      if (dialog.current) dialog.current.style.transform = "";
-    },
-  };
 }

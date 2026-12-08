@@ -226,4 +226,5 @@ impl Runtime {
     }
 }
 
+pub mod file_references;
 pub mod project_files;

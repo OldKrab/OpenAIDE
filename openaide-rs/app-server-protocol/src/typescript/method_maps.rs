@@ -23,10 +23,15 @@ pub(super) fn push_method_maps(output: &mut String) {
         output.len() - ";\n".len(),
         " | typeof WORKSPACE_CREATE_DIRECTORY",
     );
+    output.insert_str(
+        output.len() - ";\n".len(),
+        " | typeof FILE_VIEWER_RESOLVE_REFERENCES",
+    );
     output.push_str("export type RequestParamsByMethod = {\n");
     output.push_str("  [FILE_VIEWER_LIST_DIRECTORY]: ProjectFilesParams;\n");
     output.push_str("  [FILE_VIEWER_SEARCH]: ProjectFilesParams;\n");
     output.push_str("  [FILE_VIEWER_EXISTING_FILES]: ProjectFilesParams;\n");
+    output.push_str("  [FILE_VIEWER_RESOLVE_REFERENCES]: FileReferencesParams;\n");
     output.push_str("  [FILE_VIEWER_CHANGES]: ProjectFilesParams;\n");
     output.push_str("  [FILE_VIEWER_DIFF]: ProjectFilesParams;\n");
 
@@ -165,6 +170,7 @@ pub(super) fn push_method_maps(output: &mut String) {
     output.push_str("  [FILE_VIEWER_LIST_DIRECTORY]: ProjectFilesResult;\n");
     output.push_str("  [FILE_VIEWER_SEARCH]: ProjectFilesResult;\n");
     output.push_str("  [FILE_VIEWER_EXISTING_FILES]: ProjectFilesResult;\n");
+    output.push_str("  [FILE_VIEWER_RESOLVE_REFERENCES]: FileReferencesResult;\n");
     output.push_str("  [FILE_VIEWER_CHANGES]: ProjectFilesResult;\n");
     output.push_str("  [FILE_VIEWER_DIFF]: ProjectFilesResult;\n");
 

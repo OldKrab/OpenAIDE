@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   chatMarkdownFileLocation,
   inlineFileReferenceCandidate,
+  proseFileReferences,
   markdownFileLocation,
   pathLikeFileLocation,
   relativeMarkdownHref,
@@ -51,23 +52,56 @@ describe("markdown file locations", () => {
 });
 
 describe("inline file reference candidates", () => {
-  it("offers any relative file type for checking and takes absolute paths as written", () => {
-    expect(inlineFileReferenceCandidate("cv/resume_v2.pdf")).toEqual({ location: { path: "cv/resume_v2.pdf" }, needsCheck: true });
-    expect(inlineFileReferenceCandidate("./notes.typ:3")).toEqual({ location: { path: "notes.typ", line: 3 }, needsCheck: true });
-    expect(inlineFileReferenceCandidate("/srv/app/run.log")).toEqual({ location: { path: "/srv/app/run.log" }, needsCheck: false });
+  it("offers any file type for App Server to resolve and marks absolute paths", () => {
+    expect(inlineFileReferenceCandidate("cv/resume_v2.pdf")).toEqual({ location: { path: "cv/resume_v2.pdf" }, absolute: false });
+    expect(inlineFileReferenceCandidate("./notes.typ:3")).toEqual({ location: { path: "notes.typ", line: 3 }, absolute: false });
+    expect(inlineFileReferenceCandidate("Composer.tsx")).toEqual({ location: { path: "Composer.tsx" }, absolute: false });
+    expect(inlineFileReferenceCandidate("/srv/app/run.log")).toEqual({ location: { path: "/srv/app/run.log" }, absolute: true });
   });
 
   it("opens a line range at its first line", () => {
-    expect(inlineFileReferenceCandidate("package.json:8-15")).toEqual({ location: { path: "package.json", line: 8 }, needsCheck: true });
-    expect(inlineFileReferenceCandidate("/srv/app/main.rs:27-74")).toEqual({ location: { path: "/srv/app/main.rs", line: 27 }, needsCheck: false });
+    expect(inlineFileReferenceCandidate("package.json:8-15")).toEqual({ location: { path: "package.json", line: 8 }, absolute: false });
+    expect(inlineFileReferenceCandidate("/srv/app/main.rs:27-74")).toEqual({ location: { path: "/srv/app/main.rs", line: 27 }, absolute: true });
     expect(chatMarkdownFileLocation("README.md:12-20")).toEqual({ path: "README.md", line: 12 });
   });
 
-  it("skips words, commands, URLs and directories", () => {
+  it("keeps folders and home paths for App Server, which knows both", () => {
+    expect(inlineFileReferenceCandidate("docs/")).toEqual({ location: { path: "docs/" }, absolute: false });
+    expect(inlineFileReferenceCandidate("~/.ssh/config")).toEqual({ location: { path: "~/.ssh/config" }, absolute: false });
+  });
+
+  it("skips words, commands, URLs and the current or parent folder", () => {
     expect(inlineFileReferenceCandidate("useState")).toBeUndefined();
     expect(inlineFileReferenceCandidate("npm run build")).toBeUndefined();
     expect(inlineFileReferenceCandidate("https://example.com/a.pdf")).toBeUndefined();
-    expect(inlineFileReferenceCandidate("docs/")).toBeUndefined();
+    expect(inlineFileReferenceCandidate(".")).toBeUndefined();
     expect(inlineFileReferenceCandidate("..")).toBeUndefined();
+    expect(inlineFileReferenceCandidate("../")).toBeUndefined();
+  });
+});
+
+describe("prose file references", () => {
+  const words = (text: string) => proseFileReferences(text).map(({ start, end, location }) => ({ word: text.slice(start, end), location }));
+
+  it("finds words with a slash or a short extension, without the punctuation around them", () => {
+    expect(words("Edit docs/web.md. Then run (scripts/check.sh) on index.html:12, and \"README.md\"!")).toEqual([
+      { word: "docs/web.md", location: { path: "docs/web.md" } },
+      { word: "scripts/check.sh", location: { path: "scripts/check.sh" } },
+      { word: "index.html:12", location: { path: "index.html", line: 12 } },
+      { word: "README.md", location: { path: "README.md" } },
+    ]);
+  });
+
+  it("keeps folders, home and absolute paths, and drops a leading ./", () => {
+    expect(words("See prototypes/ and ~/notes.txt or /etc/hosts and ./src/main.ts")).toEqual([
+      { word: "prototypes/", location: { path: "prototypes/" } },
+      { word: "~/notes.txt", location: { path: "~/notes.txt" } },
+      { word: "/etc/hosts", location: { path: "/etc/hosts" } },
+      { word: "./src/main.ts", location: { path: "src/main.ts" } },
+    ]);
+  });
+
+  it("skips web addresses, email addresses, numbers, versions and plain words", () => {
+    expect(words("Visit https://example.com/a.md or www.example.com, mail me@example.com about v0.12 and 1.5 and 3/4 or // and done.")).toEqual([]);
   });
 });

@@ -46,7 +46,7 @@ import { useTaskHistoryView, type OpenSubagentChat } from "./useTaskHistoryView"
 import { chatKey } from "../state/store";
 import { ToolDetailTelemetryProvider, type ToolDetailUnavailableEvent } from "./toolDetailTelemetry";
 import { AgentFileOpenContext } from "./agentFileOpen";
-import { ExistingFileReferencesContext, existingFileReferencesFor } from "./existingFileReferences";
+import { FileReferenceResolverContext, fileReferenceResolverFor } from "./fileReferenceResolver";
 import { ProjectFilesButton } from "./ProjectFilesButton";
 import { TerminalButton } from "./terminals/TerminalButton";
 import { ProjectFilesPanel } from "./ProjectFilesPanel";
@@ -231,7 +231,7 @@ export function TaskView({
   const [quoteRequest, setQuoteRequest] = useState<{ id: number; taskId: string; text: string }>();
   const fileViewerEnabled = currentFrontendShell()?.fileViewer === true && fileViewerConnection !== undefined;
   const fileReferences = useMemo(() => fileViewerEnabled && fileViewerConnection
-    ? existingFileReferencesFor(fileViewerConnection, snapshot.task.task_id)
+    ? fileReferenceResolverFor(fileViewerConnection, snapshot.task.task_id)
     : undefined, [fileViewerConnection, fileViewerEnabled, snapshot.task.task_id]);
   const queueOverlayRef = useCallback((node: HTMLDivElement | null) => (
     node ? installTaskQueueOverlayClearance(node) : undefined
@@ -782,7 +782,7 @@ export function TaskView({
   if (!fileViewerEnabled) return taskSurface;
   return (
     <AgentFileOpenContext.Provider value={files.openFile}>
-      <ExistingFileReferencesContext.Provider value={fileReferences}>{taskSurface}</ExistingFileReferencesContext.Provider>
+      <FileReferenceResolverContext.Provider value={fileReferences}>{taskSurface}</FileReferenceResolverContext.Provider>
     </AgentFileOpenContext.Provider>
   );
 }

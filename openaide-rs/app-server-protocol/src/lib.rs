@@ -25,4 +25,5 @@ pub mod typescript;
 pub mod workspace;
 pub mod worktree;
 
+pub mod file_references;
 pub mod project_files;

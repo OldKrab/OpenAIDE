@@ -39,6 +39,7 @@ impl RpcGateway {
             | FILE_VIEWER_EXISTING_FILES
             | FILE_VIEWER_CHANGES
             | FILE_VIEWER_DIFF => self.handle_project_files(request, params),
+            FILE_VIEWER_RESOLVE_REFERENCES => self.handle_file_references(request, params),
             FILE_VIEWER_OPEN | FILE_VIEWER_OPEN_FROM_HANDLE | FILE_VIEWER_REFRESH => {
                 self.handle_file_viewer_read(request, params)
             }
