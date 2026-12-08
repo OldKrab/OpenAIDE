@@ -171,9 +171,12 @@
   overflow: hidden;
 }
 
+/* The Composer's completion lists sit above it. EditorListbox in Popup.tsx moves one below
+   (`data-placement`) when it fits only there, and lowers the height cap to the room on its side
+   through the shared max-height of .oa-popup-surface. */
 .composer-file-popover {
+  --oa-popup-content-max-height: 240px;
   width: min(520px, calc(100vw - 32px));
-  max-height: 240px;
   border: 1px solid var(--oa-border);
   border-radius: var(--oa-radius-md);
   background: var(--oa-panel);
@@ -258,8 +261,8 @@
 }
 
 .oa-popup-surface.composer-slash-popover {
+  --oa-popup-content-max-height: 220px;
   width: min(640px, calc(100% - 18px));
-  max-height: 220px;
   border: 1px solid var(--oa-border);
   border-radius: var(--oa-radius-md);
   background: var(--oa-panel);
@@ -275,9 +278,16 @@
   overflow: hidden;
 }
 
+.composer-file-popover[data-placement^="bottom"],
+.composer-slash-popover[data-placement^="bottom"] {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
 .composer-slash-results {
   min-width: 0;
-  max-height: 212px;
+  /* Only the commands scroll, inside the surface's 4px padding. */
+  max-height: calc(min(var(--oa-popup-content-max-height), var(--oa-popup-available-height, 100dvh)) - 8px);
   display: grid;
   gap: 1px;
   overflow: auto;
@@ -353,16 +363,6 @@
 @media (max-width: 620px) {
   .composer-slash-popover {
     grid-template-columns: 1fr;
-  }
-
-  .new-task-surface .composer-slash-popover {
-    bottom: auto;
-    top: calc(100% + 6px);
-  }
-
-  .new-task-surface .composer-file-popover {
-    bottom: auto;
-    top: calc(100% + 6px);
   }
 
   .composer-slash-doc {

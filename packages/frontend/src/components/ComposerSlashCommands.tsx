@@ -1,5 +1,5 @@
 import type { AgentCommandsCatalog, AgentSlashCommand } from "@openaide/app-shell-contracts";
-import { useId } from "react";
+import { useId, type RefObject } from "react";
 import {
   commandTokenAtCursor,
   slashCommandDisplayName,
@@ -10,6 +10,8 @@ import { EditorListbox } from "./Popup";
 
 type SlashCommandPickerProps = {
   activeIndex: number;
+  /** The Composer box the list opens beside. */
+  anchorRef: RefObject<HTMLElement | null>;
   commands: AgentSlashCommand[];
   id?: string;
   onSelect: (command: AgentSlashCommand) => void;
@@ -21,12 +23,12 @@ export type SlashPickerState = {
   token: CommandToken;
 };
 
-export function SlashCommandPicker({ activeIndex, commands, id, onSelect }: SlashCommandPickerProps) {
+export function SlashCommandPicker({ activeIndex, anchorRef, commands, id, onSelect }: SlashCommandPickerProps) {
   const activeCommand = commands[activeIndex] ?? commands[0];
   const generatedId = useId();
   const listboxId = id ?? `slash-commands-${generatedId}`;
   return (
-    <EditorListbox className="composer-slash-popover" id={listboxId} label="Slash commands">
+    <EditorListbox anchorRef={anchorRef} className="composer-slash-popover" id={listboxId} label="Slash commands">
       <div className="composer-slash-results">
         {commands.map((command, index) => (
           <button
