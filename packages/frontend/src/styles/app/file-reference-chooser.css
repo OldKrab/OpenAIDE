@@ -1,0 +1,106 @@
+/*
+ * An Agent File Reference that names several files (`FileReferenceChooser`): the name in the
+ * text opens a menu, or a bottom sheet on a phone, with one row per file.
+ */
+
+/* The name stays a word of the text; only its underline says it opens something. */
+.agent-file-ref-choice {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.agent-file-ref-choice:hover .agent-file-ref,
+.agent-file-ref-choice[aria-expanded="true"] .agent-file-ref {
+  text-decoration-style: solid;
+}
+
+.agent-file-ref-choice:focus-visible {
+  border-radius: var(--oa-radius-sm);
+  outline: 2px solid var(--oa-focus);
+  outline-offset: 1px;
+}
+
+/* The menu's grid column would grow to the longest folder; it keeps the menu's width instead. */
+.oa-popup-surface.file-reference-menu {
+  width: min(380px, calc(100vw - 16px));
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.file-reference-menu [role="menuitem"].file-reference-choice {
+  align-items: flex-start;
+}
+
+.file-reference-menu [role="menuitem"].file-reference-choice > svg {
+  margin-top: 2px;
+}
+
+.file-reference-choice-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.file-reference-choice-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The folder tells same-named files apart; the time says which the Agent touched last. */
+.file-reference-detail {
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  color: var(--oa-muted);
+  font-size: 12px;
+}
+
+.bottom-sheet-copy .file-reference-detail {
+  font-size: 13px;
+}
+
+.file-reference-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-reference-detail time {
+  flex: none;
+  margin-left: auto;
+}
+
+.file-reference-more {
+  margin: 4px 8px 2px;
+  color: var(--oa-muted);
+  font-size: 12px;
+}
+
+.oa-popup-menu [role="menuitem"].file-reference-more {
+  min-height: 0;
+  margin: 2px 0 0;
+  color: var(--oa-muted);
+  font-size: 12px;
+  cursor: default;
+}
+
+.oa-popup-menu [role="menuitem"].file-reference-more:hover {
+  background: transparent;
+}
+
+.bottom-sheet .file-reference-more {
+  margin: 6px 12px 4px;
+  font-size: 13px;
+}

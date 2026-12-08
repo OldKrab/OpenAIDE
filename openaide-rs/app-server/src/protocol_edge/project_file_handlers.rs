@@ -5,6 +5,7 @@ use openaide_app_server_protocol::{
     envelopes::RequestMeta,
     errors::ProtocolError,
     errors::ProtocolErrorCode,
+    file_references::{FileReferencesParams, FileReferencesResult},
     ids::{ClientInstanceId, ProjectId, TaskId, WorktreeId},
     project_files::{ProjectChangeBase, ProjectFilesParams, ProjectFilesResult},
 };
@@ -47,6 +48,35 @@ impl RpcGateway {
             Ok(read) => {
                 let (id, meta) = (request.id.clone(), request.meta.clone());
                 let work = move |_: &_| Ok(read.run(&id, &meta));
+                Step::Outside(self.outside_prepared(request, work, |_, _, _| ()))
+            }
+            Err(error) => Step::Done(request.reply::<()>(Err(error))),
+        }
+    }
+
+    /// Authorizes the Task Workspace, then resolves Chat's references without the protocol lock.
+    pub(super) fn handle_file_references(&self, request: Request, params: Value) -> Step {
+        let prepared = serde_json::from_value::<FileReferencesParams>(params)
+            .map_err(responses::invalid_params)
+            .and_then(|params| {
+                let client = self
+                    .client_hub
+                    .context_for_connection(&request.connection_id)
+                    .ok_or_else(|| responses::not_initialized(request.method.clone()))?;
+                let (root, _) = self.file_workspace_root(
+                    &client.client_instance_id,
+                    Some(&params.task_id),
+                    None,
+                    None,
+                )?;
+                Ok((PathBuf::from(root), params))
+            });
+        match prepared {
+            Ok((root, params)) => {
+                let (id, meta) = (request.id.clone(), request.meta.clone());
+                let work = move |owner: &ClientInstanceId| {
+                    Ok(resolve_file_references(owner, &root, &params, &id, &meta))
+                };
                 Step::Outside(self.outside_prepared(request, work, |_, _, _| ()))
             }
             Err(error) => Step::Done(request.reply::<()>(Err(error))),
@@ -121,6 +151,29 @@ impl RpcGateway {
             .map_err(|_| file_workspace_error("Selected worktree is unavailable"))?;
         Ok((root.to_string_lossy().into_owned(), "worktree"))
     }
+}
+
+/// Runs one resolution between its start and end records, which carry counts, never paths.
+fn resolve_file_references(
+    owner: &ClientInstanceId,
+    root: &std::path::Path,
+    params: &FileReferencesParams,
+    id: &str,
+    meta: &RequestMeta,
+) -> FileReferencesResult {
+    let started = Instant::now();
+    logging::info(
+        "file_references_started",
+        serde_json::json!({"request_id":id,"client_request_id":meta.client_request_id,"client_id":owner,"task_id":params.task_id,"attempt":1,"requested_count":params.references.len()}),
+    );
+    let home = crate::file_references::home_dir();
+    let (result, stats) =
+        crate::file_references::resolve(root, home.as_deref(), &params.references);
+    logging::info(
+        "file_references_completed",
+        serde_json::json!({"request_id":id,"client_request_id":meta.client_request_id,"client_id":owner,"task_id":params.task_id,"attempt":1,"outcome":if result.error.is_some(){"failure"}else{"success"},"error_kind":result.error,"requested_count":params.references.len(),"answered_count":stats.answered,"exact_count":stats.exact,"single_count":stats.single,"several_count":stats.several,"none_count":stats.none,"scanned_entries":stats.scanned,"listing_truncated":stats.listing_truncated,"truncated":result.truncated,"duration_ms":started.elapsed().as_millis()}),
+    );
+    result
 }
 
 fn file_workspace_error(message: &str) -> ProtocolError {

@@ -185,12 +185,18 @@ export function useTaskProjectFiles({
     count: changes.total,
     totals: changeTotals(changes.entries),
     notes,
+    /**
+     * Opens a path Chat named. App Server resolved it against the Task Workspace, so a panel
+     * showing another worktree or the Project root goes back there first; otherwise the same
+     * relative path would open a different file, or none.
+     */
     openFile: useCallback(
       (path: string, line?: number) => {
+        if (home && workspace.id !== home.id) selectWorkspace(home.id);
         show(true);
         setFileRequest((previous) => ({ taskId, path, line, sequence: (previous?.sequence ?? 0) + 1 }));
       },
-      [show, taskId],
+      [home?.id, show, taskId, workspace.id],
     ),
     openSearch: useCallback(
       (mode: FileSearchMode) => {

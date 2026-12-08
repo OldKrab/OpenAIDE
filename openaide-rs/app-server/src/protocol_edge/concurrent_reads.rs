@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use openaide_app_server_protocol::methods::{
     FILE_VIEWER_CHANGES, FILE_VIEWER_DIFF, FILE_VIEWER_EXISTING_FILES, FILE_VIEWER_LIST_DIRECTORY,
-    FILE_VIEWER_SEARCH, TASK_IMAGE, TASK_NAVIGATION_SEARCH,
+    FILE_VIEWER_RESOLVE_REFERENCES, FILE_VIEWER_SEARCH, TASK_IMAGE, TASK_NAVIGATION_SEARCH,
 };
 use serde_json::json;
 
@@ -40,6 +40,7 @@ pub(crate) fn is_concurrent_read(method: &str) -> bool {
         FILE_VIEWER_LIST_DIRECTORY
             | FILE_VIEWER_SEARCH
             | FILE_VIEWER_EXISTING_FILES
+            | FILE_VIEWER_RESOLVE_REFERENCES
             | FILE_VIEWER_CHANGES
             | FILE_VIEWER_DIFF
             | TASK_IMAGE

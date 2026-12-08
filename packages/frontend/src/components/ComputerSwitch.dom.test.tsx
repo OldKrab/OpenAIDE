@@ -147,7 +147,7 @@ describe("PhoneComputerSwitch", () => {
     expect(chip().querySelector(".place-dot")?.getAttribute("data-link")).toBe("connected");
     act(() => chip().click());
     expect(document.querySelector<HTMLDialogElement>("dialog.place-sheet")?.open).toBe(true);
-    expect(sheetRows().map((row) => row.querySelector(".place-sheet-name")?.textContent)).toEqual(["devbox", "OLD-PC", "This phone", "Use another computer"]);
+    expect(sheetRows().map((row) => row.querySelector(".bottom-sheet-name")?.textContent)).toEqual(["devbox", "OLD-PC", "This phone", "Use another computer"]);
     expect(sheetRows()[0].getAttribute("aria-current")).toBe("true");
     expect(sheetRows()[0].textContent).toContain("Paired computer · In use");
   });

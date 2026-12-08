@@ -41,24 +41,59 @@ export function pathLikeFileLocation(value: string): AgentFileLocation | undefin
 }
 
 /**
- * Inline code that may name a file. An absolute path is taken as written. A relative one
- * is only a candidate: Chat links it after App Server confirms it names a file in the Task
- * Workspace, so any file type qualifies and a name that merely looks like a path does not.
+ * Inline code that may name a file or folder. It is only a candidate: Chat sends `location.path`
+ * as a reference to App Server, which answers what it names (`fileViewer/resolveReferences`).
+ * So any file type qualifies and a name that merely looks like a path does not. `absolute`
+ * marks a path Chat may link without that answer, where no Task Workspace can be asked.
+ * A trailing `/` stays in the reference: it asks for a folder only.
  */
 export function inlineFileReferenceCandidate(
   value: string,
-): { location: AgentFileLocation; needsCheck: boolean } | undefined {
+): { location: AgentFileLocation; absolute: boolean } | undefined {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 1024 || /\s/.test(trimmed)) return undefined;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return undefined;
   const { path, line } = splitLineSuffix(trimmed);
-  if (!path || path === "." || path === "..") return undefined;
-  if (isAbsoluteFilePath(path)) return { location: { path, line }, needsCheck: false };
+  if (!path || /^\.{1,2}[/\\]?$/.test(path)) return undefined;
+  if (isAbsoluteFilePath(path)) return { location: { path, line }, absolute: true };
   // A bare word is an identifier far more often than a file.
   if (!/[./\\]/.test(path)) return undefined;
   const relative = path.replace(/^(?:\.[/\\])+/, "");
-  if (!relative || /[/\\]$/.test(relative)) return undefined;
-  return { location: { path: relative, line }, needsCheck: true };
+  if (!relative || /^[/\\]+$/.test(relative)) return undefined;
+  return { location: { path: relative, line }, absolute: false };
+}
+
+/** A path-shaped word in plain Agent text, by its place in that text. */
+export type ProseFileReference = { start: number; end: number; location: AgentFileLocation };
+
+const LEADING_PUNCTUATION = /^[("'`«“‘<[]+/;
+const TRAILING_PUNCTUATION = /[)"'`»”’>\].,;:!?]+$/;
+/** A short extension with at least one letter, so `1.5` and `v0.12` are not file names. */
+const FILE_EXTENSION = /\.(?=[A-Za-z0-9]{1,10}$)[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$/;
+
+/**
+ * Words in plain text that may name a file or folder: they contain a `/` or end in a short
+ * extension. Surrounding punctuation is dropped, so the period ending a sentence is not part of
+ * `docs/web.md.`. Like inline code, each is only a candidate for App Server to resolve; prose
+ * never links on shape alone, because ordinary words such as `and/or` share it.
+ */
+export function proseFileReferences(text: string): ProseFileReference[] {
+  const found: ProseFileReference[] = [];
+  for (const word of text.matchAll(/\S+/g)) {
+    const lead = LEADING_PUNCTUATION.exec(word[0])?.[0].length ?? 0;
+    const core = word[0].slice(lead).replace(TRAILING_PUNCTUATION, "");
+    if (!core || core.length > 1024 || /^[a-z][a-z0-9+.-]*:\/\//i.test(core) || /^(?:www\.|mailto:|data:)/i.test(core)) continue;
+    // An address such as `user@example.com` has the shape of a file name.
+    if (core.includes("@") && !/[/\\]/.test(core)) continue;
+    const { path, line } = splitLineSuffix(core);
+    if (!path || path.startsWith("//") || /^[\d/\\.:,-]+$/.test(path)) continue;
+    if (!/[/\\]/.test(path) && !FILE_EXTENSION.test(path)) continue;
+    const reference = isAbsoluteFilePath(path) ? path : path.replace(/^(?:\.[/\\])+/, "");
+    if (!reference || /^[/\\]+$/.test(reference)) continue;
+    const start = (word.index ?? 0) + lead;
+    found.push({ start, end: start + core.length, location: { path: reference, line } });
+  }
+  return found;
 }
 
 export function relativeMarkdownHref(href: string | undefined): string | undefined {

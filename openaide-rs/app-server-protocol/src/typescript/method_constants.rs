@@ -39,7 +39,7 @@ use crate::methods::{
 };
 use crate::methods::{
     FILE_VIEWER_CHANGES, FILE_VIEWER_DIFF, FILE_VIEWER_EXISTING_FILES, FILE_VIEWER_LIST_DIRECTORY,
-    FILE_VIEWER_SEARCH,
+    FILE_VIEWER_RESOLVE_REFERENCES, FILE_VIEWER_SEARCH,
 };
 use crate::server_requests::{
     SECRET_READ, SHELL_AUTH_TERMINAL, SHELL_OPEN_EXTERNAL, SHELL_REVEAL_FILE,
@@ -58,6 +58,10 @@ pub(super) fn push_method_constants(output: &mut String) {
     output.push_str(&format!(
         "export const FILE_VIEWER_EXISTING_FILES = {:?} as const;\n",
         FILE_VIEWER_EXISTING_FILES
+    ));
+    output.push_str(&format!(
+        "export const FILE_VIEWER_RESOLVE_REFERENCES = {:?} as const;\n",
+        FILE_VIEWER_RESOLVE_REFERENCES
     ));
     output.push_str(&format!(
         "export const FILE_VIEWER_CHANGES = {:?} as const;\n",

@@ -176,6 +176,9 @@ export function ComposerOptionsSheet({ error, onOpenChange, open, options, statu
  * the sheet closes from where the finger left it; otherwise it springs back. Release speed is the
  * travel over the last 100 ms, as the drawer measures it, so a slow drag that stops does not count
  * as a flick.
+ *
+ * TODO: `BottomSheet` now owns this dialog, motion and drag for the phone's other sheets; move this
+ * sheet onto it, giving it a way to show this sheet's own header and pages.
  */
 function useSheetDrag(dialog: React.RefObject<HTMLDialogElement | null>, close: () => void) {
   const start = useRef<{ y: number; id: number; samples: { y: number; t: number }[] } | undefined>(undefined);

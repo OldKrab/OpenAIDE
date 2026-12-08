@@ -13,7 +13,6 @@ import {
 import { Check, CircleAlert, Copy } from "lucide-react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { postHostMessage } from "../services/hostBridge";
 import {
   chatMarkdownFileLocation,
   inlineFileReferenceCandidate,
@@ -21,14 +20,21 @@ import {
   pathLikeFileLocation,
   relativeMarkdownHref,
 } from "../state/fileViewerReferences";
-import { useFileReferenceState } from "./existingFileReferences";
-import { useAgentFileOpen, type OpenAgentFileReference } from "./agentFileOpen";
+import { useFileReferencesResolvable } from "./fileReferenceResolver";
+import { AgentFileReference } from "./AgentFileReference";
+import { PROSE_LINE_PROPERTY, PROSE_REFERENCE_PROPERTY, remarkProseFileReferences } from "./agentProseFileReferences";
+import { activateAgentFileReference, useAgentFileOpen, type OpenAgentFileReference } from "./agentFileOpen";
 import { copyText } from "./clipboard";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { currentFrontendShell } from "../services/frontendShell";
 
 type AgentMarkdownProps = {
   className?: string;
+  /**
+   * Links paths named in plain Agent text, not only in inline code, once the text is complete.
+   * For Chat replies and thoughts, whose paths are relative to the Task Workspace.
+   */
+  linkProseFiles?: boolean;
   /** Chat owns the shared image inspection dialog and its dismissal lifecycle. */
   onOpenImage?: (image: { label: string; url: string }) => void;
   /** Resolves relative hrefs from an already-open File Tab without sending a raw path. */
@@ -48,6 +54,7 @@ const MarkdownLinkBehaviorContext = createContext<{
 // Unrelated Task and composer updates must not re-enter the synchronous Markdown parser.
 export const AgentMarkdown = memo(function AgentMarkdown({
   className,
+  linkProseFiles = false,
   onOpenImage,
   onOpenRelativeHref,
   quoteSource,
@@ -69,6 +76,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               </>
             ) : (
               <MarkdownRenderer
+                linkProseFiles={linkProseFiles}
                 renderDiagrams={renderDiagrams}
                 streaming={streaming && index === parts.length - 1}
                 text={part.text}
@@ -81,13 +89,21 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   );
 });
 
-function MarkdownRenderer({ renderDiagrams, streaming, text }: { renderDiagrams: boolean; streaming: boolean; text: string }) {
+function MarkdownRenderer({ linkProseFiles, renderDiagrams, streaming, text }: {
+  linkProseFiles: boolean;
+  renderDiagrams: boolean;
+  streaming: boolean;
+  text: string;
+}) {
+  // Prose words are asked about only once streaming ends, so a growing reply sends no requests,
+  // and only where App Server can answer, since prose never links on shape alone.
+  const proseLinks = useFileReferencesResolvable() && linkProseFiles && !streaming;
   if (!text) return streaming ? <StreamingCaret /> : null;
   return (
     <MarkdownSourceContext.Provider value={{ renderDiagrams, source: text, streaming }}>
       <Markdown
         rehypePlugins={streaming ? [appendStreamingCaret] : []}
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={proseLinks ? proseRemarkPlugins : plainRemarkPlugins}
         skipHtml
         urlTransform={safeMarkdownUrl}
         components={agentMarkdownComponents}
@@ -99,6 +115,8 @@ function MarkdownRenderer({ renderDiagrams, streaming, text }: { renderDiagrams:
 }
 
 const MarkdownSourceContext = createContext({ renderDiagrams: false, source: "", streaming: false });
+const plainRemarkPlugins = [remarkGfm];
+const proseRemarkPlugins = [remarkGfm, remarkProseFileReferences];
 
 // Stable component identities keep native pointer gestures alive across streamed Markdown updates.
 const agentMarkdownComponents: Components = {
@@ -107,7 +125,20 @@ const agentMarkdownComponents: Components = {
   code: AgentMarkdownCode,
   pre: MarkdownPreBlock,
   blockquote: MarkdownQuoteBlock,
+  span: AgentMarkdownSpan,
 };
+
+/** A word `remarkProseFileReferences` marked as a path; other spans, such as the streaming caret, pass through. */
+function AgentMarkdownSpan({ children, node, ...props }: ComponentProps<"span"> & ExtraProps) {
+  const reference = node?.properties?.[PROSE_REFERENCE_PROPERTY];
+  if (typeof reference !== "string") return <span {...props}>{children}</span>;
+  const line = Number(node?.properties?.[PROSE_LINE_PROPERTY]) || undefined;
+  return (
+    <AgentFileReference element="span" location={{ path: reference, line }} plain={children}>
+      {children}
+    </AgentFileReference>
+  );
+}
 
 function AgentMarkdownAnchor({ children, href, node: _node, ...props }: ComponentProps<"a"> & ExtraProps) {
   const { onOpenRelativeHref, openFile } = useContext(MarkdownLinkBehaviorContext);
@@ -158,53 +189,25 @@ function AgentMarkdownAnchor({ children, href, node: _node, ...props }: Componen
 const MarkdownPreContext = createContext(false);
 
 function AgentMarkdownCode({ children, className, node: _node, ...props }: ComponentProps<"code"> & ExtraProps) {
-  const { openFile } = useContext(MarkdownLinkBehaviorContext);
   const fenced = useContext(MarkdownPreContext)
     || className?.split(/\s+/).some((token) => token.startsWith("language-"));
   const text = plainText(children);
-  const candidate = fenced ? undefined : inlineFileReferenceCandidate(text);
-  const checked = useFileReferenceState(candidate?.needsCheck ? candidate.location.path : undefined);
   if (fenced) {
     return <code {...props} className={className}>{children}</code>;
   }
-  // Without a Task workspace to ask, fall back to guessing from the extension.
-  const location = checked === "unchecked" && candidate?.needsCheck
-    ? pathLikeFileLocation(text)
-    : candidate && (!candidate.needsCheck || checked === "file") ? candidate.location : undefined;
-  if (!location) {
-    return <CopyableInlineCode {...props} className={className} text={text}>{children}</CopyableInlineCode>;
-  }
+  const copyable = <CopyableInlineCode {...props} className={className} text={text}>{children}</CopyableInlineCode>;
+  const candidate = inlineFileReferenceCandidate(text);
+  if (!candidate) return copyable;
+  // Without a Task Workspace to ask, an absolute path links as written and a relative one only
+  // on a known extension; a `~/` path needs App Server to know the home folder.
+  const fallback = candidate.absolute
+    ? candidate.location
+    : text.trim().startsWith("~") ? undefined : pathLikeFileLocation(text);
   return (
-    <code
-      {...props}
-      className={["agent-file-ref", className].filter(Boolean).join(" ")}
-      onClick={(event) => {
-        event.preventDefault();
-        activateAgentFileReference(openFile, location.path, location.line);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        activateAgentFileReference(openFile, location.path, location.line);
-      }}
-      role="link"
-      tabIndex={0}
-    >
+    <AgentFileReference {...props} className={className} element="code" fallback={fallback} location={candidate.location} plain={copyable}>
       {children}
-    </code>
+    </AgentFileReference>
   );
-}
-
-function activateAgentFileReference(
-  openFile: ReturnType<typeof useAgentFileOpen>,
-  path: string,
-  line?: number,
-) {
-  if (openFile) {
-    openFile(path, line);
-    return;
-  }
-  postHostMessage({ type: "tool.openPath", payload: { path, line } });
 }
 
 function MarkdownPreBlock({ children, node: _node, ...props }: ComponentProps<"pre"> & ExtraProps) {

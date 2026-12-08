@@ -49,7 +49,7 @@ export function DefinedToolDetails({
       <h4 className="activity-tool-detail-title">{headings[step.name]}</h4>
       <ToolMeta details={details} primaryPath={firstToolPath(details)} />
       {details.input && hasToolInput(details.input) ? <ToolInputDetails input={details.input} /> : null}
-      {thought ? <AgentMarkdown className="chat-thought activity-tool-reasoning" text={thought} /> : null}
+      {thought ? <AgentMarkdown className="chat-thought activity-tool-reasoning" linkProseFiles text={thought} /> : null}
       {content.length ? (
         <section className="activity-tool-section">
           {content.map((item, index) => (

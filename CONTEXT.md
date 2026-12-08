@@ -57,8 +57,8 @@ A general file explicitly linked to one unsent message through **Attach files**.
 _Avoid_: Upload when the App Shell references an original local path, treating `@file` text as attached content
 
 **Agent File Reference**:
-A user-activated path-like location in Agent output — a markdown file link, inline code naming a file App Server confirmed in the Task Workspace or an absolute path, or an expanded tool path — that Web and Desktop may open in the File Viewer. Relative paths resolve on App Server against the Task Workspace; an absolute path the user clicked may be outside the current Project. A reference that names a folder inside the workspace opens in the Project files tree instead of a File Tab. The reference does not open or disclose file contents by itself.
-_Avoid_: Treating Agent output as an automatic file read, markdown-link-only Chat open, workspace-only path
+A user-activated path-like location in Agent output — a markdown file link, an expanded tool path, or a path in inline code or finished reply and thought text that App Server resolved — that Web and Desktop may open in the File Viewer. App Server resolves a path as written first: absolute, `~/` under its home folder, or relative to the Task Workspace. Otherwise it matches the files and folders of the Task Workspace whose path ends with it, so a bare file name links to the file in its subfolder ([ADR-0088](docs/adr/0088-chat-resolves-file-references-on-app-server.md)). One match is a link; several open a chooser, most recently changed first; a path that names nothing stays text. An absolute path the user clicked may be outside the current Project. A reference that names a folder inside the workspace opens in the Project files tree instead of a File Tab. The reference does not open or disclose file contents by itself.
+_Avoid_: Treating Agent output as an automatic file read, markdown-link-only Chat open, workspace-only path, linking a path by its shape alone
 
 **Chat**:
 The user-facing message surface inside a Task where the user and agent exchange messages and folded tool activity.

@@ -4,8 +4,11 @@ import {
   FILE_VIEWER_CHANGES,
   FILE_VIEWER_DIFF,
   FILE_VIEWER_EXISTING_FILES,
+  FILE_VIEWER_RESOLVE_REFERENCES,
   type BackendConnection,
   type ClientRequestId,
+  type FileReferencesParams,
+  type FileReferencesResult,
   type ProjectFilesParams,
   type ProjectFilesResult,
 } from "@openaide/app-server-client";
@@ -38,5 +41,31 @@ export async function readProjectFiles(
       `project_files_completed operation=${operation} operation_id=${id} attempt=1 outcome=transport_failure duration_ms=${Math.round(performance.now() - start)}`,
     );
     throw new Error("Project files are unavailable. Try again when connected.");
+  }
+}
+
+/**
+ * Read-only intent: what the paths Chat found in Agent text name in a Task Workspace.
+ * App Server bounds the references per request and the workspace listing behind them.
+ */
+export async function resolveFileReferences(
+  connection: Pick<BackendConnection, "request">,
+  params: FileReferencesParams,
+): Promise<FileReferencesResult> {
+  const id = crypto.randomUUID();
+  const start = performance.now();
+  console.info(`file_references_started operation_id=${id} attempt=1 requested_count=${params.references.length}`);
+  try {
+    const result = await connection.request(FILE_VIEWER_RESOLVE_REFERENCES, params, { clientRequestId: id as ClientRequestId });
+    const found = result.references.filter((answer) => answer.total > 0).length;
+    console.info(
+      `file_references_completed operation_id=${id} attempt=1 outcome=${result.error ? "failure" : "success"} error_kind=${result.error ?? "none"} answered_count=${result.references.length} found_count=${found} truncated=${result.truncated} duration_ms=${Math.round(performance.now() - start)}`,
+    );
+    return result;
+  } catch {
+    console.warn(
+      `file_references_completed operation_id=${id} attempt=1 outcome=transport_failure duration_ms=${Math.round(performance.now() - start)}`,
+    );
+    throw new Error("File references are unavailable. Try again when connected.");
   }
 }

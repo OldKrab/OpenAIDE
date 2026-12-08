@@ -1,3 +1,4 @@
+use crate::file_references::*;
 use crate::project_files::*;
 use crate::snapshot::{AgentConfigPreferencesSnapshot, AgentConfigPreferencesState};
 use crate::task::{
@@ -591,6 +592,10 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<ProjectFileDiff>(output, config);
     push_decl::<ProjectDiffHunk>(output, config);
     push_decl::<ProjectDiffLine>(output, config);
+    push_decl::<FileReferencesParams>(output, config);
+    push_decl::<FileReferencesResult>(output, config);
+    push_decl::<FileReferenceResolution>(output, config);
+    push_decl::<FileReferenceMatch>(output, config);
     push_decl::<FileViewerOpenParams>(output, config);
     push_decl::<FileViewerOpenFromHandleParams>(output, config);
     push_decl::<FileViewerRefreshParams>(output, config);
