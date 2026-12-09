@@ -90,6 +90,73 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`returns a reader to the same message after switching Tasks at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await openPreparedNewTask(page);
+    await send(page, "Another Task");
+    await waitForReply(page, "Another Task");
+    const otherTaskPath = new URL(page.url()).pathname;
+
+    await openPreparedNewTask(page);
+    for (let index = 0; index < 8; index += 1) {
+      // Tall replies make measured rows differ from the virtualizer's estimate.
+      const text = index % 2 === 0 ? `smoke:navigation-long-message ${index}` : `Reading restoration message ${index}`;
+      await send(page, text);
+      await waitForReply(page, text);
+    }
+    const taskPath = new URL(page.url()).pathname;
+    const list = page.locator(".message-list");
+    const distanceFromEnd = () => list.evaluate((element) => (
+      element.scrollHeight - element.clientHeight - element.scrollTop
+    ));
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(2);
+    await list.hover();
+    await page.mouse.wheel(0, -1_500);
+    await expect.poll(distanceFromEnd).toBeGreaterThan(1_000);
+    // The first message row in view and its top relative to the viewport.
+    const readingPlace = () => list.evaluate((element) => {
+      const viewportTop = element.getBoundingClientRect().top;
+      const row = [...element.querySelectorAll(".message-list-virtual-row[data-row-key]")]
+        .sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top)
+        .find((candidate) => candidate.getBoundingClientRect().bottom > viewportTop);
+      return row
+        ? { key: row.dataset.rowKey, offset: Math.round(row.getBoundingClientRect().top - viewportTop) }
+        : undefined;
+    });
+    // Resolves once Chat has held one offset for ten consecutive frames.
+    const settle = () => list.evaluate(async (element) => {
+      let last = element.scrollTop;
+      for (let still = 0; still < 10;) {
+        await new Promise(requestAnimationFrame);
+        still = element.scrollTop === last ? still + 1 : 0;
+        last = element.scrollTop;
+      }
+    });
+    await settle();
+    const before = await readingPlace();
+    expect(before).toBeDefined();
+
+    // Opening a Task this page has not loaded rebuilds Chat, which forgets the
+    // measured heights of the first Task's rows.
+    await page.evaluate((path) => {
+      history.pushState(null, "", path);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, otherTaskPath);
+    await expect(page.getByText("Another Task").first()).toBeVisible();
+    await page.evaluate((path) => {
+      history.pushState(null, "", path);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, taskPath);
+
+    const atReadingPlace = (place) => place?.key === before.key && Math.abs(place.offset - before.offset) <= 2;
+    await expect.poll(async () => atReadingPlace(await readingPlace())).toBe(true);
+    // Later measurement must not move the reader off the restored message.
+    await settle();
+    expect(atReadingPlace(await readingPlace())).toBe(true);
+  });
+}
+
 test("keeps a reader's position when they scroll during a follow", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openPreparedNewTask(page);
