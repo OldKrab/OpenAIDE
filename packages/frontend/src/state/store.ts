@@ -136,8 +136,20 @@ export type TaskComposerInput = {
   acceptedQueueTakeId?: string;
 };
 
+/** A message row and its top relative to the Chat viewport, in pixels. */
+export type TaskChatReadingAnchor = {
+  key: string;
+  viewportOffset: number;
+};
+
 export type TaskChatScrollState = {
   ownership: "following" | "reading";
+  /**
+   * The reader's first visible message. Restore prefers it: a rebuilt Chat
+   * holds estimated row heights, so `scrollTop` alone can land on another
+   * message. `scrollTop` remains the fallback when that row is gone.
+   */
+  readingAnchor?: TaskChatReadingAnchor;
   scrollTop: number;
 };
 

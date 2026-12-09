@@ -526,6 +526,9 @@ function scrollNode({ clientHeight, scrollHeight }: { clientHeight: number; scro
   let currentScrollTop = 0;
   return {
     clientHeight,
+    getBoundingClientRect: () => ({ bottom: clientHeight, top: 0 }),
+    // No rendered rows: a saved reader position carries only its offset.
+    querySelectorAll: () => [],
     get scrollHeight() {
       return currentScrollHeight;
     },

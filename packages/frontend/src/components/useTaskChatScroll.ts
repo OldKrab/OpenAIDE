@@ -4,6 +4,7 @@ import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import type { VirtualizerOptions } from "@tanstack/react-virtual";
 import type { TaskChatScrollState } from "../state/store";
 import { useChatJumpToLatest } from "./chatJumpToLatest";
+import { chatScrollState, firstVisibleMessageAnchor, rowAlignmentLanded, useChatRowAlignment } from "./chatRowAlignment";
 import { isChatViewportAtEnd, isVerticalScrollbarPointer, keyboardScrollDirection, nestedControlOwnsScrollKey } from "./taskChatScrollInput";
 import type { ScrollIntent } from "./taskChatScrollInput";
 
@@ -97,7 +98,6 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const pointerGestureRef = useRef<PointerScrollGesture | undefined>(undefined);
   const pendingPreviousUserMessageRef = useRef<PendingPreviousUserMessage | undefined>(undefined);
   const prependAnchorRef = useRef<PrependAnchor | undefined>(undefined);
-  const prependCorrectionFrameRef = useRef<number | undefined>(undefined);
   // Keep rapid repeated navigation relative to the chosen anchor until user
   // input takes ownership of Chat scrolling again.
   const userMessageNavigationLockRef = useRef<string | undefined>(undefined);
@@ -185,9 +185,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
         userMessageScrollActiveRef.current = false;
         setUserMessageScrollTargetIndex(undefined);
         const messageList = messageListRef.current;
-        if (messageList) {
-          onScrollStateRef.current({ ownership: "reading", scrollTop: messageList.scrollTop });
-        }
+        if (messageList) onScrollStateRef.current(chatScrollState(messageList, "reading"));
       }
     };
     smoothScrollRef.current = state;
@@ -218,6 +216,8 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     // the empty space between the old and next virtual ranges.
     useFlushSync: true,
   });
+
+  const rowAlignment = useChatRowAlignment(messageListRef, virtualizer);
 
   const updateCurrentUserMessage = useCallback(() => {
     const messageList = messageListRef.current;
@@ -280,7 +280,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const persistScrollState = useCallback((ownership = scrollOwnershipRef.current) => {
     const messageList = messageListRef.current;
     if (!messageList) return;
-    onScrollStateRef.current({ ownership, scrollTop: messageList.scrollTop });
+    onScrollStateRef.current(chatScrollState(messageList, ownership));
   }, []);
 
   // The persistent Load earlier control is the virtualizer's first row, so
@@ -302,31 +302,12 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     const prependedSize = virtualizer.getTotalSize() - anchor.totalSize;
     virtualizer.scrollToOffset(Math.max(0, anchor.scrollOffset + prependedSize));
     persistScrollState("reading");
-    if (anchor.key && anchor.viewportOffset !== undefined && typeof requestAnimationFrame === "function") {
-      const correctRetainedRow = (attempt: number) => {
-        const messageList = messageListRef.current;
-        if (!messageList) return;
-        const row = [...messageList.querySelectorAll<HTMLElement>("[data-row-key]")]
-          .find((candidate) => candidate.dataset.rowKey === anchor.key);
-        if (row) {
-          const viewportTop = messageList.getBoundingClientRect().top;
-          const delta = row.getBoundingClientRect().top - viewportTop - anchor.viewportOffset!;
-          if (Math.abs(delta) > 0.5) virtualizer.scrollBy(delta);
-          if (Math.abs(delta) <= 0.5 || attempt >= 5) {
-            persistScrollState("reading");
-            prependCorrectionFrameRef.current = undefined;
-            return;
-          }
-        }
-        if (attempt >= 5) {
-          prependCorrectionFrameRef.current = undefined;
-          return;
-        }
-        prependCorrectionFrameRef.current = requestAnimationFrame(() => correctRetainedRow(attempt + 1));
-      };
-      prependCorrectionFrameRef.current = requestAnimationFrame(() => correctRetainedRow(0));
+    if (anchor.key && anchor.viewportOffset !== undefined) {
+      rowAlignment.align({ key: anchor.key, viewportOffset: anchor.viewportOffset }, (alignment) => {
+        if (rowAlignmentLanded(alignment)) persistScrollState("reading");
+      });
     }
-  }, [itemKeys, pendingPrepend, persistScrollState, virtualizer]);
+  }, [itemKeys, pendingPrepend, persistScrollState, rowAlignment, virtualizer]);
 
   const setScrollOwnership = useCallback((ownership: TaskChatScrollState["ownership"]) => {
     if (scrollOwnershipRef.current === ownership) return;
@@ -357,10 +338,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const loadEarlier = useCallback((cursor: string) => {
     const messageList = messageListRef.current;
     const visibleAnchor = messageList ? firstVisibleMessageAnchor(messageList) : undefined;
-    if (prependCorrectionFrameRef.current !== undefined && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(prependCorrectionFrameRef.current);
-      prependCorrectionFrameRef.current = undefined;
-    }
+    rowAlignment.cancel();
     prependAnchorRef.current = messageList
       ? {
           itemKeys: [...itemKeys],
@@ -376,7 +354,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     const requestId = onLoadEarlier(cursor);
     if (requestId === undefined) prependAnchorRef.current = undefined;
     return requestId;
-  }, [itemKeys, onLoadEarlier, setScrollOwnership, virtualizer]);
+  }, [itemKeys, onLoadEarlier, rowAlignment, setScrollOwnership, virtualizer]);
 
   const cancelUserMessageScroll = useCallback(() => {
     if (!userMessageScrollActiveRef.current) return;
@@ -392,9 +370,6 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   }, [virtualizer]);
 
   useEffect(() => () => {
-    if (prependCorrectionFrameRef.current !== undefined && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(prependCorrectionFrameRef.current);
-    }
     if (userMessageOrientationTimerRef.current !== undefined) {
       clearTimeout(userMessageOrientationTimerRef.current);
     }
@@ -436,6 +411,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   // prepends and size changes stable by keyed row identity.
   useLayoutEffect(() => {
     const ownership = savedScrollState?.ownership ?? "following";
+    rowAlignment.cancel();
     scrollOwnershipRef.current = ownership;
     setScrollOwnershipState(ownership);
     pointerGestureRef.current = undefined;
@@ -454,8 +430,23 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
       userMessageOrientationTimerRef.current = undefined;
     }
 
+    const readingAnchor = ownership === "reading" ? savedScrollState?.readingAnchor : undefined;
+    const anchorIndex = readingAnchor ? itemKeys.indexOf(readingAnchor.key) : -1;
     if (ownership === "following") {
       virtualizer.scrollToEnd();
+    } else if (readingAnchor && anchorIndex >= 0) {
+      // A Chat rebuilt while another Task was open has lost its measured row
+      // heights, so the saved offset can name an earlier message. Bring the
+      // reader's message into range, then restore its place in the viewport.
+      const startedAt = performance.now();
+      virtualizer.scrollToIndex(anchorIndex, { align: "start" });
+      rowAlignment.align(readingAnchor, (alignment) => {
+        console.info("chat_scroll_restore_settled", {
+          task_id: taskId, outcome: alignment.outcome, attempts: alignment.attempts,
+          last_delta_px: alignment.lastDeltaPx, duration_ms: Math.round(performance.now() - startedAt),
+        });
+        if (rowAlignmentLanded(alignment)) persistScrollState("reading");
+      });
     } else {
       virtualizer.scrollToOffset(savedScrollState?.scrollTop ?? 0);
     }
@@ -463,6 +454,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     lastScrollTopRef.current = messageList?.scrollTop;
     console.info("chat_scroll_restore_requested", {
       task_id: taskId, ownership, saved_offset: savedScrollState?.scrollTop ?? 0,
+      target: ownership === "following" ? "end" : anchorIndex >= 0 ? "message" : "offset",
     });
     updateJumpToLatestVisibility();
   }, [taskId]);
@@ -590,8 +582,9 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     lastScrollTopRef.current = messageList.scrollTop;
     updateJumpToLatestVisibility();
     updateCurrentUserMessage();
-    persistScrollState();
-  }, [persistScrollState, setScrollIntent, setScrollOwnership, updateCurrentUserMessage, updateJumpToLatestVisibility]);
+    // A restore in progress keeps the place it is restoring until it settles.
+    if (!rowAlignment.isActive()) persistScrollState();
+  }, [persistScrollState, rowAlignment, setScrollIntent, setScrollOwnership, updateCurrentUserMessage, updateJumpToLatestVisibility]);
 
   // One input may produce many animated scroll events. End the intent only
   // when that motion settles, so later layout changes cannot reclaim Follow.
@@ -600,6 +593,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
   const onWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
     if (event.deltaY === 0) return;
     cancelUserMessageScroll();
+    rowAlignment.cancel();
     userMessageNavigationLockRef.current = undefined;
     if (event.deltaY < 0) {
       setScrollIntent("towardEarlier");
@@ -611,7 +605,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
         setScrollOwnership("following");
       }
     }
-  }, [cancelUserMessageScroll, setScrollIntent, setScrollOwnership]);
+  }, [cancelUserMessageScroll, rowAlignment, setScrollIntent, setScrollOwnership]);
 
   const onKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -624,6 +618,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     const direction = keyboardScrollDirection(event.key, event.shiftKey);
     if (!direction) return;
     cancelUserMessageScroll();
+    rowAlignment.cancel();
     userMessageNavigationLockRef.current = undefined;
     setScrollIntent(direction);
     if (direction === "towardEarlier") {
@@ -632,7 +627,7 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
       scrollIntentRef.current = undefined;
       setScrollOwnership("following");
     }
-  }, [cancelUserMessageScroll, setScrollIntent, setScrollOwnership]);
+  }, [cancelUserMessageScroll, rowAlignment, setScrollIntent, setScrollOwnership]);
 
   const onPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     scrollIntentRef.current = undefined;
@@ -642,10 +637,11 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     pointerGestureRef.current = gesture;
     if (gesture) {
       cancelUserMessageScroll();
+      rowAlignment.cancel();
       userMessageNavigationLockRef.current = undefined;
     }
     if (gesture?.kind === "scrollbar") setScrollOwnership("reading");
-  }, [cancelUserMessageScroll, setScrollOwnership]);
+  }, [cancelUserMessageScroll, rowAlignment, setScrollOwnership]);
 
   const jumpToLatest = useCallback(() => {
     scrollIntentRef.current = undefined;
@@ -819,17 +815,6 @@ export function useTaskChatScroll(options: UseTaskChatScrollOptions) {
     virtualItems,
     virtualizer,
   ]);
-}
-
-function firstVisibleMessageAnchor(messageList: HTMLDivElement) {
-  const viewportTop = messageList.getBoundingClientRect().top;
-  const row = [...messageList.querySelectorAll<HTMLElement>(
-    '.message-list-virtual-row[data-row-kind="message"][data-row-key]',
-  )].find((candidate) => candidate.getBoundingClientRect().bottom > viewportTop);
-  const key = row?.dataset.rowKey;
-  return row && key
-    ? { key, viewportOffset: row.getBoundingClientRect().top - viewportTop }
-    : undefined;
 }
 
 function sameKeys(left: readonly string[], right: readonly string[]) {

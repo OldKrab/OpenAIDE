@@ -217,6 +217,52 @@ describe("useTaskChatScroll", () => {
     expect(messageListView(tree)).toBeTruthy();
   });
 
+  it("restores a reader's saved message when its saved offset now points elsewhere", () => {
+    const animationFrames = installAnimationFrames();
+    const messageList = scrollNode({ clientHeight: 400, scrollHeight: 1800 });
+    // The row's rendered top in Chat content, unlike the estimates behind the saved offset.
+    const savedRow = {
+      dataset: { rowKey: "message:2" },
+      getBoundingClientRect: () => ({ bottom: 1300 - messageList.scrollTop, top: 900 - messageList.scrollTop }),
+    };
+    messageList.querySelectorAll = () => [savedRow] as unknown as never[];
+    const onScrollState = vi.fn();
+    renderHarness(messageList, {
+      itemKeys: ["message:1", "message:2", "timeline-status"],
+      onScrollState,
+      savedScrollState: {
+        ownership: "reading",
+        readingAnchor: { key: "message:2", viewportOffset: -150 },
+        scrollTop: 320,
+      },
+      taskId: "task_2",
+    });
+
+    act(() => animationFrames.flush());
+    expect(savedRow.getBoundingClientRect().top).toBe(-150);
+    expect(onScrollState).toHaveBeenLastCalledWith({
+      ownership: "reading",
+      readingAnchor: { key: "message:2", viewportOffset: -150 },
+      scrollTop: 1050,
+    });
+  });
+
+  it("falls back to the saved offset when the reader's message is no longer in Chat", () => {
+    const animationFrames = installAnimationFrames();
+    const messageList = scrollNode({ clientHeight: 400, scrollHeight: 1800 });
+    renderHarness(messageList, {
+      savedScrollState: {
+        ownership: "reading",
+        readingAnchor: { key: "message:replaced", viewportOffset: -150 },
+        scrollTop: 320,
+      },
+      taskId: "task_2",
+    });
+
+    expect(messageList.scrollTop).toBe(320);
+    expect(animationFrames.pending()).toBe(0);
+  });
+
   for (const input of ["wheel", "keyboard", "touch", "stale virtualizer"]) {
     it(`returns to latest after ${input} scrolling reaches the end over multiple events`, () => {
       const windowEvents = new EventTarget();
@@ -326,7 +372,11 @@ describe("useTaskChatScroll", () => {
 
     act(() => tree.root.findByProps({ className: "load-earlier-test" }).props.onClick());
     expect(onLoadEarlier).toHaveBeenCalledWith("cursor-before");
-    expect(onScrollState).toHaveBeenLastCalledWith({ ownership: "reading", scrollTop: 0 });
+    expect(onScrollState).toHaveBeenLastCalledWith({
+      ownership: "reading",
+      readingAnchor: { key: "message:retained", viewportOffset: 100 },
+      scrollTop: 0,
+    });
 
     act(() => {
       messageList.scrollHeight = 1344;
