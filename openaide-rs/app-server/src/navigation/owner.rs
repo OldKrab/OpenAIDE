@@ -1,12 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
-use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId};
-use openaide_app_server_protocol::navigation::{NavigationFrame, NavigationViewParams};
+use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId, TaskId};
+use openaide_app_server_protocol::navigation::{
+    NavigationFrame, NavigationRowRef, NavigationViewParams,
+};
 use openaide_app_server_protocol::snapshot::TaskNavigationEntry;
 use openaide_app_server_protocol::task::TaskNavigationSection;
 
 use super::board::{Board, NavigationChange, Touched};
-use super::view::View;
+use super::rows::row_ref_id;
+use super::view::{Hold, View};
 use super::ProjectDiscovery;
 
 /// What one change produced: frames in the order they must be published, and the Projects
@@ -17,12 +20,38 @@ pub(crate) struct Changes {
     pub(crate) deepen: Vec<ProjectId>,
 }
 
+/// What opening a Task did to the client's [`Hold`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoldOutcome {
+    /// The opened Task runs or needs the user, so its Project is held now.
+    Held,
+    /// The client opened the Task it already holds again, for example after a reconnect.
+    Kept,
+    /// The client opened a Task that needs no hold, so the Project it held is let go.
+    Released,
+    /// Nothing was held, and the opened Task needs no hold.
+    Unchanged,
+}
+
+impl HoldOutcome {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Kept => "kept",
+            Self::Released => "released",
+            Self::Unchanged => "unchanged",
+        }
+    }
+}
+
 /// Every Navigation row and every client's views. Only the dispatcher reaches it, under its
 /// lock, and nothing here reads a disk or takes another lock.
 #[derive(Default)]
 pub(crate) struct Navigation {
     board: Board,
     views: HashMap<(ClientInstanceId, TaskNavigationSection), View>,
+    /// Each client's [`Hold`]. Kept across reconnects, dropped when the client leaves for good.
+    holds: HashMap<ClientInstanceId, Hold>,
     /// How many history rows the open Tasks views want per Project. Discovery lists a Project
     /// only as deep as this, and not at all when no view shows it.
     demand: HashMap<ProjectId, usize>,
@@ -85,6 +114,64 @@ impl Navigation {
         (frame, self.update_demand())
     }
 
+    /// Records that a client opened a Task, before the open marks it read, and sends that
+    /// client's Tasks view what changed. Opening a Task that runs or needs the user holds its
+    /// Project in the top zone; opening any other Task lets the held Project go. `task/open`
+    /// reports this itself, so the hold does not depend on whether the view's open row was
+    /// updated before or after.
+    pub(crate) fn task_opened(
+        &mut self,
+        client: &ClientInstanceId,
+        task_id: &TaskId,
+    ) -> (HoldOutcome, Changes) {
+        let row_id = row_ref_id(&NavigationRowRef::Task {
+            task_id: task_id.clone(),
+        });
+        if self
+            .holds
+            .get(client)
+            .is_some_and(|hold| hold.row_id == row_id)
+        {
+            return (HoldOutcome::Kept, Changes::default());
+        }
+        let next = match self.board.listed_focus(&row_id) {
+            Some((project_id, true)) => Some(Hold {
+                project_id: project_id.clone(),
+                row_id,
+            }),
+            _ => None,
+        };
+        let previous = match &next {
+            Some(hold) => self.holds.insert(client.clone(), hold.clone()),
+            None => self.holds.remove(client),
+        };
+        let outcome = match (&previous, &next) {
+            (_, Some(_)) => HoldOutcome::Held,
+            (Some(_), None) => HoldOutcome::Released,
+            (None, None) => HoldOutcome::Unchanged,
+        };
+        let touched = Touched::of(
+            previous
+                .iter()
+                .chain(next.iter())
+                .map(|hold| &hold.project_id),
+        );
+        if touched.none() {
+            return (outcome, Changes::default());
+        }
+        let key = (client.clone(), TaskNavigationSection::Tasks);
+        let frames = self
+            .diff_view(&key, &touched)
+            .map(|frame| (client.clone(), frame))
+            .into_iter()
+            .collect();
+        let changes = Changes {
+            frames,
+            deepen: Vec::new(),
+        };
+        (outcome, changes)
+    }
+
     pub(crate) fn remove_view(
         &mut self,
         client: &ClientInstanceId,
@@ -96,6 +183,7 @@ impl Navigation {
 
     pub(crate) fn drop_client(&mut self, client: &ClientInstanceId) {
         self.views.retain(|(owner, _), _| owner != client);
+        self.holds.remove(client);
         self.update_demand();
     }
 
@@ -139,10 +227,12 @@ impl Navigation {
         touched: &Touched,
     ) -> Option<NavigationFrame> {
         let board = &self.board;
+        let hold = self.holds.get(&key.0);
         let mut frame = self.views.get_mut(key)?.diff(
             board.section(key.1),
             |project_id| board.discovery(project_id),
             touched,
+            hold,
         )?;
         self.revision += 1;
         frame.revision = self.revision;

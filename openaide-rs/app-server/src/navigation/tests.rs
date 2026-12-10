@@ -676,3 +676,5 @@ fn one_change_stays_cheap_in_a_large_history() {
     eprintln!("one of 5000 rows moved in {:?}", started.elapsed());
     assert_eq!(frames[0].1.groups[0].rows.len(), 1);
 }
+
+mod zones;

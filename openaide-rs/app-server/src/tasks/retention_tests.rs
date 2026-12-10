@@ -280,7 +280,7 @@ fn a_failed_usage_marker_replacement_preserves_the_previous_complete_value() {
     );
 }
 
-fn task_record(task_id: &str, workspace: &str, activity: String) -> TaskRecord {
+pub(super) fn task_record(task_id: &str, workspace: &str, activity: String) -> TaskRecord {
     TaskRecord {
         task_id: task_id.to_string(),
         title: Default::default(),

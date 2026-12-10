@@ -262,6 +262,14 @@ body[data-shell="web"] .task-list {
   overflow: hidden;
 }
 
+/* A row that left its group, folding out (useRowExitMotion). Clipping also keeps the margin of
+   Show more inside, so the fold reaches zero without a last jump. */
+.sidebar-row-exit {
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .project-task-group-rows { transition: none; }
 }

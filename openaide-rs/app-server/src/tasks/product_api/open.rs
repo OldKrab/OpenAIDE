@@ -78,6 +78,10 @@ impl TaskProductApi {
     ) -> Result<(), ProtocolError> {
         let task_id = params.task_id.as_str().to_string();
         let task = self.read_task_for_client(&task_id, client_instance_id)?;
+        // Before the read is recorded, so the sidebar can keep the Project of a Task that
+        // needed the user in place while they read it.
+        self.task_notifier
+            .task_opened(client_instance_id, &params.task_id);
         let recovering_native_session =
             task_allows_history_recovery(&task) && task.agent_session_id.is_some();
         self.mark_task_used_now(&task_id)

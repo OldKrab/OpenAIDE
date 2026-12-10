@@ -6,6 +6,7 @@ import type { ProjectOption } from "../state/composerOptions";
 import type { AppState } from "../state/store";
 import { taskNavigationPageSize } from "../state/taskNavigationPolicy";
 import { SidebarProjectTaskGroup } from "./SidebarProjectTaskGroup";
+import { ProjectGroupMotion } from "./ProjectGroupMotion";
 import { SidebarTaskPreviewProvider } from "./SidebarTaskPreview";
 import { useScrollOverflow } from "./useScrollOverflow";
 import { usePullToRefresh } from "./usePullToRefresh";
@@ -357,70 +358,73 @@ export const Sidebar = memo(function Sidebar({
             </span>
           </div>
         ) : null}
-        {!showWorkspaceSetup && groups.map((group) => {
-          const projectId = group.projectId;
-          const project = projects.find((candidate) => candidate.projectId === projectId);
-          return (
-            <SidebarProjectTaskGroup
-              activeTaskId={activeTaskId}
-              agentIcons={agentIcons}
-              collapsed={projectCollapsed(projectId)}
-              group={group}
-              key={projectId}
-              workspaceRoot={project?.workspaceRoot}
-              historyLimit={historyLimitOverrides[projectId] ?? historyLimit}
-              pageSize={projectPageSize}
-              nativeSessionAgentId={nativeSessionAgentId}
-              nativeSessionAgentName={nativeSessionAgentName}
-              nativeSessionMutations={nativeSessionMutations}
-              nativeSessionsAdoptingSessionId={nativeSessions.adoptingSessionId}
-              canManageWorktrees={Boolean(project?.worktreeRepositoryId)}
-              forkableAgentIds={forkableAgentIds}
-              deletableAgentIds={deletableAgentIds}
-              onDeleteSession={onDeleteSession}
-              environmentLabel={environmentLabel}
-              onArchiveNativeSession={onArchiveNativeSession}
-              onArchiveOlderNativeSessions={onArchiveOlderTasks}
-              onArchiveTask={onArchiveTask}
-              onArchiveOlderTasks={onArchiveOlderTasks}
-              onForkNativeSession={onForkNativeSession}
-              onForkTask={onForkTask}
-              onLoadMore={(limit) => onSetProjectHistoryLimit(projectId, limit)}
-              onBrowseFiles={onBrowseProjectFiles ? () => onBrowseProjectFiles(projectId) : undefined}
-              onManageWorktrees={onManageWorktrees ? () => onManageWorktrees(projectId) : undefined}
-              onNewTask={() => onNewTask(projectId)}
-              onRemoveProject={onRemoveProject ? () => onRemoveProject({
-                projectId,
-                label: group.label,
-                nativeSessionCount: group.rows.filter((row) => row.kind === "session").length,
-                taskCount: group.total,
-              }) : undefined}
-              onRenameProject={onRenameProject ? (label) => onRenameProject(projectId, label) : undefined}
-              onOpenNativeSession={onOpenNativeSession}
-              onOpenTask={onOpenTask}
-              onRestoreNativeSession={onRestoreNativeSession}
-              onSetNativeSessionPinned={onSetNativeSessionPinned}
-              onSetNativeSessionTitle={onSetNativeSessionTitle}
-              onRestoreTask={onRestoreTask}
-              onSetTaskPinned={onSetTaskPinned}
-              onSetTaskTitle={onSetTaskTitle}
-              onToggleCollapse={() => {
-                const collapsing = !collapsedProjectKeys.has(projectId);
-                setCollapsedProjectKeys((current) => {
-                  const next = new Set(current);
-                  if (collapsing) next.add(projectId);
-                  else next.delete(projectId);
-                  return next;
-                });
-                // Collapsing hides the history rows here at once and lowers the limit only to the
-                // default window, not to 0: App Server keeps sending those few rows, so expanding
-                // shows them in the same render instead of an empty group with Show more.
-                if (collapsing) onSetProjectHistoryLimit(projectId, undefined);
-              }}
-              showArchived={showArchived}
-            />
-          );
-        })}
+        {/* App Server orders the groups; this only slides them to the place a new frame gives them. */}
+        <ProjectGroupMotion groups={groups} list={taskListRef} nativeSessionAgentId={nativeSessionAgentId} view={showArchived ? "archive" : "tasks"}>
+          {!showWorkspaceSetup && groups.map((group) => {
+            const projectId = group.projectId;
+            const project = projects.find((candidate) => candidate.projectId === projectId);
+            return (
+              <SidebarProjectTaskGroup
+                activeTaskId={activeTaskId}
+                agentIcons={agentIcons}
+                collapsed={projectCollapsed(projectId)}
+                group={group}
+                key={projectId}
+                workspaceRoot={project?.workspaceRoot}
+                historyLimit={historyLimitOverrides[projectId] ?? historyLimit}
+                pageSize={projectPageSize}
+                nativeSessionAgentId={nativeSessionAgentId}
+                nativeSessionAgentName={nativeSessionAgentName}
+                nativeSessionMutations={nativeSessionMutations}
+                nativeSessionsAdoptingSessionId={nativeSessions.adoptingSessionId}
+                canManageWorktrees={Boolean(project?.worktreeRepositoryId)}
+                forkableAgentIds={forkableAgentIds}
+                deletableAgentIds={deletableAgentIds}
+                onDeleteSession={onDeleteSession}
+                environmentLabel={environmentLabel}
+                onArchiveNativeSession={onArchiveNativeSession}
+                onArchiveOlderNativeSessions={onArchiveOlderTasks}
+                onArchiveTask={onArchiveTask}
+                onArchiveOlderTasks={onArchiveOlderTasks}
+                onForkNativeSession={onForkNativeSession}
+                onForkTask={onForkTask}
+                onLoadMore={(limit) => onSetProjectHistoryLimit(projectId, limit)}
+                onBrowseFiles={onBrowseProjectFiles ? () => onBrowseProjectFiles(projectId) : undefined}
+                onManageWorktrees={onManageWorktrees ? () => onManageWorktrees(projectId) : undefined}
+                onNewTask={() => onNewTask(projectId)}
+                onRemoveProject={onRemoveProject ? () => onRemoveProject({
+                  projectId,
+                  label: group.label,
+                  nativeSessionCount: group.rows.filter((row) => row.kind === "session").length,
+                  taskCount: group.total,
+                }) : undefined}
+                onRenameProject={onRenameProject ? (label) => onRenameProject(projectId, label) : undefined}
+                onOpenNativeSession={onOpenNativeSession}
+                onOpenTask={onOpenTask}
+                onRestoreNativeSession={onRestoreNativeSession}
+                onSetNativeSessionPinned={onSetNativeSessionPinned}
+                onSetNativeSessionTitle={onSetNativeSessionTitle}
+                onRestoreTask={onRestoreTask}
+                onSetTaskPinned={onSetTaskPinned}
+                onSetTaskTitle={onSetTaskTitle}
+                onToggleCollapse={() => {
+                  const collapsing = !collapsedProjectKeys.has(projectId);
+                  setCollapsedProjectKeys((current) => {
+                    const next = new Set(current);
+                    if (collapsing) next.add(projectId);
+                    else next.delete(projectId);
+                    return next;
+                  });
+                  // Collapsing hides the history rows here at once and lowers the limit only to the
+                  // default window, not to 0: App Server keeps sending those few rows, so expanding
+                  // shows them in the same render instead of an empty group with Show more.
+                  if (collapsing) onSetProjectHistoryLimit(projectId, undefined);
+                }}
+                showArchived={showArchived}
+              />
+            );
+          })}
+        </ProjectGroupMotion>
       </div></div></SidebarTaskPreviewProvider>}
       <div className="sidebar-footer">
         {!showArchived && onAddProject ? (

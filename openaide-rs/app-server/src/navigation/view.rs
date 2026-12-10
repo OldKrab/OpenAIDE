@@ -1,5 +1,10 @@
 //! One client's Navigation view: its parameters, the window they select, and the diff against
 //! what that client was last sent.
+//!
+//! A Tasks view of two or more Projects splits them into two zones (ADR-0089). Projects with a
+//! Task that runs or needs the user ([`focus_by_state`](super::rows::focus_by_state)), and the
+//! Project of the Task the client is reading ([`Hold`]), form the top zone and show only those
+//! rows; every other Project follows below with its history window.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -17,6 +22,17 @@ pub(super) struct View {
     pub(super) params: NavigationViewParams,
     sent: HashMap<ProjectId, GroupSent>,
     group_order: Vec<ProjectId>,
+    /// Whether the last diff split the groups into zones.
+    zones: bool,
+}
+
+/// The Task a client opened while it ran or needed the user. It keeps its Project in the top
+/// zone of that client's views after it stops doing so, until the client opens another Task, so
+/// reading a Task never moves the group under the reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Hold {
+    pub(super) project_id: ProjectId,
+    pub(super) row_id: String,
 }
 
 #[derive(PartialEq, Eq)]
@@ -44,6 +60,7 @@ impl View {
             params,
             sent: HashMap::new(),
             group_order: Vec::new(),
+            zones: false,
         }
     }
 
@@ -57,13 +74,20 @@ impl View {
         self.group_order.clear();
     }
 
-    /// The history limit this view applies to a Project.
+    /// The history limit this view applies to a Project in the bottom zone. Discovery lists
+    /// every shown Project this deep, so a Project that moves down has its rows ready.
     pub(super) fn history_limit(&self, project_id: &ProjectId) -> usize {
+        self.history_limit_override(project_id)
+            .unwrap_or(self.params.history_limit as usize)
+    }
+
+    /// The limit the user set for one Project with "Show more", which applies in either zone.
+    fn history_limit_override(&self, project_id: &ProjectId) -> Option<usize> {
         self.params
             .history_limits
             .iter()
             .find(|limit| &limit.project_id == project_id)
-            .map_or(self.params.history_limit, |limit| limit.history_limit) as usize
+            .map(|limit| limit.history_limit as usize)
     }
 
     pub(super) fn selects(&self, project_id: &ProjectId) -> bool {
@@ -75,15 +99,29 @@ impl View {
 
     /// The rows of one Project this view shows: every live row, the first `history_limit`
     /// history rows, and the open row. Rows keep their sorted position. An idle open row keeps
-    /// its own history slot and is added only when the window would hide it.
-    fn window<'a>(&self, project_id: &ProjectId, rows: &'a ProjectRows) -> Vec<(&'a Row, bool)> {
-        let limit = self.history_limit(project_id);
+    /// its own history slot and is added only when the window would hide it. In the top zone
+    /// the history limit is zero unless the user asked for more, and the held row stays like
+    /// the open one.
+    fn window<'a>(
+        &self,
+        project_id: &ProjectId,
+        rows: &'a ProjectRows,
+        top: bool,
+        hold: Option<&Hold>,
+    ) -> Vec<(&'a Row, bool)> {
+        let limit = if top {
+            self.history_limit_override(project_id).unwrap_or(0)
+        } else {
+            self.history_limit(project_id)
+        };
         let open = self.params.open_row.as_ref().map(row_ref_id);
+        let held = hold.filter(|_| top).map(|hold| hold.row_id.as_str());
         let mut history = 0usize;
         rows.rows
             .iter()
             .filter_map(|row| {
-                let is_open = open.as_deref() == Some(row.id.as_str());
+                let is_open =
+                    open.as_deref() == Some(row.id.as_str()) || held == Some(row.id.as_str());
                 let in_history_window = !row.live_by_state && {
                     history += 1;
                     history <= limit
@@ -95,22 +133,44 @@ impl View {
     }
 
     /// Compares the Projects `touched` with what this client was sent and records the result as
-    /// sent. `None` when the client already holds exactly this state.
+    /// sent. `None` when the client already holds exactly this state. `hold` is this client's
+    /// [`Hold`]; the owner touches its Project whenever it changes.
     pub(super) fn diff(
         &mut self,
         rows: &HashMap<ProjectId, ProjectRows>,
         discovery: impl Fn(&ProjectId) -> ProjectDiscovery,
         touched: &Touched,
+        hold: Option<&Hold>,
     ) -> Option<NavigationFrame> {
         let tasks = self.section() == TaskNavigationSection::Tasks;
-        let mut selected: Vec<(&ProjectId, &ProjectRows)> =
+        let selected: Vec<(&ProjectId, &ProjectRows)> =
             rows.iter().filter(|(id, _)| self.selects(id)).collect();
-        selected.sort_by(|left, right| compare_groups(*left, *right));
+        // With one Project there is no other work to keep in focus, so it keeps its history.
+        let zones = tasks && selected.len() >= 2;
+        let mut selected: Vec<(&ProjectId, &ProjectRows, bool)> = selected
+            .into_iter()
+            .map(|(id, project_rows)| {
+                (
+                    id,
+                    project_rows,
+                    zones && in_top_zone(id, project_rows, hold),
+                )
+            })
+            .collect();
+        selected.sort_by(|left, right| {
+            right
+                .2
+                .cmp(&left.2)
+                .then_with(|| compare_groups((left.0, left.1), (right.0, right.1)))
+        });
+        // Splitting into zones or joining them changes every window, not only the touched ones.
+        let all = zones != self.zones;
+        self.zones = zones;
         let desired: Vec<Desired<'_>> = selected
             .iter()
-            .filter(|(project_id, _)| touched.contains(project_id))
-            .map(|(project_id, project_rows)| {
-                let window = self.window(project_id, project_rows);
+            .filter(|(project_id, _, _)| all || touched.contains(project_id))
+            .map(|(project_id, project_rows, top)| {
+                let window = self.window(project_id, project_rows, *top, hold);
                 let state = project_discovery(tasks, discovery(project_id));
                 Desired {
                     project_id,
@@ -132,7 +192,7 @@ impl View {
             })
             .collect();
 
-        let group_order: Vec<ProjectId> = selected.iter().map(|(id, _)| (*id).clone()).collect();
+        let group_order: Vec<ProjectId> = selected.iter().map(|(id, _, _)| (*id).clone()).collect();
         let present: HashSet<&ProjectId> = group_order.iter().collect();
         let mut removed_groups: Vec<ProjectId> = self
             .sent
@@ -195,6 +255,15 @@ impl View {
         self.group_order = group_order;
         Some(frame)
     }
+}
+
+/// Whether a Project belongs in the top zone: a row runs or needs the user, or the client holds
+/// one of its rows.
+fn in_top_zone(project_id: &ProjectId, rows: &ProjectRows, hold: Option<&Hold>) -> bool {
+    rows.has_focus
+        || hold.is_some_and(|hold| {
+            &hold.project_id == project_id && rows.rows.iter().any(|row| row.id == hold.row_id)
+        })
 }
 
 /// The Archive never discovers, so its groups are always settled.

@@ -1649,6 +1649,42 @@ describe("Sidebar Navigation view", () => {
     expect(limit).toBeGreaterThan(3);
   });
 
+  describe("Show more asks for exactly the rows its label names", () => {
+    const live = (id: string) => taskRow(task({ task_id: id, title: id, project_id: "project_1", status: "active" }), true);
+    const others = [navigationGroup("project_2", "Two", []), navigationGroup("project_3", "Three", [])];
+    const press = (group: ReturnType<typeof navigationGroup>) => {
+      const onSetProjectHistoryLimit = vi.fn();
+      const tree = render(
+        <Sidebar
+          {...sidebarCallbacks()}
+          historyLimit={3}
+          nativeSessions={navigationState([group, ...others])}
+          onSetProjectHistoryLimit={onSetProjectHistoryLimit}
+          showArchived={false}
+        />,
+      );
+      const more = tree.root.findByProps({ className: "project-task-more" });
+      const named = Number(/Show (\d+) more/.exec(more.children.join(""))?.[1]);
+      act(() => more.props.onClick());
+      expect(onSetProjectHistoryLimit.mock.calls.map(([projectId]) => projectId)).toEqual(["project_1"]);
+      return { named, limit: onSetProjectHistoryLimit.mock.calls[0]![1] as number };
+    };
+
+    it("asks for one page in a Project that shows only live rows, as in the top zone", () => {
+      const { named, limit } = press(navigationGroup("project_1", "OpenAIDE", [live("l1"), live("l2")], { total: 14, hidden: 12 }));
+
+      // No history row is shown, so the history limit that reveals N more rows is N.
+      expect(named).toBeGreaterThan(0);
+      expect(limit).toBe(named);
+    });
+
+    it("asks for one page beyond the history window a Project already shows", () => {
+      const { named, limit } = press(navigationGroup("project_1", "OpenAIDE", [live("l1"), ...rows(3)], { total: 14, hidden: 10 }));
+
+      expect(limit).toBe(3 + named);
+    });
+  });
+
   it("offers Show more while discovery has not covered the Project even with nothing hidden", () => {
     const group = navigationGroup("project_1", "OpenAIDE", rows(2), { undiscovered: true });
     const tree = render(<Sidebar {...sidebarCallbacks()} nativeSessions={navigationState([group])} showArchived={false} />);
