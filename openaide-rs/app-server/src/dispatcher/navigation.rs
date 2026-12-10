@@ -6,7 +6,7 @@ use std::sync::MutexGuard;
 use std::time::Instant;
 
 use openaide_app_server_protocol::events::AppServerEventPayload;
-use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId};
+use openaide_app_server_protocol::ids::{ClientInstanceId, ProjectId, TaskId};
 use openaide_app_server_protocol::navigation::{NavigationFrame, NavigationViewParams};
 use openaide_app_server_protocol::snapshot::TaskNavigationEntry;
 use openaide_app_server_protocol::state::SubscriptionScope;
@@ -15,7 +15,7 @@ use openaide_app_server_protocol::task::TaskNavigationSection;
 use serde_json::json;
 
 use super::{Dispatcher, Opening, State};
-use crate::navigation::{NavigationChange, ProjectDiscovery, TaskRow};
+use crate::navigation::{HoldOutcome, NavigationChange, ProjectDiscovery, TaskRow};
 use crate::protocol::errors::RuntimeError;
 use crate::state_sync::EventAddress;
 use crate::storage::Store;
@@ -151,6 +151,38 @@ impl Dispatcher {
         self.deliveries.notify();
         self.deepen(deepen);
         true
+    }
+
+    /// A client opened a Task: moves that client's hold on a top-zone Project and sends its
+    /// Tasks view what that changed. `task/open` calls this before it marks the Task read, so
+    /// the Project of a Task read on opening stays where the reader found it.
+    pub(crate) fn task_opened(&self, client: &ClientInstanceId, task_id: &TaskId) {
+        let mut state = self.state();
+        let (outcome, changes) = state.navigation.task_opened(client, task_id);
+        let frame_count = changes.frames.len();
+        for (client, frame) in changes.frames {
+            self.publish_frame(&mut state, client, frame);
+        }
+        drop(state);
+        if frame_count > 0 {
+            self.deliveries.notify();
+        }
+        let fields = json!({
+            "operation": "task_opened",
+            "client_instance_id": client.as_str(),
+            "task_id": task_id.as_str(),
+            "outcome": outcome.as_str(),
+            "frame_count": frame_count,
+        });
+        // A hold that moves explains why a Project stays in or leaves the top zone.
+        match outcome {
+            HoldOutcome::Held | HoldOutcome::Released => {
+                crate::logging::info("navigation_hold_changed", fields);
+            }
+            HoldOutcome::Kept | HoldOutcome::Unchanged => {
+                crate::logging::debug("navigation_hold_changed", fields);
+            }
+        }
     }
 
     pub(crate) fn has_tasks_view(&self) -> bool {

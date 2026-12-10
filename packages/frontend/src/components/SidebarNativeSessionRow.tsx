@@ -155,6 +155,9 @@ export function SidebarNativeSessionRow({
   return (
     <div
       className="task-row external-session-row"
+      // The Project motion finds a row that changed place by these (ProjectGroupMotion).
+      data-agent-id={session.agent_id ?? nativeSessionAgentId}
+      data-session-id={session.session_id}
       data-archived-native-session={archived || undefined}
       data-menu-open={menuOpen || undefined}
       {...longPress}

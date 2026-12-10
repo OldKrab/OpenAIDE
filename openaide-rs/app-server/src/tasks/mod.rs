@@ -11,6 +11,8 @@ pub(crate) mod lifecycle;
 pub(crate) mod mutation;
 pub(crate) mod native_session_lifecycle;
 pub(crate) mod native_session_service;
+#[cfg(test)]
+mod open_navigation_tests;
 pub(crate) mod product_api;
 pub(crate) mod query;
 pub(crate) mod query_store;

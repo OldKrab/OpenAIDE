@@ -122,6 +122,15 @@ impl Touched {
         !self.all && self.projects.is_empty()
     }
 
+    /// These Projects, for a change that moved no row but changes how they are shown.
+    pub(super) fn of<'a>(projects: impl IntoIterator<Item = &'a ProjectId>) -> Self {
+        let mut touched = Self::default();
+        for project_id in projects {
+            touched.add(project_id);
+        }
+        touched
+    }
+
     pub(super) fn contains(&self, project_id: &ProjectId) -> bool {
         self.all || self.projects.contains(project_id)
     }
@@ -158,6 +167,22 @@ impl Board {
             TaskNavigationSection::Tasks => &self.tasks_section,
             TaskNavigationSection::Archive => &self.archive_section,
         }
+    }
+
+    /// The Project a row is listed in among the Tasks, and whether it runs or needs the user
+    /// now. `None` when the row is not listed there.
+    pub(super) fn listed_focus(&self, row_id: &str) -> Option<(&ProjectId, bool)> {
+        let (section, project_id) = self.shown.get(row_id)?;
+        if *section != TaskNavigationSection::Tasks {
+            return None;
+        }
+        let row = self
+            .section(TaskNavigationSection::Tasks)
+            .get(project_id)?
+            .rows
+            .iter()
+            .find(|row| row.id == row_id)?;
+        Some((project_id, row.focus_by_state))
     }
 
     pub(super) fn discovery(&self, project_id: &ProjectId) -> ProjectDiscovery {

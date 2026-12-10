@@ -176,6 +176,8 @@ export function SidebarTaskRow({
     <div
       className={`task-row task-product-row ${task.task_id === activeTaskId ? "selected" : ""}`}
       data-menu-open={menuOpen || undefined}
+      // The Project motion finds a row that changed place by this (ProjectGroupMotion).
+      data-task-id={task.task_id}
       {...longPress}
       onPointerLeave={(event) => preview?.leave(event.relatedTarget)}
       onPointerMove={(event) => {

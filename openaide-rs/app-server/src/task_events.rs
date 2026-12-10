@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use openaide_app_server_protocol::events::TaskChanges;
-use openaide_app_server_protocol::ids::{MessageId, TaskId};
+use openaide_app_server_protocol::ids::{ClientInstanceId, MessageId, TaskId};
 use openaide_app_server_protocol::snapshot::ChatItem;
 
 use crate::dispatcher::Dispatcher;
@@ -150,6 +150,13 @@ impl TaskUpdateNotifier {
             revision,
             kind: TaskUpdateKind::Changed(Box::new(change)),
         });
+    }
+
+    /// A client opened a Task, before the open marks it read (see `Dispatcher::task_opened`).
+    pub(crate) fn task_opened(&self, client: &ClientInstanceId, task_id: &TaskId) {
+        if let Sink::Dispatcher(dispatcher) = &self.sink {
+            dispatcher.task_opened(client, task_id);
+        }
     }
 
     /// The Task's files are gone, after its tombstone was already announced as a commit.

@@ -13,6 +13,8 @@ pub(crate) struct Row {
     pub(crate) id: String,
     pub(crate) entry: TaskNavigationEntry,
     pub(crate) live_by_state: bool,
+    /// Whether this row alone puts its Project in the top zone (see [`focus_by_state`]).
+    pub(crate) focus_by_state: bool,
     pub(crate) hash: u64,
     /// The label its Project gets when no configured Project names it.
     label: String,
@@ -32,6 +34,8 @@ pub(crate) struct ProjectRows {
     pub(crate) rows: Vec<Row>,
     /// Whether any Task is running or has Background Work, which ranks the whole group first.
     pub(crate) has_in_progress: bool,
+    /// Whether any row is [`focus_by_state`], which puts the group in the top zone.
+    pub(crate) has_focus: bool,
     /// The group's activity: its running Tasks' newest clock when it has any (listing
     /// timestamps are heartbeats and must not leapfrog a live Project), else its newest row.
     pub(crate) activity: Option<i128>,
@@ -65,6 +69,7 @@ impl ProjectRows {
             configured: configured_label.is_some(),
             rows: Vec::new(),
             has_in_progress: false,
+            has_focus: false,
             activity: None,
         }
     }
@@ -102,6 +107,7 @@ impl ProjectRows {
 
     fn summarize(&mut self) {
         self.has_in_progress = self.rows.iter().any(|row| row.sort.active);
+        self.has_focus = self.rows.iter().any(|row| row.focus_by_state);
         self.activity = self
             .rows
             .iter()
@@ -133,6 +139,7 @@ impl Row {
         Self {
             id: row_id(&entry),
             live_by_state: live_by_state(&entry),
+            focus_by_state: focus_by_state(&entry),
             hash: hasher.finish(),
             label,
             sort: SortKey::of(&entry),
@@ -185,13 +192,21 @@ impl SortKey {
     }
 }
 
-/// Rows the user may need to act on now, which the history limit never hides: pinned rows,
-/// unread, running, background, stopping or waiting Tasks, and Tasks with an attention event.
+/// Rows the user may need to act on now, which the history limit never hides: pinned rows and
+/// the rows that are [`focus_by_state`].
 pub(crate) fn live_by_state(entry: &TaskNavigationEntry) -> bool {
     match entry {
+        TaskNavigationEntry::Task { task } => task.pinned || focus_by_state(entry),
+        TaskNavigationEntry::NativeSession { session } => session.pinned,
+    }
+}
+
+/// Tasks that run or need the user: unread, running, background, stopping or waiting Tasks, and
+/// Tasks with an attention event. A pin is the user's own bookmark and does not count.
+pub(crate) fn focus_by_state(entry: &TaskNavigationEntry) -> bool {
+    match entry {
         TaskNavigationEntry::Task { task } => {
-            task.pinned
-                || task.unread
+            task.unread
                 || task.attention.is_some()
                 || matches!(
                     task.status,
@@ -201,7 +216,7 @@ pub(crate) fn live_by_state(entry: &TaskNavigationEntry) -> bool {
                         | ProtocolTaskStatus::Waiting
                 )
         }
-        TaskNavigationEntry::NativeSession { session } => session.pinned,
+        TaskNavigationEntry::NativeSession { .. } => false,
     }
 }
 

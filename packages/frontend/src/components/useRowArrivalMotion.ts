@@ -8,19 +8,28 @@ const REDUCED_FADE_MS = 120;
  * Show more and the Projects below slide down instead of jumping. App Server still decides which
  * rows the group has; this only animates the render in which their keys first appear.
  *
- * `rowKeys` must list the group's rows in the order `list` renders them as direct `.task-row`
- * children while `open`.
+ * `rowKeys` must list the group's items in the order `list` renders them as direct `.task-row`
+ * or `.project-task-more` children while `open`; an item folding out sits in a wrapper that is
+ * neither. `exitsFold` says the rows leaving this group fold out (`useRowPresence`), so a row taking
+ * one's place grows in step with that fold instead of keeping still.
  */
-export function useRowArrivalMotion(list: RefObject<HTMLElement | null>, rowKeys: readonly string[], open: boolean) {
+export function useRowArrivalMotion(
+  list: RefObject<HTMLElement | null>,
+  rowKeys: readonly string[],
+  open: boolean,
+  exitsFold = false,
+) {
   const previous = useRef<readonly string[]>(undefined);
   const signature = rowKeys.join("\u0000");
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = rowKeys;
-    // The first render, a closed group, and one row taking another's place (a new Task pushing the
-    // oldest out of the window) keep still: only a group that grows has rows arriving.
-    if (!before || !open || rowKeys.length <= before.length || !list.current) return;
-    const rows = list.current.querySelectorAll<HTMLElement>(":scope > .task-row");
+    // The first render and a closed group keep still. Without a fold, so does one row taking
+    // another's place (a new Task pushing the oldest out of the window): growing one while the
+    // other vanishes would bounce everything below. Only a group that grows has rows arriving then.
+    if (!before || !open || !list.current) return;
+    if (rowKeys.length <= before.length && !exitsFold) return;
+    const rows = list.current.querySelectorAll<HTMLElement>(":scope > :is(.task-row, .project-task-more)");
     if (rows.length !== rowKeys.length) return;
     const known = new Set(before);
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;

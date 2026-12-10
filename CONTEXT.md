@@ -120,6 +120,10 @@ _Avoid_: Archive, permanent data erasure
 The compact App Shell navigation surface for finding, creating, selecting, archiving, and checking status of Tasks.
 _Avoid_: Full Task pages or Settings inside the sidebar
 
+**Navigation Zone**:
+With two or more Projects, Task Navigation splits Project groups into a top zone, for Projects with a Task that runs or needs the user and the Project of the Task the user is reading, and a bottom zone for every other Project. A top-zone group shows only that work; a bottom-zone group shows its newest history rows.
+_Avoid_: Active section, listing a Task outside its Project group
+
 **Pinned Task**:
 An Open Task the user has marked for Task Navigation's highest-priority ordering tier. Pinned Tasks precede every unpinned Task and unadopted Native Session regardless of runtime or selection state, within their Project group when grouped and across the Task list when flat.
 _Avoid_: Favorite, global Pinned section, duplicate Task row

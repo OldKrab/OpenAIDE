@@ -12,7 +12,7 @@ mod rows;
 mod view;
 
 pub(crate) use board::{NavigationChange, SessionRow, TaskRow};
-pub(crate) use owner::Navigation;
+pub(crate) use owner::{HoldOutcome, Navigation};
 pub(crate) use rows::live_by_state;
 
 /// What discovery knows about one Project, as Navigation reports it.
