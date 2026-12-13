@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { composerAvailability, composerCanSubmit } from "./composerAvailability";
+import type { ComposerAttachment } from "../state/composerOptions";
+import { composerAttachmentReadiness, composerAvailability, composerCanSubmit } from "./composerAvailability";
 
 describe("composer availability", () => {
   it("allows a ready Task to send text or valid attachments, but never an empty message", () => {
@@ -91,5 +92,38 @@ describe("composer availability", () => {
       submissionAllowed: false,
       placeholder: "Restore task to send follow-up.",
     });
+  });
+
+  it("blocks Send on a voice message the selected model cannot hear, naming the model", () => {
+    const voice: ComposerAttachment = {
+      kind: "audio",
+      label: "Voice message",
+      local_id: "voice-1",
+      app_server_handle_id: "attachment-voice" as never,
+      payload: { mimeType: "audio/webm", durationMs: 4_000, peaks: [0.4] },
+    };
+    const ready = {
+      allowEditingWhileSendBlocked: true,
+      connectionStatus: "ready" as const,
+      contextReady: true,
+      readyPlaceholder: "Send follow-up",
+      sendCapability: { state: "ready" as const },
+    };
+
+    const hears = composerAttachmentReadiness([voice], { imagesAllowed: true, modelLabel: "GPT-5", voiceAllowed: true });
+    expect(hears.attachmentsReady).toBe(true);
+    expect(composerCanSubmit(composerAvailability({ ...ready, ...hears }), "", 1)).toBe(true);
+
+    const deaf = composerAttachmentReadiness([voice], { imagesAllowed: true, modelLabel: "GPT-5", voiceAllowed: false });
+    expect(deaf).toEqual({
+      attachmentsReady: false,
+      attachmentsBlockedMessage: "GPT-5 can’t hear voice. Switch the model or remove it.",
+    });
+    expect(composerAvailability({ ...ready, ...deaf })).toMatchObject({
+      submissionAllowed: false,
+      submissionBlockedMessage: "GPT-5 can’t hear voice. Switch the model or remove it.",
+    });
+    // Without a voice message in the draft, a model that cannot hear blocks nothing.
+    expect(composerAttachmentReadiness([], { imagesAllowed: true, voiceAllowed: false }).attachmentsReady).toBe(true);
   });
 });

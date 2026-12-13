@@ -160,6 +160,28 @@ fn a_small_image_is_its_own_preview() {
 }
 
 #[test]
+fn a_malformed_image_id_is_refused_and_not_logged_as_given() {
+    let fixture = fixture(40, 30);
+    let logs = crate::logging::capture_test_logs();
+
+    let reply = request_image(&fixture.handler, "path", "../task-other/images/x", None);
+
+    assert_eq!(reply, Value::Null, "a path names no image");
+    let failed = logs
+        .snapshot()
+        .into_iter()
+        .find(|line| line["event"] == "task_image_failed")
+        .expect("a refused read is logged");
+    assert_eq!(failed["fields"]["image_id"], "malformed");
+    assert!(
+        logs.snapshot()
+            .iter()
+            .all(|line| !line.to_string().contains("../task-other")),
+        "a malformed id is not logged as given"
+    );
+}
+
+#[test]
 fn making_a_preview_does_not_block_protocol_requests() {
     let fixture = fixture(40, 30);
     let permit = crate::file_viewer::pause_image_previews_for_test();

@@ -42,6 +42,7 @@ pub(crate) fn snapshot_from_record_and_chat(task: TaskRecord, chat: MessagePage)
         message_queue: task.message_queue.clone(),
         preparation: task.preparation.clone(),
         supports_image_input: task.supports_image_input,
+        supports_audio_input: task.supports_audio_input,
         context_usage,
         current_plan: task.current_plan.clone(),
         revision: task.revision,

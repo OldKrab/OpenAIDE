@@ -70,10 +70,10 @@ use crate::task::{
     NativeSessionSetTitleParams, NativeSessionSetTitleResult, TaskAcquireInWorktreeParams,
     TaskAcquireInWorktreeResult, TaskAcquireParams, TaskAcquireResult,
     TaskAdoptNativeSessionParams, TaskAdoptNativeSessionResult, TaskArchiveOlderParams,
-    TaskArchiveOlderResult, TaskArchiveParams, TaskArchiveResult, TaskCancelParams,
-    TaskCancelResult, TaskChatPageParams, TaskChatPageResult, TaskClosePlanParams,
-    TaskClosePlanResult, TaskImageParams, TaskImageResult, TaskListParams, TaskListResult,
-    TaskMarkReadParams, TaskMarkReadResult, TaskNavigationRefreshParams,
+    TaskArchiveOlderResult, TaskArchiveParams, TaskArchiveResult, TaskAudioParams, TaskAudioResult,
+    TaskCancelParams, TaskCancelResult, TaskChatPageParams, TaskChatPageResult,
+    TaskClosePlanParams, TaskClosePlanResult, TaskImageParams, TaskImageResult, TaskListParams,
+    TaskListResult, TaskMarkReadParams, TaskMarkReadResult, TaskNavigationRefreshParams,
     TaskNavigationRefreshResult, TaskNavigationSearchParams, TaskNavigationSearchResult,
     TaskOpenParams, TaskOpenResult, TaskQueueAppendParams, TaskQueueAppendResult,
     TaskQueueMoveParams, TaskQueueMoveResult, TaskQueueRemoveParams, TaskQueueRemoveResult,
@@ -671,6 +671,7 @@ protocol_method!(
     TaskToolImagePreviewResult
 );
 protocol_method!(TaskImage, TASK_IMAGE, TaskImageParams, TaskImageResult);
+protocol_method!(TaskAudio, TASK_AUDIO, TaskAudioParams, TaskAudioResult);
 protocol_method!(
     FileViewerOpen,
     FILE_VIEWER_OPEN,

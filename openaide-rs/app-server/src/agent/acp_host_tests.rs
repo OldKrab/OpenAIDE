@@ -32,9 +32,10 @@ fn native_subagent_rollback_omits_both_wire_capabilities() {
         ))
         .unwrap();
         assert!(value["clientCapabilities"].get("subagents").is_none());
-        assert!(value["clientCapabilities"]["_meta"]
-            .get("openaide")
-            .is_none());
+        assert_eq!(
+            value["clientCapabilities"]["_meta"]["openaide"],
+            serde_json::json!({ "modelInputModalities": true })
+        );
     }
 }
 
@@ -108,8 +109,8 @@ fn disabling_native_subagents_omits_the_canonical_and_sdk_bridge_capabilities() 
     .unwrap();
 
     assert!(disabled["clientCapabilities"].get("subagents").is_none());
-    assert!(disabled["clientCapabilities"]["_meta"]
-        .get("openaide")
+    assert!(disabled["clientCapabilities"]["_meta"]["openaide"]
+        .get("nativeSubagentSessions")
         .is_none());
     assert_eq!(
         enabled["clientCapabilities"]["subagents"],
@@ -119,4 +120,22 @@ fn disabling_native_subagents_omits_the_canonical_and_sdk_bridge_capabilities() 
         enabled["clientCapabilities"]["_meta"]["openaide"]["nativeSubagentSessions"],
         true
     );
+}
+
+#[test]
+fn model_input_modalities_are_requested_beside_native_subagents_in_one_object() {
+    for native_subagents in [false, true] {
+        let value = serde_json::to_value(initialize_request_with_subagents(
+            &HostBridge::disabled(),
+            native_subagents,
+        ))
+        .unwrap();
+        let openaide = &value["clientCapabilities"]["_meta"]["openaide"];
+
+        assert_eq!(openaide["modelInputModalities"], true);
+        assert_eq!(
+            openaide.get("nativeSubagentSessions").is_some(),
+            native_subagents
+        );
+    }
 }

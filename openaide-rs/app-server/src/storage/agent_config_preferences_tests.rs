@@ -56,6 +56,7 @@ fn catalog(agent_id: &str, current_mode: &str) -> ConfigOptionsCatalog {
                 description: None,
                 group_id: None,
                 group_label: None,
+                input_modalities: None,
             }],
         }],
     }

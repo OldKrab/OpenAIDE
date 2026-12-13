@@ -591,6 +591,7 @@ impl OpenedSessionTaskState {
         task.agent_session_id = Some(session_id);
         if prompt_capabilities_authoritative {
             task.supports_image_input = prompt_capabilities.image;
+            task.supports_audio_input = prompt_capabilities.audio;
         }
         if self.metadata_is_authoritative {
             task.config_options_catalog = config_catalog;

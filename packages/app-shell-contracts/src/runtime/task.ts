@@ -99,6 +99,11 @@ export type TaskSnapshot = {
   };
   input_capabilities?: {
     image: boolean;
+    /**
+     * Whether the selected model hears voice messages (ADR-0090); it changes with the model
+     * selection. Absent from an App Server older than protocol 5.2.
+     */
+    audio?: boolean;
   };
   context_usage?: TaskContextUsage;
   current_plan?: AgentPlan;

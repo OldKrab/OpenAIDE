@@ -15,6 +15,7 @@ fn only_read_only_requests_that_already_run_off_the_protocol_lock_are_concurrent
         FILE_VIEWER_CHANGES,
         FILE_VIEWER_DIFF,
         TASK_IMAGE,
+        TASK_AUDIO,
         TASK_NAVIGATION_SEARCH,
     ] {
         assert!(is_concurrent_read(method), "{method}");

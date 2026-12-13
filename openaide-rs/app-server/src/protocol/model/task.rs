@@ -147,6 +147,7 @@ pub struct TaskSnapshot {
     pub agent_commands_catalog: Option<AgentCommandsCatalog>,
     pub preparation: TaskPreparationRecord,
     pub supports_image_input: bool,
+    pub supports_audio_input: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_usage: Option<TaskContextUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]

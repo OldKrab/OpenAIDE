@@ -43,9 +43,13 @@ import {
 } from "../intents/taskMutationIntents";
 import { requestComposerHistory } from "../intents/taskReadIntents";
 import { requestChatImage } from "../intents/chatImageIntents";
+import { requestChatAudio } from "../intents/chatAudioIntents";
+import { decodeVoiceAudio } from "../services/voiceAudio";
 import { recordFrontendLifecycleEvent } from "../services/frontendLifecycleTelemetry";
 import { respondToPermissionIntent, respondToQuestionIntent } from "../intents/taskIntents";
-import { appServerAttachment, localImageAttachment, uploadedImageAttachment } from "../state/composerOptions";
+import { appServerAttachment, localImageAttachment, uploadedComposerAttachment } from "../state/composerOptions";
+import type { VoiceRecordingSummary } from "../state/voiceMessages";
+import type { ClientDiagnosticFields } from "../intents/clientDiagnosticsIntents";
 import type { FileUploadKind } from "../services/fileUploadHttp";
 import { uploadComposerFile } from "../services/composerUploads";
 import { mapProtocolConfigOptions } from "../state/appServerProtocolMapping";
@@ -284,6 +288,14 @@ export function createTaskCallbacks({
       return requestChatImage(connection, taskId, imageId, variant, (event, fields) =>
         recordFrontendLifecycleEvent(connection, event, fields));
     },
+    loadChatAudio: (taskId, audioId) => {
+      if (!backendConnection?.request) return Promise.reject(new Error(appServerRequiredMessage()));
+      const connection = backendConnection as Required<Pick<NonNullable<typeof backendConnection>, "request">>;
+      return requestChatAudio(connection, taskId, audioId, {
+        decode: (data) => decodeVoiceAudio(data),
+        log: (event, fields) => recordFrontendLifecycleEvent(connection, event, fields),
+      });
+    },
     subscribeToolDetail: (artifactId) => {
       if (!state.snapshot) return () => undefined;
       const taskId = state.snapshot.task.task_id;
@@ -503,7 +515,7 @@ function createTaskFileBrowserCallbacks(
     ...(currentFrontendShell()?.photoCapture ? { photoCapture: true as const } : {}),
     ...(files ? { attachmentMode: files.kind, attachFiles: async (
       selectedFiles: File[],
-      options: { onProgress: (progress: { loaded: number; total: number }) => void; signal: AbortSignal; maxFiles: number; kind?: FileUploadKind },
+      options: { onProgress: (progress: { loaded: number; total: number }) => void; signal: AbortSignal; maxFiles: number; kind?: FileUploadKind; voice?: VoiceRecordingSummary },
     ) => {
       const attachments = files.kind === "nativePicker"
         ? await files.pick(taskId)
@@ -531,13 +543,16 @@ function createTaskFileBrowserCallbacks(
         dispatch({
           type: "taskInput:attachment:addAppServer",
           taskId,
-          attachment: options.kind === "image" && selectedFiles[0]
-            ? uploadedImageAttachment(attachment, selectedFiles[0])
-            : appServerAttachment(attachment),
+          attachment: uploadedComposerAttachment(attachment, selectedFiles[0], options),
         });
       }
       attachments.slice(options.maxFiles).forEach(release);
     } } : {}),
+    recordComposerEvent: (event: string, fields: ClientDiagnosticFields) => recordFrontendLifecycleEvent(
+      backendConnection as Required<Pick<NonNullable<typeof backendConnection>, "request">>,
+      event,
+      { task_id: taskId, ...fields },
+    ),
     searchFiles: (query: string) => request(TASK_SEARCH_FILES, {
       taskId: taskId as TaskId,
       query,

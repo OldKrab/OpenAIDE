@@ -19,3 +19,11 @@ export function configOptionsCatalogKey(catalog: ConfigOptionsCatalog | undefine
     options: catalog.options,
   });
 }
+
+/** The label of the selected model, when the Agent exposes a model option. */
+export function selectedModelLabel(configOptions?: ConfigOptionsCatalog) {
+  const model = configOptions?.options.find((option) => option.category === "model");
+  if (!model || model.current_value.type !== "id") return undefined;
+  return model.values.find((value) => value.id === model.current_value.value)?.label
+    ?? model.current_value.value;
+}

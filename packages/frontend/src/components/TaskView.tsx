@@ -16,7 +16,7 @@ import type {
   TaskLiveTextPresentation,
 } from "../state/store";
 import { Composer } from "./Composer";
-import { composerAvailability, composerCanSubmit } from "./composerAvailability";
+import { composerAttachmentReadiness, composerAvailability, composerCanSubmit } from "./composerAvailability";
 import { TaskHeader } from "./TaskHeader";
 import type { DesktopWindowCapability } from "../services/frontendShell";
 import { scrollTopAfterPrependedContent } from "./TaskViewModel";
@@ -34,8 +34,7 @@ import {
   userMessageNavigationPreview,
 } from "./taskChatPresentation";
 import { useTaskChatScroll } from "./useTaskChatScroll";
-import { composerMessageContent } from "../state/composerOptions";
-import { configOptionsMutable } from "../state/configOptionState";
+import { configOptionsMutable, selectedModelLabel } from "../state/configOptionState";
 import type { BackendConnectionState } from "./appControllerBackendLifecycle";
 import type { AgentOption } from "../state/composerOptions";
 import { AgentRecoveryPanel, taskAgentRecovery, type AgentRecoveryActions } from "./AgentRecovery";
@@ -277,16 +276,16 @@ export function TaskView({
     || snapshot.task.status === "stopping";
   const workspaceAvailable = snapshot.task.workspace_available !== false;
   const imageAttachmentsAllowed = snapshot.input_capabilities?.image === true;
-  const imageAttachments = taskInput.context.filter((attachment) => attachment.kind === "image");
-  const attachmentsSendable = composerMessageContent(taskInput.context) !== undefined
-    && (imageAttachments.length === 0 || imageAttachmentsAllowed);
+  const voiceMessagesAllowed = snapshot.input_capabilities?.audio === true;
+  const taskConfigOptions = startupConfigOptions ?? snapshot.agent_config;
   const baseAvailability = composerAvailability({
     allowEditingWhileSendBlocked: true,
     archived,
-    attachmentsReady: attachmentsSendable,
-    attachmentsBlockedMessage: imageAttachments.length > 0 && !imageAttachmentsAllowed
-      ? "This Agent does not accept images."
-      : "Attached context is not ready to send.",
+    ...composerAttachmentReadiness(taskInput.context, {
+      imagesAllowed: imageAttachmentsAllowed,
+      modelLabel: selectedModelLabel(taskConfigOptions),
+      voiceAllowed: voiceMessagesAllowed,
+    }),
     blockedPlaceholder: snapshot.task.status === "waiting"
       ? "Draft follow-up while input is pending."
       : turnBusy ? "Send a follow-up" : undefined,
@@ -349,7 +348,6 @@ export function TaskView({
   }, [snapshot.message_queue, taskInput.queueTake]);
   const composerEmpty = taskInput.prompt.length === 0 && taskInput.context.length === 0;
   const completedPlanSteps = visiblePlan?.entries.filter((entry) => entry.status === "completed").length ?? 0;
-  const taskConfigOptions = startupConfigOptions ?? snapshot.agent_config;
   const [reloadPending, setReloadPending] = useState(false);
   const [reloadError, setReloadError] = useState<string>();
   const showCurrentHistoryUpdated = useHistoryUpdatedNotice(snapshot);
@@ -706,6 +704,7 @@ export function TaskView({
               optionError={taskInput.configError?.message}
               fileBrowser={fileBrowser}
               imageAttachmentsAllowed={imageAttachmentsAllowed}
+              voiceMessagesAllowed={voiceMessagesAllowed}
               historyScopeKey={`task:${snapshot.task.task_id}`}
               loadComposerHistory={onLoadComposerHistory}
               focusRequestKey={`${snapshot.task.task_id}:${taskInput.acceptedQueueTakeId ?? ""}`}

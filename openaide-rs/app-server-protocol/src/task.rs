@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod attention;
+mod audio;
 mod images;
 mod search;
 mod session_deletion;
 pub use attention::*;
+pub use audio::*;
 pub use images::*;
 pub use search::*;
 pub use session_deletion::*;

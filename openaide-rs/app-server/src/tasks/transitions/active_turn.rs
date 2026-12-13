@@ -346,11 +346,14 @@ fn queued_attachments_available(
     task: &crate::storage::records::TaskRecord,
     queued: &crate::storage::records::QueuedMessageRecord,
 ) -> bool {
-    if !task.supports_image_input
-        && queued
+    let carries = |kind: &str| {
+        queued
             .agent_attachments
             .iter()
-            .any(|attachment| attachment.kind == "image")
+            .any(|attachment| attachment.kind == kind)
+    };
+    if (!task.supports_image_input && carries("image"))
+        || (!task.accepts_audio_input() && carries("audio"))
     {
         return false;
     }

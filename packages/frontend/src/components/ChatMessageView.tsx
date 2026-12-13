@@ -19,6 +19,8 @@ import { ReferenceHoverLayer } from "./ComposerReferenceHover";
 import { QuestionCard } from "./QuestionCard";
 import { SlashCommandText } from "./SlashCommandText";
 import { UserMessageAttachments } from "./UserMessageAttachments";
+import { ChatVoiceMessage } from "./ChatVoiceMessage";
+import { storedAudioReference } from "../state/voiceMessages";
 import { useLiveMessagePresentation } from "./useLiveMessagePresentation";
 import { currentFrontendShell } from "../services/frontendShell";
 import { useAgentFileOpen } from "./agentFileOpen";
@@ -81,7 +83,7 @@ export const ChatRow = memo(function ChatRow({
     const hasText = body.text.trim().length > 0;
     return (
       <div className="chat-user-block" ref={referenceRootRef}>
-        {body.attachments?.length ? (
+        {body.attachments?.some((attachment) => attachment.kind !== "audio") ? (
           <UserAttachments
             attachments={body.attachments}
             messageId={message.message_id}
@@ -89,6 +91,10 @@ export const ChatRow = memo(function ChatRow({
             taskId={taskId}
           />
         ) : null}
+        {body.attachments?.flatMap((attachment, index) => {
+          const reference = storedAudioReference(attachment);
+          return reference ? [<ChatVoiceMessage key={`${reference.audioId}-${index}`} reference={reference} />] : [];
+        })}
         {hasText ? <UserMessageText commandCatalog={commandCatalog} text={body.text} /> : null}
         {hasText || formatClockTime(body.sent_at) ? (
           <MessageCopyAction
@@ -266,19 +272,21 @@ function UserAttachments({
   taskId: string;
 }) {
   const fileInteraction = currentFrontendShell()?.sentFiles;
+  // Voice messages have their own bubble; App Server still counts them in the index it reads.
+  const shown = attachments.flatMap((attachment, index) => attachment.kind === "audio" ? [] : [{ attachment, index }]);
   return (
     <UserMessageAttachments
-      attachments={attachments.map((attachment, index) => ({
+      attachments={shown.map(({ attachment, index }) => ({
         id: attachment.id ?? `${attachment.label}-${index}`,
         image: chatImagePreview(attachment),
         storedImage: storedChatImageReference(attachment),
         label: attachment.label,
       }))}
       fileAction={fileInteraction?.sentFileAction}
-      onOpenFile={fileInteraction ? (attachment, attachmentIndex) => fileInteraction.openSentFile({
+      onOpenFile={fileInteraction ? (attachment, shownIndex) => fileInteraction.openSentFile({
         taskId,
         messageId,
-        attachmentIndex,
+        attachmentIndex: shown[shownIndex]?.index ?? shownIndex,
         label: attachment.label,
       }) : undefined}
       onOpenImage={onOpenImage}

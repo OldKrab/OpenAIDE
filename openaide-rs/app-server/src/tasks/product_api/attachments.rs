@@ -116,6 +116,21 @@ pub(crate) trait AttachmentFileBrowserWorkflow: Send + Sync {
         })
     }
 
+    /// Registers one completed voice message upload (ADR-0090).
+    fn create_uploaded_audio(
+        &self,
+        _client_instance_id: &ClientInstanceId,
+        _task_id: &TaskId,
+        _path: String,
+    ) -> Result<PreSendAttachment, ProtocolError> {
+        Err(ProtocolError {
+            code: ProtocolErrorCode::CapabilityUnavailable,
+            message: "Voice message uploads are unavailable".to_string(),
+            recoverable: true,
+            target: None,
+        })
+    }
+
     fn create_pasted_image(
         &self,
         client_instance_id: &ClientInstanceId,
@@ -332,6 +347,18 @@ impl AttachmentFileBrowserWorkflow for TaskProductApi {
                 path,
                 label,
             )
+            .map_err(protocol_error_from_attachment_runtime)
+    }
+
+    fn create_uploaded_audio(
+        &self,
+        client_instance_id: &ClientInstanceId,
+        task_id: &TaskId,
+        path: String,
+    ) -> Result<PreSendAttachment, ProtocolError> {
+        self.read_task_for_client(task_id.as_str(), client_instance_id)?;
+        self.attachments
+            .create_uploaded_audio(AttachmentOwner::new(client_instance_id, task_id), path)
             .map_err(protocol_error_from_attachment_runtime)
     }
 
@@ -682,6 +709,10 @@ fn protocol_error_from_attachment_runtime(error: AttachmentRuntimeError) -> Prot
         AttachmentRuntimeError::UnsupportedImage => {
             validation_error("data", "Images must be PNG, JPEG, GIF, or WebP")
         }
+        AttachmentRuntimeError::UnsupportedAudio => validation_error(
+            "data",
+            "Voice messages must be WebM, Ogg, MP4, WAV, or MP3 audio",
+        ),
         AttachmentRuntimeError::ReadFailed(message) => ProtocolError {
             code: ProtocolErrorCode::Internal,
             message,

@@ -81,6 +81,9 @@ pub(super) async fn open_acp_session<'a>(
                     .unwrap_or(0),
                 "replayed_message_count": opened.replayed_messages.len(),
                 "replayed_subagent_event_count": opened.replayed_subagents.len(),
+                // Explains a Composer that offers no Image or voice input for this Task.
+                "image_input": opened.started_session.prompt_capabilities.image,
+                "audio_input": opened.started_session.prompt_capabilities.audio,
             }),
         ),
         Err(_) => crate::logging::warn(
@@ -256,6 +259,7 @@ async fn open_acp_session_inner<'a>(
         .with_replayed_plan(replay.plan)
         .with_prompt_capabilities(crate::agent::AgentPromptCapabilities {
             image: content_policy.capabilities.image,
+            audio: content_policy.capabilities.audio,
         });
     if let Some(applied_options) = applied_options {
         started_session = started_session.with_config_options(&applied_options);

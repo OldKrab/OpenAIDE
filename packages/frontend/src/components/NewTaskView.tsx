@@ -3,18 +3,17 @@ import { useState } from "react";
 import type { AppPreferencesRecord, ConfigOptionCurrentValue } from "@openaide/app-shell-contracts";
 import {
   agentOptions,
-  composerMessageContent,
   moveAttachment,
   newTaskDraftAttachments,
   type AgentOption,
   type ComposerSelection,
   type ProjectOption,
 } from "../state/composerOptions";
-import { configOptionsMutable, configOptionsSettled } from "../state/configOptionState";
+import { configOptionsMutable, configOptionsSettled, selectedModelLabel } from "../state/configOptionState";
 import type { AppState, NewTaskState, TaskComposerInput } from "../state/store";
 import { AgentIcon } from "./AgentIcon";
 import { Composer } from "./Composer";
-import { composerAvailability, composerCanSubmit } from "./composerAvailability";
+import { composerAttachmentReadiness, composerAvailability, composerCanSubmit } from "./composerAvailability";
 import { MenuButton, Selector } from "./ComposerPrimitives";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import { NewTaskStartingView } from "./NewTaskStartingView";
@@ -184,15 +183,16 @@ export function NewTaskView({
   // Keep local drafting available while capability discovery is pending; block only
   // when the selected prepared Task explicitly reports that Images are unsupported.
   const imageAttachmentsAllowed = state.snapshot?.input_capabilities?.image !== false;
-  const imageAttachments = composerAttachments.filter((attachment) => attachment.kind === "image");
-  const attachmentsReady = composerMessageContent(composerAttachments) !== undefined
-    && (imageAttachments.length === 0 || imageAttachmentsAllowed);
+  // Unknown until a prepared Task reports it: the mic waits for true, and a draft voice
+  // message blocks Send only once the prepared Task reports false.
+  const voiceMessagesAllowed = state.snapshot?.input_capabilities?.audio;
   const baseAvailability = composerAvailability({
     allowEditingWhileSendBlocked: true,
-    attachmentsReady,
-    attachmentsBlockedMessage: imageAttachments.length > 0 && !imageAttachmentsAllowed
-      ? "This Agent does not accept images."
-      : "Attached context is not ready to send.",
+    ...composerAttachmentReadiness(composerAttachments, {
+      imagesAllowed: imageAttachmentsAllowed,
+      modelLabel: selectedModelLabel(composerConfigOptions),
+      voiceAllowed: voiceMessagesAllowed !== false,
+    }),
     connectionStatus: loadingProjects ? "connecting" : "ready",
     contextPlaceholder: projectUnavailable
       ? "Project folder unavailable."
@@ -252,6 +252,7 @@ export function NewTaskView({
       error={state.newTask.error}
       fileBrowser={composerFileBrowser}
       imageAttachmentsAllowed={imageAttachmentsAllowed}
+      voiceMessagesAllowed={voiceMessagesAllowed}
       historyScopeKey={state.newTask.selection.projectId
         ? `project:${state.newTask.selection.projectId}`
         : undefined}

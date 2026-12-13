@@ -695,6 +695,43 @@ describe("App Server Protocol state mapping", () => {
     });
   });
 
+  it("maps a sent voice message to a stored audio reference and the Task's voice capability", () => {
+    const mapping = mapProtocolTaskSnapshot(protocolSnapshot({
+      inputCapabilities: { image: true, audio: true },
+      chat: {
+        hasMoreBefore: false,
+        hasMessages: true,
+        items: [
+          {
+            messageId: "user-voice" as MessageId,
+            role: "user",
+            status: "complete",
+            parts: [
+              { kind: "audio", mediaType: "audio/webm;codecs=opus", audioId: "c".repeat(64), sizeBytes: 4096 },
+              { kind: "text", text: "and this file" },
+            ],
+          },
+        ],
+      },
+    }));
+
+    expect(mapping.snapshot.input_capabilities).toEqual({ image: true, audio: true });
+    expect(mapping.snapshot.chat.items[0].message).toMatchObject({
+      kind: "user",
+      text: "and this file",
+      attachments: [
+        {
+          kind: "audio",
+          label: "Voice message",
+          payload: { audioId: "c".repeat(64), mimeType: "audio/webm;codecs=opus", sizeBytes: 4096 },
+        },
+      ],
+    });
+    // An App Server that predates voice messages reports no capability: voice stays off.
+    expect(mapProtocolTaskSnapshot(protocolSnapshot({ inputCapabilities: { image: true } as never })).snapshot.input_capabilities)
+      .toEqual({ image: true, audio: false });
+  });
+
   it("maps typed Agent content without exposing protocol objects", () => {
     const mapping = mapProtocolTaskSnapshot(protocolSnapshot({
       chat: {

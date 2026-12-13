@@ -62,5 +62,6 @@
 @import "./app/composer-desktop.css";
 @import "./app/composer-desktop-options.css";
 @import "./app/composer-desktop-send.css";
+@import "./app/voice-messages.css";
 @import "./app/activity-motion.css";
 @import "./app/activity-rows.css";

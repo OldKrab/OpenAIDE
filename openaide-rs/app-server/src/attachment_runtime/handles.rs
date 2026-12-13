@@ -328,6 +328,7 @@ impl AttachmentRuntime {
             AttachmentTarget::EmbeddedSnapshot { .. }
             | AttachmentTarget::PastedImage { .. }
             | AttachmentTarget::UploadedImage { .. }
+            | AttachmentTarget::UploadedAudio { .. }
             | AttachmentTarget::QueuedSnapshot { .. } => Err(AttachmentRuntimeError::NotFile),
         }
     }

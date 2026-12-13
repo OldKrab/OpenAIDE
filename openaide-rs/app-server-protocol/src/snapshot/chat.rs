@@ -105,6 +105,14 @@ pub enum MessagePart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uri: Option<String>,
     },
+    /// A reference to one of the Task's stored voice recordings (ADR-0090). Frontend
+    /// loads the bytes with `task/audio` when the message is shown; the waveform and
+    /// duration come from the decoded bytes, so the reference carries neither.
+    Audio {
+        media_type: String,
+        audio_id: String,
+        size_bytes: u64,
+    },
     Resource {
         uri: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

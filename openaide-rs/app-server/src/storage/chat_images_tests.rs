@@ -150,6 +150,79 @@ fn user_and_agent_images_become_references() {
     assert_eq!(externalize_messages(dir.path(), &mut messages).unwrap(), 0);
 }
 
+fn voice_message(bytes: &[u8]) -> Attachment {
+    Attachment {
+        kind: "audio".to_string(),
+        label: "Voice message".to_string(),
+        path: None,
+        payload: Some(serde_json::json!({
+            "data": base64(bytes),
+            "mimeType": "audio/webm",
+            "sizeBytes": bytes.len(),
+        })),
+    }
+}
+
+#[test]
+fn a_voice_message_becomes_a_reference_the_sweep_keeps() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = b"\x1a\x45\xdf\xa3 opus frames";
+    let mut messages = vec![user("listen", vec![voice_message(recording)])];
+    assert!(has_inline_images(&messages));
+    let NormalizedMessage::User { attachments, .. } = &messages[0].chat.message else {
+        unreachable!()
+    };
+    let drafted = inline_audio_reference(&attachments[0]).unwrap();
+
+    assert_eq!(externalize_messages(dir.path(), &mut messages).unwrap(), 1);
+
+    assert!(!has_inline_images(&messages));
+    let NormalizedMessage::User { attachments, .. } = &messages[0].chat.message else {
+        unreachable!()
+    };
+    let payload = attachments[0].payload.as_ref().unwrap();
+    assert!(payload.get("data").is_none());
+    assert!(payload.get("imageId").is_none());
+    assert_eq!(payload["mimeType"], "audio/webm");
+    assert_eq!(payload["sizeBytes"], recording.len());
+    let audio_id = attachment_audio_id(&attachments[0]).unwrap();
+    // The draft projected the id the bytes were stored under.
+    assert_eq!(drafted, (audio_id.clone(), recording.len() as u64));
+    assert_eq!(read(dir.path(), &audio_id).unwrap().unwrap(), recording);
+
+    let mut referenced = HashSet::new();
+    referenced_ids(&messages, &mut referenced);
+    assert_eq!(referenced, HashSet::from([audio_id.clone()]));
+    let orphan = store(dir.path(), b"orphan").unwrap();
+    for old in [&audio_id, &orphan] {
+        age(&dir.path().join(IMAGES_DIR).join(old), PAST_GRACE);
+    }
+    assert_eq!(
+        remove_unreferenced(dir.path(), &referenced, |_| Ok(HashSet::new())).unwrap(),
+        1
+    );
+    assert!(read(dir.path(), &audio_id).unwrap().is_some());
+    assert!(read(dir.path(), &orphan).unwrap().is_none());
+}
+
+#[test]
+fn a_subagent_history_naming_an_audio_id_keeps_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let audio_id = store(dir.path(), b"subagent voice").unwrap();
+    age(&dir.path().join(IMAGES_DIR).join(&audio_id), PAST_GRACE);
+    let subagent_history = format!(r#"{{"audioId":"{audio_id}"}}"#);
+
+    let removed = remove_unreferenced(dir.path(), &HashSet::new(), |candidates| {
+        let mut found = HashSet::new();
+        ids_mentioned_in(subagent_history.as_bytes(), candidates, &mut found);
+        Ok(found)
+    })
+    .unwrap();
+
+    assert_eq!(removed, 0);
+    assert!(read(dir.path(), &audio_id).unwrap().is_some());
+}
+
 #[test]
 fn the_retired_inline_text_syntax_becomes_an_image_attachment() {
     let dir = tempfile::tempdir().unwrap();

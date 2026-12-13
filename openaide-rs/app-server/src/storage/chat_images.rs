@@ -1,9 +1,10 @@
-//! Chat images stored once per Task by content hash (ADR-0075).
+//! Chat images and voice messages stored once per Task by content hash (ADR-0075,
+//! ADR-0090).
 //!
-//! Chat keeps only a reference: the image id, media type, and size. The bytes live
-//! in `<task dir>/images/<sha256>`, shared by the Task's Chat and Subagent
-//! histories, so Task delete, retention cleanup, and Reset task history remove
-//! them with the Task directory. A file is synced before the Chat write that
+//! Chat keeps only a reference: the image or audio id, media type, and size. The
+//! bytes live in `<task dir>/images/<sha256>`, shared by the Task's Chat and
+//! Subagent histories, so Task delete, retention cleanup, and Reset task history
+//! remove them with the Task directory. A file is synced before the Chat write that
 //! references it, so a crash leaves at most an unreferenced file, never a
 //! reference without bytes.
 
@@ -19,6 +20,8 @@ use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{AgentMessagePart, Attachment, NormalizedMessage};
 use crate::storage::records::StoredMessage;
 
+// TODO: The store now holds all Chat media, voice messages included; renaming the
+// directory to match needs a migration of every existing Task directory (ADR-0090).
 pub(crate) const IMAGES_DIR: &str = "images";
 
 /// An unreferenced file younger than this may belong to a write whose Chat frame
@@ -144,16 +147,17 @@ pub(crate) fn externalize_message(
     }
 }
 
-/// True when any message still carries image bytes inline.
+/// True when any message still carries image or audio bytes inline.
 pub(crate) fn has_inline_images(messages: &[StoredMessage]) -> bool {
     messages.iter().any(|stored| match &stored.chat.message {
         NormalizedMessage::User {
             text, attachments, ..
         } => {
             legacy_text_image_regex().is_match(text)
-                || attachments
-                    .iter()
-                    .any(|attachment| inline_image_payload(attachment).is_some())
+                || attachments.iter().any(|attachment| {
+                    inline_image_payload(attachment).is_some()
+                        || inline_audio_payload(attachment).is_some()
+                })
         }
         NormalizedMessage::AgentMessage { parts, .. } => parts
             .iter()
@@ -171,6 +175,7 @@ pub(crate) fn referenced_ids<'a>(
         match &stored.chat.message {
             NormalizedMessage::User { attachments, .. } => {
                 into.extend(attachments.iter().filter_map(attachment_image_id));
+                into.extend(attachments.iter().filter_map(attachment_audio_id));
             }
             NormalizedMessage::AgentMessage { parts, .. } => {
                 into.extend(parts.iter().filter_map(|part| match part {
@@ -261,10 +266,43 @@ pub(crate) fn attachment_image_id(attachment: &Attachment) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// The audio id of a stored voice message reference (ADR-0090).
+pub(crate) fn attachment_audio_id(attachment: &Attachment) -> Option<String> {
+    attachment
+        .payload
+        .as_ref()?
+        .get("audioId")?
+        .as_str()
+        .filter(|id| is_image_id(id))
+        .map(ToString::to_string)
+}
+
+/// The id and size a voice message that still holds its bytes will have once
+/// stored, derived without touching the Task directory like [`inline_reference`].
+pub(crate) fn inline_audio_reference(attachment: &Attachment) -> Option<(String, u64)> {
+    let bytes = decode(&inline_audio_payload(attachment)?).ok()?;
+    Some((hex(&Sha256::digest(&bytes)), bytes.len() as u64))
+}
+
 fn externalize_attachment(
     task_dir: &Path,
     attachment: &mut Attachment,
 ) -> Result<bool, RuntimeError> {
+    if let Some(data) = inline_audio_payload(attachment) {
+        // A voice message keeps its media type and size beside the reference; it has
+        // no dimensions, and its waveform and duration come from the bytes.
+        let bytes = decode(&data)?;
+        let audio_id = store(task_dir, &bytes)?;
+        let payload = attachment
+            .payload
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("inline audio payload is an object");
+        payload.remove("data");
+        payload.insert("audioId".to_string(), audio_id.into());
+        payload.insert("sizeBytes".to_string(), (bytes.len() as u64).into());
+        return Ok(true);
+    }
     let Some(data) = inline_image_payload(attachment) else {
         return Ok(false);
     };
@@ -441,6 +479,22 @@ fn inline_image_payload(attachment: &Attachment) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// Returns inline base64 data of a voice message attachment.
+fn inline_audio_payload(attachment: &Attachment) -> Option<String> {
+    if attachment.kind != "audio" {
+        return None;
+    }
+    let payload = attachment.payload.as_ref()?.as_object()?;
+    if !payload.get("mimeType")?.as_str()?.starts_with("audio/") {
+        return None;
+    }
+    payload
+        .get("data")?
+        .as_str()
+        .filter(|data| !data.is_empty())
+        .map(ToString::to_string)
+}
+
 fn legacy_text_image_regex() -> &'static regex::Regex {
     static DATA_IMAGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\[@image\]\(data:(image/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)\)")
@@ -476,7 +530,7 @@ fn move_legacy_text_images(text: &mut String, attachments: &mut Vec<Attachment>)
 fn decode(data: &str) -> Result<Vec<u8>, RuntimeError> {
     base64::engine::general_purpose::STANDARD
         .decode(data)
-        .map_err(|_| RuntimeError::Storage("Stored Chat image is not valid base64".to_string()))
+        .map_err(|_| RuntimeError::Storage("Stored Chat media is not valid base64".to_string()))
 }
 
 fn hex(bytes: &[u8]) -> String {

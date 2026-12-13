@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ComposerSendButton, usePresence, type SendButtonMode } from "./ComposerSendButton";
 import { ComposerSendOptions } from "./ComposerSendOptions";
 import { ComposerStopButton } from "./ComposerStopButton";
@@ -15,6 +16,7 @@ import { keepTextEntryFocusOnTap } from "./mobileComposerBehavior";
  * typing only fills Send and nothing moves under the pointer.
  */
 export function ComposerSendRow({
+  beforeSend,
   cancelLabel,
   canQueue,
   hasDraft,
@@ -30,6 +32,8 @@ export function ComposerSendRow({
   submitting,
   waiting,
 }: {
+  /** Sits directly left of Send, such as the voice mic. */
+  beforeSend?: ReactNode;
   cancelLabel: string;
   /** Whether the draft can be queued or scheduled right now. */
   canQueue: boolean;
@@ -63,6 +67,7 @@ export function ComposerSendRow({
         <ComposerSendOptions canQueue={canQueue} leaving={phoneOptions.leaving} onAddToQueue={onAddToQueue} onSchedule={onSchedule}
           onStop={onCancel} stopLabel={cancelLabel} />
       ) : null}
+      {beforeSend}
       {/* On a computer, the box the dot is placed against (composer-desktop-send.css). */}
       <span className="composer-send-anchor">
         <ComposerSendButton

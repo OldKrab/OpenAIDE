@@ -801,6 +801,7 @@ fn task_record(
         last_turn_usage: None,
         model_id: None,
         supports_image_input: false,
+        supports_audio_input: false,
         preparation: openaide_app_server::storage::records::TaskPreparationRecord::Ready,
         revision: 0,
     }

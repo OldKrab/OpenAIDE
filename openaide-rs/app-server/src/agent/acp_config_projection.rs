@@ -68,6 +68,7 @@ fn normalize_select_values(options: SessionConfigSelectOptions) -> Vec<ConfigOpt
         SessionConfigSelectOptions::Ungrouped(values) => values
             .into_iter()
             .map(|value| ConfigOptionValue {
+                input_modalities: input_modalities(value.meta.as_ref()),
                 id: value.value.to_string(),
                 label: value.name,
                 description: value.description,
@@ -84,6 +85,7 @@ fn normalize_select_values(options: SessionConfigSelectOptions) -> Vec<ConfigOpt
                     .options
                     .into_iter()
                     .map(move |value| ConfigOptionValue {
+                        input_modalities: input_modalities(value.meta.as_ref()),
                         id: value.value.to_string(),
                         label: value.name,
                         description: value.description,
@@ -94,6 +96,22 @@ fn normalize_select_values(options: SessionConfigSelectOptions) -> Vec<ConfigOpt
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Keeps the one `_meta` field App Server reads from a value: the model's input modalities
+/// (ADR-0090), which an Agent sends because initialize advertised
+/// `_meta.openaide.modelInputModalities`. Anything else in `_meta`, or a malformed list, is
+/// dropped, which leaves the Agent-wide prompt capabilities in force for that value.
+fn input_modalities(
+    meta: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<Vec<String>> {
+    meta?
+        .get("openaide")?
+        .get("inputModalities")?
+        .as_array()?
+        .iter()
+        .map(|modality| modality.as_str().map(ToString::to_string))
+        .collect()
 }
 
 fn normalize_config_category(category: AcpConfigOptionCategory) -> ConfigOptionCategory {

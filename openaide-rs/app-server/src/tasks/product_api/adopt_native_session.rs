@@ -443,6 +443,7 @@ impl TaskProductApi {
             last_turn_usage: None,
             model_id: loaded.session.model_id.clone(),
             supports_image_input: loaded.session.prompt_capabilities.image,
+            supports_audio_input: loaded.session.prompt_capabilities.audio,
             preparation: TaskPreparationRecord::Ready,
         };
         let result = self.mutations.create_task_with_validation(

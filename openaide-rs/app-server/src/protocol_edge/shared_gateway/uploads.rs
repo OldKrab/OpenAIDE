@@ -33,6 +33,18 @@ impl SharedRpcGateway {
             .create_uploaded_image(client_instance_id, &task_id, path, label)
     }
 
+    /// Registers a completed voice message upload as a pre-Send handle (ADR-0090).
+    pub(crate) fn create_uploaded_audio(
+        &self,
+        client_instance_id: &ClientInstanceId,
+        task_id: TaskId,
+        path: String,
+    ) -> Result<PreSendAttachment, ProtocolError> {
+        self.lock_for_uploading_client(client_instance_id)?
+            .attachments
+            .create_uploaded_audio(client_instance_id, &task_id, path)
+    }
+
     /// An upload belongs to an initialized client; a stale one recovers by reconnecting.
     fn lock_for_uploading_client(
         &self,

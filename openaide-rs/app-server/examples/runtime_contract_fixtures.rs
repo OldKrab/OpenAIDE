@@ -118,6 +118,7 @@ fn main() {
         agent_commands_catalog: None,
         preparation: TaskPreparationRecord::Ready,
         supports_image_input: false,
+        supports_audio_input: false,
         context_usage: None,
         current_plan: None,
         revision: 9,

@@ -24,7 +24,7 @@ describe("scope-local state ingestion", () => {
       changes: {
         task: { ...taskSummary("task-1"), status: "running", unread: true },
         activeTurnStartedAt: "2026-07-13T00:00:00Z",
-        inputCapabilities: { image: true },
+        inputCapabilities: { image: true, audio: false },
         contextUsage: {
           usedTokens: 31_000,
           capacityTokens: 258_400,
@@ -43,7 +43,7 @@ describe("scope-local state ingestion", () => {
       revision: 5,
       task: { status: "running", unread: true },
       activeTurnStartedAt: "2026-07-13T00:00:00Z",
-      inputCapabilities: { image: true },
+      inputCapabilities: { image: true, audio: false },
       contextUsage: {
         usedTokens: 31_000,
         capacityTokens: 258_400,

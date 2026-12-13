@@ -7,7 +7,7 @@ use openaide_app_server_protocol::ids::FileBrowserRootId;
 use crate::protocol::model::Attachment;
 
 use super::path_validation::AllowedRoot;
-use super::uploaded_image::UploadedImageFile;
+use super::uploaded_image::UploadedMediaFile;
 use super::{AttachmentOwner, AttachmentRuntimeError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,13 @@ pub(crate) enum AttachmentTarget {
     },
     /// An Image whose bytes stay in the upload file until Send reads them.
     UploadedImage {
-        file: Arc<UploadedImageFile>,
+        file: Arc<UploadedMediaFile>,
+        mime_type: &'static str,
+        size_bytes: u64,
+    },
+    /// A voice message whose bytes stay in the upload file until Send reads them (ADR-0090).
+    UploadedAudio {
+        file: Arc<UploadedMediaFile>,
         mime_type: &'static str,
         size_bytes: u64,
     },
@@ -76,9 +82,14 @@ impl PreSendAttachmentHandle {
             file,
             mime_type,
             size_bytes,
+        }
+        | AttachmentTarget::UploadedAudio {
+            file,
+            mime_type,
+            size_bytes,
         } = &self.target
         {
-            // Read once: both projections of an Image carry the same bytes.
+            // Read once: both projections of an Image or voice message carry the same bytes.
             let attachment = file.read_attachment(&self.label, mime_type, *size_bytes)?;
             return Ok((attachment.clone(), attachment));
         }
@@ -117,6 +128,7 @@ impl PreSendAttachmentHandle {
             }
             AttachmentTarget::PastedImage { .. }
             | AttachmentTarget::UploadedImage { .. }
+            | AttachmentTarget::UploadedAudio { .. }
             | AttachmentTarget::QueuedSnapshot { .. } => None,
         };
         Attachment {
@@ -179,6 +191,11 @@ impl PreSendAttachmentHandle {
                 file,
                 mime_type,
                 size_bytes,
+            }
+            | AttachmentTarget::UploadedAudio {
+                file,
+                mime_type,
+                size_bytes,
             } => file.read_attachment(&self.label, mime_type, *size_bytes),
         }
     }
@@ -190,6 +207,7 @@ impl PreSendAttachmentHandle {
             AttachmentTarget::PastedImage { .. } | AttachmentTarget::UploadedImage { .. } => {
                 "image"
             }
+            AttachmentTarget::UploadedAudio { .. } => super::VOICE_MESSAGE_KIND,
             AttachmentTarget::QueuedSnapshot { .. } => "embedded_snapshot",
         }
     }

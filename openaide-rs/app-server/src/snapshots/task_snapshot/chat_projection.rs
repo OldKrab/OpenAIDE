@@ -180,9 +180,10 @@ fn project_message(message: &NormalizedMessage) -> (ChatRole, ChatItemStatus, Ve
     }
 }
 
-/// Stored Chat holds images as references (ADR-0075); hydration moved any
-/// inline bytes out of stored history. A mutation's draft still holds the bytes
-/// it received, so it projects the reference the journal writer will store.
+/// Stored Chat holds images and voice messages as references (ADR-0075,
+/// ADR-0090); hydration moved any inline bytes out of stored history. A
+/// mutation's draft still holds the bytes it received, so it projects the
+/// reference the journal writer will store.
 fn project_user_attachment(index: usize, attachment: &Attachment) -> MessagePart {
     if attachment.kind == "image" {
         let media_type = attachment_payload_string(attachment, "mimeType");
@@ -196,6 +197,25 @@ fn project_user_attachment(index: usize, attachment: &Attachment) -> MessagePart
         };
         if let (Some(media_type), Some(reference)) = (media_type, reference) {
             return project_image(media_type, reference, None);
+        }
+    }
+    if attachment.kind == crate::attachment_runtime::VOICE_MESSAGE_KIND {
+        // A voice message is a reference like an Image (ADR-0090); a draft projects the id
+        // its bytes will be stored under.
+        let media_type = attachment_payload_string(attachment, "mimeType");
+        let reference = match crate::storage::chat_images::attachment_audio_id(attachment) {
+            Some(audio_id) => Some((
+                audio_id,
+                attachment_payload_u64(attachment, "sizeBytes").unwrap_or_default(),
+            )),
+            None => crate::storage::chat_images::inline_audio_reference(attachment),
+        };
+        if let (Some(media_type), Some((audio_id, size_bytes))) = (media_type, reference) {
+            return MessagePart::Audio {
+                media_type,
+                audio_id,
+                size_bytes,
+            };
         }
     }
     MessagePart::Attachment {

@@ -11,11 +11,11 @@ pub use activity::{
     ToolPresentationAction, ToolPresentationKind, ToolSearchTarget,
 };
 pub use agent::{
-    AgentAuthMethodSummary, AgentAuthVariableSummary, AgentAuthenticateResult,
-    AgentAuthenticateStatus, AgentCommand, AgentCommandsCatalog, AgentListSessionsResult,
-    AgentListedSession, AgentProbeCapabilities, AgentProbeResult, AgentProbeStatus, ConfigOption,
-    ConfigOptionCategory, ConfigOptionCurrentValue, ConfigOptionKind, ConfigOptionValue,
-    ConfigOptionsCatalog, ConfigOptionsStatus,
+    task_accepts_audio_input, AgentAuthMethodSummary, AgentAuthVariableSummary,
+    AgentAuthenticateResult, AgentAuthenticateStatus, AgentCommand, AgentCommandsCatalog,
+    AgentListSessionsResult, AgentListedSession, AgentProbeCapabilities, AgentProbeResult,
+    AgentProbeStatus, ConfigOption, ConfigOptionCategory, ConfigOptionCurrentValue,
+    ConfigOptionKind, ConfigOptionValue, ConfigOptionsCatalog, ConfigOptionsStatus,
 };
 pub use chat::{
     AgentMessagePart, AgentMessageRole, Attachment, ChatMessage, ChatTiming, CompactionStatus,

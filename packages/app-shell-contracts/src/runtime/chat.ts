@@ -43,7 +43,8 @@ export type CompactionStatus = "in_progress" | "completed" | "failed" | "cancell
 export type Attachment = {
   /** Stable identity from the App Server projection; labels are not unique. */
   id?: string;
-  kind: "file" | "context" | "text" | "image";
+  /** `audio` is a voice message (ADR-0090); its payload is a {@link StoredAudioAttachmentPayload} once sent. */
+  kind: "file" | "context" | "text" | "image" | "audio";
   label: string;
   path?: string;
   payload?: unknown;
@@ -73,6 +74,17 @@ export type StoredImageAttachmentPayload = {
   /** Display size in pixels, so the attachment reserves its space before the bytes arrive. */
   width?: number;
   height?: number;
+};
+
+/**
+ * `Attachment.payload` of a sent voice message the App Server stored for its Task (ADR-0090).
+ * It carries no bytes, waveform, or duration; Frontend loads the bytes by `audioId` when the
+ * message is shown and computes the rest from them.
+ */
+export type StoredAudioAttachmentPayload = {
+  audioId: string;
+  mimeType: string;
+  sizeBytes: number;
 };
 
 export type ActivityStep =

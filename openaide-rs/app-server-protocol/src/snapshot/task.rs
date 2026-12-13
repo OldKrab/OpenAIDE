@@ -315,6 +315,11 @@ pub struct TaskTurnUsage {
 #[serde(rename_all = "camelCase")]
 pub struct TaskInputCapabilities {
     pub image: bool,
+    /// Whether the Task accepts voice messages: the Agent's audio prompt capability, narrowed
+    /// by the selected model's input modalities when the Agent lists them. It changes with the
+    /// selected model.
+    #[serde(default)]
+    pub audio: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]

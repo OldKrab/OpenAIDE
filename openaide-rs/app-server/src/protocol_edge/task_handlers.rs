@@ -11,6 +11,7 @@ use crate::client_lifecycle::{AppServerTime, ConnectionId};
 
 use super::{responses, GatewayOutcome, RpcGateway};
 
+mod chat_audio;
 mod chat_image;
 
 impl RpcGateway {

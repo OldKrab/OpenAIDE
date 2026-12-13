@@ -74,6 +74,7 @@ mod codex_collaboration;
 mod compaction;
 #[cfg(unix)]
 mod process_idle_runtime;
+mod replayed_user_media;
 mod steering_runtime;
 mod subagent_delegation_replay;
 mod task_chat_runtime;
@@ -3243,6 +3244,7 @@ fn config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
                 ConfigOptionValue {
                     id: "code".to_string(),
@@ -3250,6 +3252,7 @@ fn config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
             ],
         }],

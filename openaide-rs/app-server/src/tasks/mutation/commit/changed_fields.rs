@@ -50,7 +50,10 @@ pub(super) fn changed_fields(original: &TaskRecord, task: &TaskRecord) -> Change
         send_capability: preparation
             || original.status != task.status
             || original.config_mutation.preferences != task.config_mutation.preferences,
-        input_capabilities: original.supports_image_input != task.supports_image_input,
+        // The audio capability follows the selected model, so a model or catalog change that
+        // flips it republishes the capabilities even when the Agent-wide flags stay put.
+        input_capabilities: original.supports_image_input != task.supports_image_input
+            || original.accepts_audio_input() != task.accepts_audio_input(),
         context_usage: original.context_usage != task.context_usage
             || original.last_turn_usage != task.last_turn_usage,
         current_plan: original.current_plan != task.current_plan,
