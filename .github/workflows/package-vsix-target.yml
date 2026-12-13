@@ -19,6 +19,8 @@ jobs:
   package:
     name: Build and smoke-test ${{ inputs.target }} VSIX
     runs-on: ${{ inputs.target == 'win32-x64' && 'windows-2025' || inputs.target == 'darwin-arm64' && 'macos-15' || 'ubuntu-24.04' }}
+    env:
+      VSIX: artifacts/openaide-vscode-${{ inputs.target }}-${{ inputs.version }}.vsix
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Resolve target contract
@@ -77,18 +79,29 @@ jobs:
           package_args=(
             --target "${{ inputs.target }}"
             --no-dependencies
-            --out "../../artifacts/openaide-vscode-${{ inputs.target }}-${RELEASE_VERSION}.vsix"
+            --out "../../$VSIX"
           )
           # Registry clients use VSIX metadata, not the SemVer suffix, to select the prerelease channel.
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             package_args+=(--pre-release)
           fi
           npm exec -- vsce package "${package_args[@]}"
+      # Windows runners can lack unzip. ZipFile accepts the .vsix extension directly.
+      - name: Extract Windows VSIX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE $env:VSIX
+          $destination = Join-Path $env:RUNNER_TEMP "openaide-vsix-${{ inputs.target }}"
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $destination)
+      - name: Extract Linux or macOS VSIX
+        if: runner.os != 'Windows'
+        shell: bash
+        run: unzip -q "$VSIX" -d "$RUNNER_TEMP/openaide-vsix-${{ inputs.target }}"
       - name: Verify packaged content and bundled App Server lifecycle
         shell: bash
         run: |
           extraction_root="$RUNNER_TEMP/openaide-vsix-${{ inputs.target }}"
-          unzip -q "artifacts/openaide-vscode-${{ inputs.target }}-${{ inputs.version }}.vsix" -d "$extraction_root"
           node scripts/smoke-release-vsix.mjs \
             "$extraction_root/extension" \
             "${{ inputs.version }}" \
