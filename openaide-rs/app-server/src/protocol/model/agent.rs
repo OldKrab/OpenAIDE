@@ -30,6 +30,36 @@ impl ConfigOptionsCatalog {
             .find(|option| matches!(option.category, Some(ConfigOptionCategory::Model)))
             .and_then(|option| option.current_value.as_id().map(ToOwned::to_owned))
     }
+
+    /// The input modalities the Agent lists for the selected model value, or `None` when the
+    /// Agent lists none for it (or has no model option), which leaves the Agent-wide flags in force.
+    pub fn selected_model_input_modalities(&self) -> Option<&[String]> {
+        let option = self
+            .options
+            .iter()
+            .find(|option| matches!(option.category, Some(ConfigOptionCategory::Model)))?;
+        let selected = option.current_value.as_id()?;
+        option
+            .values
+            .iter()
+            .find(|value| value.id == selected)?
+            .input_modalities
+            .as_deref()
+    }
+}
+
+/// The Task's audio input capability (ADR-0090): the Agent's ACP audio prompt capability,
+/// narrowed by the selected model's input modalities when the Agent lists them. Send, steering,
+/// queued delivery, and the Task snapshot all read this one decision, so the mic a client shows
+/// and the validation a voice message meets cannot disagree.
+pub fn task_accepts_audio_input(
+    agent_accepts_audio: bool,
+    catalog: Option<&ConfigOptionsCatalog>,
+) -> bool {
+    agent_accepts_audio
+        && catalog
+            .and_then(ConfigOptionsCatalog::selected_model_input_modalities)
+            .is_none_or(|modalities| modalities.iter().any(|modality| modality == "audio"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -121,6 +151,11 @@ pub struct ConfigOptionValue {
     pub group_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_label: Option<String>,
+    /// What the model this value selects accepts as input (`text`, `image`, `audio`), from the
+    /// value's `_meta.openaide.inputModalities`. Stays App Server-internal: it only narrows the
+    /// Task's input capabilities. Catalogs stored before it load with `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_modalities: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]

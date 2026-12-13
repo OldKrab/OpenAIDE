@@ -589,6 +589,10 @@ pub struct TaskRecord {
     /// Native Session prompt capabilities captured during preparation.
     #[serde(default)]
     pub supports_image_input: bool,
+    /// The Agent's ACP audio prompt capability; [`TaskRecord::accepts_audio_input`] narrows
+    /// it to the selected model.
+    #[serde(default)]
+    pub supports_audio_input: bool,
     #[serde(default, skip_serializing_if = "is_default_preparation")]
     pub preparation: TaskPreparationRecord,
 }
@@ -668,6 +672,8 @@ impl<'de> Deserialize<'de> for TaskRecord {
             #[serde(default)]
             supports_image_input: bool,
             #[serde(default)]
+            supports_audio_input: bool,
+            #[serde(default)]
             preparation: TaskPreparationRecord,
         }
 
@@ -717,12 +723,21 @@ impl<'de> Deserialize<'de> for TaskRecord {
             last_turn_usage: stored.last_turn_usage,
             model_id: stored.model_id,
             supports_image_input: stored.supports_image_input,
+            supports_audio_input: stored.supports_audio_input,
             preparation: stored.preparation,
         })
     }
 }
 
 impl TaskRecord {
+    /// Whether a voice message may be sent to this Task now (ADR-0090).
+    pub(crate) fn accepts_audio_input(&self) -> bool {
+        crate::protocol::model::task_accepts_audio_input(
+            self.supports_audio_input,
+            self.config_options_catalog.as_ref(),
+        )
+    }
+
     pub(crate) fn mark_native_session_data_recovering(&mut self) -> bool {
         self.native_session_data_freshness.mark_recovering()
     }

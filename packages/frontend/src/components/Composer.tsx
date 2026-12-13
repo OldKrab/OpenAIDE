@@ -1,6 +1,7 @@
 import { ComposerPreferencesStatus } from "./ComposerPreferencesStatus";
 import { ComposerContextUsageControl } from "./ContextUsageIndicator";
 import { ComposerSendRow } from "./ComposerSendRow";
+import { ComposerVoiceMic, ComposerVoiceStrip, ComposerVoiceTiles, useComposerVoice } from "./ComposerVoice";
 import { CircleAlert, LoaderCircle, X } from "lucide-react";
 import { usePhone } from "./usePhone";
 import { useAgentTurn } from "./useAgentTurn";
@@ -91,6 +92,8 @@ type ComposerProps = {
   submissionSettlementKey?: number | string;
   showAgentSelector?: boolean;
   showIsolationSelector?: boolean;
+  /** The Task's `input_capabilities.audio` (ADR-0090): true offers the mic, false blocks voice messages. */
+  voiceMessagesAllowed?: boolean;
 };
 
 export function Composer({
@@ -134,6 +137,7 @@ export function Composer({
   submissionSettlementKey,
   showAgentSelector,
   showIsolationSelector,
+  voiceMessagesAllowed,
 }: ComposerProps) {
   const disabled = !availability.canEdit;
   const phone = usePhone();
@@ -152,6 +156,7 @@ export function Composer({
   const fileDropHandlerRef = useRef<((uploads: ComposerUploadSelection[]) => void) | undefined>(undefined);
   // Upload shells send Images through the same upload route as files; VS Code keeps them inline.
   const imagesUpload = fileBrowser?.attachmentMode === "webUpload" && Boolean(fileBrowser.attachFiles);
+  const voice = useComposerVoice({ allowed: voiceMessagesAllowed, attachments, composerRef, disabled, fileBrowser, onError: onUnsupportedImageAttachment });
   const draftRef = useRef(prompt);
   const lastPromptRef = useRef(prompt);
   const submittedDraftRef = useRef<string | undefined>(undefined);
@@ -195,20 +200,20 @@ export function Composer({
   const lastCommandCatalogKey = useRef(commandCatalogRevision);
   const lastSubmissionSettlementKey = useRef(submissionSettlementKey);
   const hasDraftContent = hasComposerContent(editorText, attachments.length);
-  const uploadsInFlight = fileUploads.filter((upload) => upload.state !== "error").length + inlineImagesPending;
+  const uploadsInFlight = fileUploads.filter((upload) => upload.state !== "error").length + inlineImagesPending + voice.uploadsInFlight;
   const uploadPending = uploadsInFlight > 0;
   const settingsSettled = !presentedConfigChange
     && (!configOptions?.preferences || configOptions.preferences.state === "settled");
   const canSubmit = composerCanSubmit(availability, editorText, attachments.length) && !uploadPending
-    && settingsSettled;
+    && settingsSettled && !voice.holdsSend;
   // Send pressed while only uploads block it is held until they finish; an
   // in-flight Image counts as draft content so an Image-only paste can be sent.
-  const canSendAfterUploads = uploadPending && settingsSettled
+  const canSendAfterUploads = uploadPending && settingsSettled && !voice.holdsSend
     && composerCanSubmit(availability, editorText, attachments.length + uploadsInFlight);
   const canAddToQueue = availability.canEdit
     && hasDraftContent
     && !uploadPending
-    && !availability.submitting;
+    && !availability.submitting && !voice.holdsSend;
   const composerHistory = useComposerHistory({
     load: loadComposerHistory,
     refreshKey: submissionSettlementKey,
@@ -362,10 +367,14 @@ export function Composer({
   };
   const sendAfterUploads = useSendAfterUploads({
     canSubmit,
-    failedUploadIds: fileUploads.filter((upload) => upload.state === "error").map((upload) => upload.id),
+    failedUploadIds: [...fileUploads.filter((upload) => upload.state === "error").map((upload) => upload.id), ...voice.failedUploadIds],
     submit: submitDraft,
     uploadsInFlight,
   });
+  const removeAttachment = (attachmentId: string) => {
+    sendAfterUploads.cancel("edited");
+    if (!voice.discard(attachmentId)) onRemoveAttachment(attachmentId);
+  };
   /** The user's Send: immediate when ready, otherwise held until uploads finish. */
   const requestSend = () => {
     if (canSendAfterUploads) sendAfterUploads.hold();
@@ -482,6 +491,7 @@ export function Composer({
       data-desktop={phone ? undefined : true}
       data-agent={agentTurn}
       data-file-drop={fileDropActive ? true : undefined}
+      data-recording={voice.recording || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           setOpenMenu(undefined);
@@ -497,10 +507,7 @@ export function Composer({
         disabled={disabled}
         imageAttachmentsAllowed={imageAttachmentsAllowed}
         onMoveAttachment={onMoveAttachment}
-        onRemoveAttachment={(attachmentId) => {
-          sendAfterUploads.cancel("edited");
-          onRemoveAttachment(attachmentId);
-        }}
+        onRemoveAttachment={removeAttachment}
         onRevealAttachment={onRevealAttachment}
         uploads={sendAfterUploads.waiting ? fileUploads.map((upload) => ({
           ...upload,
@@ -510,12 +517,13 @@ export function Composer({
           },
         })) : fileUploads}
       />
+      <ComposerVoiceTiles configOptions={configOptions} onRemove={removeAttachment} voice={voice} />
       <ComposerEditor
         activeDescendant={activeCompletionId}
         ariaLabel="Message"
         commandCatalog={commandCatalog}
         controls={completionListboxId}
-        disabled={disabled}
+        disabled={disabled || voice.recording}
         onInputText={(value, cursor) => {
           composerHistory.edited(value, cursor);
           syncDraft(value);
@@ -746,6 +754,7 @@ export function Composer({
             </span>
           ) : null}
           <ComposerSendRow
+            beforeSend={<ComposerVoiceMic voice={voice} />}
             cancelLabel={cancelLabel}
             canQueue={canAddToQueue}
             hasDraft={hasDraftContent}
@@ -763,6 +772,7 @@ export function Composer({
           />
         </div>
       </div>
+      <ComposerVoiceStrip voice={voice} />
     </section>
   );
 }

@@ -62,6 +62,7 @@ pub struct AgentReplayPlanState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AgentPromptCapabilities {
     pub image: bool,
+    pub audio: bool,
 }
 
 impl AgentSession {

@@ -1,0 +1,433 @@
+/* Voice messages (ADR-0090): the mic beside Send, the recording strip over the text field, the
+   draft's voice tiles, and the voice bubble in Chat. The tile and the bubble share one player. */
+
+/* ---- Recording: the text field keeps its place under the strip, so nothing moves ------------- */
+
+.composer > .composer-editor {
+  transition: opacity 120ms ease-out;
+}
+
+.composer[data-recording] > .composer-editor {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Placed over the text field by ComposerVoiceStrip, which sets its box each frame. */
+.composer-voice-strip {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.composer-voice-strip[data-leaving] {
+  pointer-events: none;
+}
+
+.composer-voice-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: oklch(from var(--oa-danger) min(l, 0.62) max(c, 0.16) h);
+  animation: composer-voice-breathe 1.2s ease-in-out infinite;
+}
+
+.composer-voice-strip[data-starting] .composer-voice-dot {
+  background: var(--oa-muted);
+  animation: none;
+}
+
+.composer-voice-strip-time {
+  min-width: 34px;
+}
+
+.composer-voice-live {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.composer-voice-live span {
+  flex: none;
+  width: 3px;
+  min-height: 3px;
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--oa-text) 58%, transparent);
+}
+
+.composer-voice-strip-note {
+  flex: none;
+  color: var(--oa-warning);
+  font-size: 11px;
+}
+
+.composer-voice-strip-cancel,
+.composer-voice-remove {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--oa-muted);
+  cursor: pointer;
+}
+
+.composer-voice-strip-cancel {
+  width: 26px;
+  height: 26px;
+}
+
+.composer-voice-remove {
+  width: 22px;
+  height: 22px;
+}
+
+.composer-voice-strip-cancel:hover,
+.composer-voice-remove:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  color: var(--oa-text);
+}
+
+.composer-voice-strip-cancel:focus-visible,
+.composer-voice-remove:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: 2px;
+}
+
+@keyframes composer-voice-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ---- Mic: beside Send; a red Stop while recording --------------------------------------------- */
+
+.composer-voice-mic {
+  position: relative;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: color-mix(in oklch, var(--oa-text) 72%, var(--oa-muted));
+  cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out, scale 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.composer-voice-mic:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.composer-voice-mic[data-leaving] {
+  pointer-events: none;
+  opacity: 1;
+}
+
+.composer[data-desktop] .composer-voice-mic {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+}
+
+.composer:not([data-desktop]) .composer-voice-mic {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+}
+
+.composer:not([data-desktop]) .composer-voice-mic svg {
+  width: 18px;
+  height: 18px;
+}
+
+.composer-voice-mic:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+  color: var(--oa-text);
+}
+
+.composer-voice-mic:active:not(:disabled) {
+  scale: 0.94;
+}
+
+.composer-voice-mic:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: 2px;
+}
+
+.composer-voice-mic[data-recording],
+.composer-voice-mic[data-recording]:hover {
+  background: oklch(from var(--oa-danger) min(l, 0.58) max(c, 0.16) h);
+  color: oklch(0.98 0.006 250);
+}
+
+/* Icon swaps reuse Send's icon motion (composer-phone-motion.css). */
+.composer-voice-icon-slot {
+  display: grid;
+  place-items: center;
+}
+
+.composer-voice-icon {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+}
+
+.composer-voice-icon[data-entering] {
+  animation: composer-icon-in 220ms cubic-bezier(0.23, 1, 0.32, 1) 40ms both;
+}
+
+.composer-voice-icon[data-leaving] {
+  animation: composer-icon-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* ---- Player: the Composer tile and the Chat bubble share it ----------------------------------- */
+
+.voice-player {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.voice-play {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: color-mix(in oklch, var(--oa-text) 10%, transparent);
+  color: var(--oa-text);
+  cursor: pointer;
+}
+
+.voice-play:disabled {
+  cursor: default;
+  color: var(--oa-muted);
+}
+
+.voice-play:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--oa-text) 16%, transparent);
+}
+
+.voice-play:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: 2px;
+}
+
+.voice-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--oa-text);
+}
+
+/* The waveform is also the seek slider: the padding, cancelled by the margin, gives it a 36 px
+   touch target without changing the layout, and pan-y leaves vertical swipes to Chat scrolling. */
+.voice-waveform {
+  box-sizing: content-box;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-block: 7px;
+  margin-block: -7px;
+  border-radius: var(--oa-radius-sm);
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.voice-waveform[aria-disabled="true"] {
+  cursor: default;
+}
+
+.voice-waveform:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: 2px;
+}
+
+.voice-waveform:not([aria-disabled="true"]):hover span:not([data-played]) {
+  background: color-mix(in oklch, var(--oa-text) 46%, transparent);
+}
+
+/* While a finger or the mouse drags, the played bars follow it at once. */
+.voice-waveform[data-scrubbing] span {
+  transition: none;
+}
+
+.voice-waveform span {
+  flex: none;
+  width: 2.5px;
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--oa-text) 34%, transparent);
+  transition: background-color 120ms ease-out;
+}
+
+.voice-waveform span[data-played] {
+  background: var(--oa-text);
+}
+
+/* ---- Draft tiles: above the text field -------------------------------------------------------- */
+
+.composer-voice {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Lets growIn and shrinkOut animate these rows to and from `auto`, so content arriving mid-grow
+   is counted. Spacing sits inside each row so it grows and shrinks with it. */
+.composer-voice-row,
+.composer-voice-notice-row {
+  interpolate-size: allow-keywords;
+  max-width: 100%;
+}
+
+.composer-voice-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.composer-voice-row + .composer-voice-row {
+  padding-top: 6px;
+}
+
+.composer-voice-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--oa-border);
+  border-radius: var(--oa-radius-md);
+  background: color-mix(in oklch, var(--oa-raised) 70%, transparent);
+  padding: 5px 6px;
+}
+
+.composer-voice-tile[data-blocked] {
+  /* Mixed with transparent, not the grey border: an oklch mix of red and blue-grey turns purple. */
+  border-color: color-mix(in oklch, var(--oa-danger) 60%, transparent);
+}
+
+.composer-voice-tile[data-blocked] .voice-player {
+  opacity: 0.6;
+}
+
+/* Upload progress runs along the tile's lower edge, clear of its rounded corners; the player
+   stays usable meanwhile. */
+.composer-voice-progress {
+  position: absolute;
+  inset: auto 10px 0;
+  width: auto;
+  height: 2px;
+  border: 0;
+  appearance: none;
+  background: transparent;
+  color: var(--oa-focus);
+}
+
+.composer-voice-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.composer-voice-progress::-webkit-progress-value {
+  background: var(--oa-focus);
+}
+
+.composer-voice-progress::-moz-progress-bar {
+  background: var(--oa-focus);
+}
+
+.composer-voice-upload-error,
+.composer-voice-notice {
+  max-width: 100%;
+  white-space: normal;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.composer-voice-notice-row {
+  display: block;
+}
+
+/* ---- Chat: a sent voice message in the user's bubble ------------------------------------------ */
+
+.chat-voice-message {
+  padding: 6px 12px 6px 6px;
+  white-space: normal;
+}
+
+.chat-voice-message + .chat-voice-message,
+.chat-voice-message + .chat-user {
+  margin-top: 6px;
+}
+
+.chat-voice-unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-left: 6px;
+  color: var(--oa-muted);
+  font-size: 13px;
+}
+
+.chat-voice-unavailable button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oa-text);
+  font: inherit;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.chat-voice-unavailable button:hover {
+  background: color-mix(in oklch, var(--oa-text) 8%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice-dot {
+    animation: none;
+  }
+
+  .composer-voice-icon[data-entering] {
+    animation: composer-voice-fade-in 120ms ease-out both;
+  }
+
+  .composer-voice-icon[data-leaving] {
+    animation: composer-voice-fade-out 120ms ease-out both;
+  }
+}
+
+@keyframes composer-voice-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes composer-voice-fade-out {
+  to {
+    opacity: 0;
+  }
+}

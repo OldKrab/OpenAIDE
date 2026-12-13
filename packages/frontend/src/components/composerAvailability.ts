@@ -1,4 +1,5 @@
 import { hasComposerContent } from "./composerDraftPolicy";
+import { composerMessageContent, type ComposerAttachment } from "../state/composerOptions";
 
 type SendCapability = {
   state: "loading" | "ready" | "blocked" | "failed";
@@ -112,4 +113,28 @@ export function composerCanSubmit(
   attachmentCount: number,
 ) {
   return availability.submissionAllowed && hasComposerContent(prompt, attachmentCount);
+}
+
+/** The notice a draft voice message shows, and Send's reason, while the model cannot hear it. */
+export function voiceBlockedMessage(modelLabel?: string) {
+  return `${modelLabel?.trim() || "This model"} can’t hear voice. Switch the model or remove it.`;
+}
+
+/**
+ * Whether the draft's rows can go with Send as they are: every row sendable, and each Image
+ * and voice message accepted by the Task's Agent and selected model (ADR-0090). Feeds
+ * {@link composerAvailability}; the blocked rows show the reason themselves.
+ */
+export function composerAttachmentReadiness(
+  attachments: ComposerAttachment[],
+  { imagesAllowed, modelLabel, voiceAllowed }: { imagesAllowed: boolean; modelLabel?: string; voiceAllowed: boolean },
+): { attachmentsReady: boolean; attachmentsBlockedMessage: string } {
+  const imagesBlocked = !imagesAllowed && attachments.some((attachment) => attachment.kind === "image");
+  const voiceBlocked = !voiceAllowed && attachments.some((attachment) => attachment.kind === "audio");
+  return {
+    attachmentsReady: composerMessageContent(attachments) !== undefined && !imagesBlocked && !voiceBlocked,
+    attachmentsBlockedMessage: imagesBlocked
+      ? "This Agent does not accept images."
+      : voiceBlocked ? voiceBlockedMessage(modelLabel) : "Attached context is not ready to send.",
+  };
 }

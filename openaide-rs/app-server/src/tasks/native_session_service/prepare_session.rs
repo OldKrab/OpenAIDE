@@ -66,7 +66,7 @@ impl NativeSessionService {
         let config_catalog = session_start.session().config_catalog.clone();
         let commands_catalog = session_start.session().commands_catalog.clone();
         let model_id = session_start.session().model_id.clone();
-        let supports_image_input = session_start.session().prompt_capabilities.image;
+        let prompt_capabilities = session_start.session().prompt_capabilities;
         let prompt_capabilities_authoritative =
             session_start.session().prompt_capabilities_authoritative;
         let replacement_metadata_is_authoritative = missing_session_id.is_some();
@@ -85,7 +85,8 @@ impl NativeSessionService {
             // Resume can return an identity-only session. Preserve the last
             // capability snapshot until ACP supplies authoritative metadata.
             if prompt_capabilities_authoritative {
-                task.supports_image_input = supports_image_input;
+                task.supports_image_input = prompt_capabilities.image;
+                task.supports_audio_input = prompt_capabilities.audio;
             }
             if replacement_metadata_is_authoritative {
                 task.config_options_catalog = config_catalog.clone();

@@ -24,8 +24,11 @@ export type FileUploadLog = (
   fields: Record<string, string | number>,
 ) => void;
 
-/** `image` asks the App Server to register a Composer Image; `file` a File Attachment. */
-export type FileUploadKind = "file" | "image";
+/**
+ * `image` asks the App Server to register a Composer Image, `audio` a voice message
+ * (ADR-0090), and `file` a File Attachment.
+ */
+export type FileUploadKind = "file" | "image" | "audio";
 
 export type FileUploadRequest = {
   target: FileUploadTarget;
@@ -257,7 +260,7 @@ function uploadHeaders(
     "X-OpenAIDE-Task-Id": taskId,
     "X-OpenAIDE-File-Name": encodeURIComponent(file.name || "Attached file"),
     // The App Server reads the media type from the bytes; the header only selects the handle kind.
-    ...(kind === "image" ? { "X-OpenAIDE-Upload-Kind": "image" } : {}),
+    ...(kind === "file" ? {} : { "X-OpenAIDE-Upload-Kind": kind }),
   };
 }
 

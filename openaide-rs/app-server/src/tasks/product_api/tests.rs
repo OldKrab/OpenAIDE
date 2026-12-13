@@ -9796,6 +9796,7 @@ fn task_record(task_id: &str, workspace_root: &str) -> TaskRecord {
         last_turn_usage: None,
         model_id: None,
         supports_image_input: true,
+        supports_audio_input: false,
         preparation: TaskPreparationRecord::Ready,
     }
 }
@@ -10725,6 +10726,7 @@ fn config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: Some("Stable".to_string()),
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
                 ConfigOptionValue {
                     id: "gpt-5.5".to_string(),
@@ -10732,6 +10734,7 @@ fn config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: Some("Frontier".to_string()),
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
             ],
         }],
@@ -10747,6 +10750,7 @@ fn ordered_config_catalog(current_value: &str) -> ConfigOptionsCatalog {
             description: None,
             group_id: None,
             group_label: None,
+            input_modalities: None,
         },
         ConfigOptionValue {
             id: "gpt-5.2".to_string(),
@@ -10754,6 +10758,7 @@ fn ordered_config_catalog(current_value: &str) -> ConfigOptionsCatalog {
             description: None,
             group_id: None,
             group_label: None,
+            input_modalities: None,
         },
     ]);
     catalog
@@ -10799,6 +10804,7 @@ fn mode_config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
                 ConfigOptionValue {
                     id: "agent-full-access".to_string(),
@@ -10806,6 +10812,7 @@ fn mode_config_catalog(current_value: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
             ],
         }],
@@ -10832,6 +10839,7 @@ fn dependent_config_catalog(model: &str, reasoning: &str) -> ConfigOptionsCatalo
                         description: None,
                         group_id: None,
                         group_label: None,
+                        input_modalities: None,
                     })
                     .collect(),
             },
@@ -10850,6 +10858,7 @@ fn dependent_config_catalog(model: &str, reasoning: &str) -> ConfigOptionsCatalo
                         description: None,
                         group_id: None,
                         group_label: None,
+                        input_modalities: None,
                     })
                     .collect(),
             },
@@ -10914,3 +10923,6 @@ mod config_preferences_tests;
 
 #[path = "config_restore_tests.rs"]
 mod config_restore_tests;
+
+#[path = "voice_message_tests.rs"]
+mod voice_message_tests;

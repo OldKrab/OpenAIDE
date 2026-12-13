@@ -20,6 +20,7 @@ mod ownership;
 mod path_validation;
 mod reservation;
 mod resources;
+mod uploaded_audio;
 mod uploaded_image;
 
 pub(crate) use ownership::AttachmentOwner;
@@ -31,6 +32,11 @@ use resources::{
 };
 
 const ABANDONED_RESOURCE_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// The attachment kind of a voice message in Chat, Queue, and Agent delivery (ADR-0090).
+pub(crate) const VOICE_MESSAGE_KIND: &str = "audio";
+/// The label every voice message carries; the recording's file name is never shown.
+pub(crate) const VOICE_MESSAGE_LABEL: &str = "Voice message";
 
 #[derive(Debug, Clone)]
 pub(crate) struct AttachmentRuntime {
@@ -120,6 +126,8 @@ pub(crate) enum AttachmentRuntimeError {
     InvalidImage,
     /// An uploaded Image whose bytes are not PNG, JPEG, GIF, or WebP.
     UnsupportedImage,
+    /// An uploaded voice message that is empty or not WebM, Ogg, MP4, WAV, or MP3.
+    UnsupportedAudio,
     ReadFailed(String),
 }
 
@@ -277,9 +285,58 @@ impl AttachmentRuntime {
         label: String,
     ) -> Result<PreSendAttachment, AttachmentRuntimeError> {
         let accepted = uploaded_image::accept_uploaded_image(path)?;
-        let label = safe_image_label(label);
-        let size_bytes = accepted.size_bytes;
-        let mime_type = accepted.mime_type;
+        let (mime_type, size_bytes) = (accepted.mime_type, accepted.size_bytes);
+        let attachment = self.register_handle(
+            owner,
+            safe_image_label(label),
+            AttachmentTarget::UploadedImage {
+                file: accepted.file,
+                mime_type,
+                size_bytes,
+            },
+        );
+        crate::logging::info(
+            "attachment_uploaded_image_registered",
+            serde_json::json!({ "mime_type": mime_type, "size_bytes": size_bytes }),
+        );
+        Ok(attachment)
+    }
+
+    /// Registers a completed voice message upload (ADR-0090); the handle owns the file from here
+    /// on and is labelled "Voice message" whatever the client named the recording.
+    pub(crate) fn create_uploaded_audio(
+        &self,
+        owner: impl Into<AttachmentOwner>,
+        path: impl Into<PathBuf>,
+    ) -> Result<PreSendAttachment, AttachmentRuntimeError> {
+        let accepted = uploaded_audio::accept_uploaded_audio(path)?;
+        let (mime_type, size_bytes) = (accepted.mime_type, accepted.size_bytes);
+        let attachment = self.register_handle(
+            owner,
+            VOICE_MESSAGE_LABEL.to_string(),
+            AttachmentTarget::UploadedAudio {
+                file: accepted.file,
+                mime_type,
+                size_bytes,
+            },
+        );
+        crate::logging::info(
+            "attachment_uploaded_audio_registered",
+            serde_json::json!({
+                "handle_id": attachment.handle_id.as_str(),
+                "mime_type": mime_type,
+                "size_bytes": size_bytes,
+            }),
+        );
+        Ok(attachment)
+    }
+
+    fn register_handle(
+        &self,
+        owner: impl Into<AttachmentOwner>,
+        label: String,
+        target: AttachmentTarget,
+    ) -> PreSendAttachment {
         let owner = owner.into();
         let mut state = self
             .state
@@ -293,20 +350,11 @@ impl AttachmentRuntime {
             PreSendAttachmentHandle {
                 owner,
                 label: label.clone(),
-                target: AttachmentTarget::UploadedImage {
-                    file: accepted.file,
-                    mime_type,
-                    size_bytes,
-                },
+                target,
                 expires_at: self.expires_at(),
             },
         );
-        drop(state);
-        crate::logging::info(
-            "attachment_uploaded_image_registered",
-            serde_json::json!({ "mime_type": mime_type, "size_bytes": size_bytes }),
-        );
-        Ok(PreSendAttachment { handle_id, label })
+        PreSendAttachment { handle_id, label }
     }
 
     /// Registers an exact user-selected local file without granting directory browsing.
@@ -394,6 +442,10 @@ impl AttachmentRuntime {
                             allowed_root,
                         )
                     }
+                    // Embedded snapshots and voice messages return as an opaque handle over
+                    // the exact queued content. A voice message keeps its `audio` kind, bytes,
+                    // and "Voice message" label, so the draft row sends unchanged as audio
+                    // without its bytes travelling to the client and back.
                     _ => self.register_queued_snapshot(&owner, chat.clone(), agent.clone()),
                 };
                 restored.push(PreSendAttachment {
@@ -573,6 +625,13 @@ impl ResolvedSendAttachments {
         self.agent_attachments
             .iter()
             .any(|attachment| attachment.kind == "image")
+    }
+
+    /// True when the message carries a voice message, which needs the Task's audio capability.
+    pub(crate) fn contains_audio(&self) -> bool {
+        self.agent_attachments
+            .iter()
+            .any(|attachment| attachment.kind == VOICE_MESSAGE_KIND)
     }
 
     /// Validates and materializes client-owned Images at the Send boundary.

@@ -197,6 +197,7 @@ pub(super) async fn run(
                                 .with_replayed_plan(replay.plan)
                                 .with_prompt_capabilities(AgentPromptCapabilities {
                                     image: content_policy.capabilities.image,
+                                    audio: content_policy.capabilities.audio,
                                 })
                                 .with_config_options(&catalog);
                                 AgentLoadedSession {

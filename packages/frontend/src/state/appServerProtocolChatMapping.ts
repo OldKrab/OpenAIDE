@@ -19,11 +19,13 @@ import type {
   ChatMessage,
   NormalizedMessage,
   PermissionOptionKind,
+  StoredAudioAttachmentPayload,
   StoredImageAttachmentPayload,
   TimeSpan,
   ToolPresentationAction,
 } from "@openaide/app-shell-contracts";
 import { mapPendingProtocolQuestion, mapProtocolQuestion } from "./questionProtocolMapping";
+import { VOICE_MESSAGE_LABEL } from "./voiceMessages";
 
 export function mapProtocolChatItem(item: ChatItem, createdAt: string): ChatMessage {
   const message = mapProtocolMessage(item, createdAt);
@@ -259,6 +261,17 @@ function attachmentsFromParts(parts: MessagePart[]): Attachment[] | undefined {
         kind: "file",
         label: part.attachment.label,
         payload: attachmentPayload(part.attachment),
+      }];
+    }
+    if (part.kind === "audio") {
+      return [{
+        kind: "audio",
+        label: VOICE_MESSAGE_LABEL,
+        payload: {
+          audioId: part.audioId,
+          mimeType: part.mediaType,
+          sizeBytes: part.sizeBytes,
+        } satisfies StoredAudioAttachmentPayload,
       }];
     }
     if (part.kind === "image") {

@@ -14,7 +14,8 @@ use super::{GatewayResponse, InboundProtocolMessage, SharedRpcGateway};
 use file_upload::{AppendChunkOutcome, ChunkUploadError, ChunkUploadRegistry, ChunkUploadRequest};
 
 mod attention_wait;
-mod file_upload;
+// Protocol edge tests register uploads of each kind through the app handler.
+pub(in crate::protocol_edge) mod file_upload;
 pub mod listener;
 mod protocol;
 mod reliable_upload_chunks;
@@ -261,6 +262,10 @@ impl LocalHttpAppHandler {
                 .probe
                 .gateway
                 .create_uploaded_image(client_instance_id, task_id, path, safe_label),
+            crate::protocol_edge::local_http::file_upload::UploadKind::Audio => self
+                .probe
+                .gateway
+                .create_uploaded_audio(client_instance_id, task_id, path),
         };
         match created {
             Ok(attachment) => json_response(200, json!({ "attachment": attachment })),

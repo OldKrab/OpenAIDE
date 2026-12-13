@@ -44,6 +44,7 @@ impl RpcGateway {
                 self.handle_file_viewer_read(request, params)
             }
             TASK_IMAGE => self.handle_task_image(request, params),
+            TASK_AUDIO => self.handle_task_audio(request, params),
             TASK_OPEN => {
                 let open = self.task_open.clone();
                 self.outside(request, params, move |client, params| {

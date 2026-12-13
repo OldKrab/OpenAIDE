@@ -156,6 +156,8 @@ export type TaskCallbacks = {
   loadToolImagePreview: (artifactId: string) => Promise<ToolImagePreview | undefined>;
   /** Reads one copy of a stored Chat image of a Task (ADR-0084); rejects when it cannot be loaded. */
   loadChatImage: ChatImageLoader;
+  /** Reads and decodes one stored voice message of a Task (ADR-0090); rejects when it cannot be loaded. */
+  loadChatAudio?: import("./ChatVoiceMessage").ChatAudioLoader;
   revealAttachment: (attachmentId: string) => Promise<void>;
   moveAttachment: (attachmentId: string, targetIndex: number) => void;
   removeAttachment: (attachmentId: string) => void;
@@ -191,10 +193,17 @@ export type TaskFileBrowserCallbacks = {
       onProgress: (progress: { loaded: number; total: number }) => void;
       signal: AbortSignal;
       maxFiles: number;
-      /** `image` uploads Composer Images (`webUpload` only); a native picker ignores it. */
+      /** `image` uploads Composer Images and `audio` a voice message (`webUpload` only); a native picker ignores it. */
       kind?: import("../services/fileUploadHttp").FileUploadKind;
+      /** The recording an `audio` upload carries, so its draft row plays it (ADR-0090). */
+      voice?: import("../state/voiceMessages").VoiceRecordingSummary;
     },
   ) => Promise<void>;
+  /**
+   * Records one metadata-only Composer lifecycle event, such as a voice recording, in the
+   * App Shell's telemetry and the App Server log, keyed by the owning Task.
+   */
+  recordComposerEvent?: (event: string, fields: import("../intents/clientDiagnosticsIntents").ClientDiagnosticFields) => void;
   listDirectory: (rootId: FileBrowserRootId, directoryId?: FileBrowserEntryId) => Promise<AttachmentListDirectoryResult>;
   listRoots: () => Promise<FileBrowserRoot[]>;
   /** Searches the current Task Workspace and returns protocol-relative paths. */

@@ -129,6 +129,62 @@ fn projects_stored_and_pending_image_references_and_omits_an_image_without_bytes
 }
 
 #[test]
+fn projects_stored_and_pending_voice_messages_as_audio_references() {
+    let audio_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string();
+    // SHA-256 of `voice`: the id the journal writer stores a draft's bytes under.
+    let pending_id = "c57d7e92019708b614c90fa3685cd644f543a60153fb99ec9b67c381a245fb2a".to_string();
+    let voice = |payload: serde_json::Value| Attachment {
+        kind: "audio".to_string(),
+        label: "Voice message".to_string(),
+        path: None,
+        payload: Some(payload),
+    };
+    let user = project_chat_item(&ChatMessage {
+        cursor: "user-voice".to_string(),
+        identity: "user-voice".to_string(),
+        message_type: "user".to_string(),
+        message_id: "user-voice".to_string(),
+        message: NormalizedMessage::User {
+            id: "user-voice".to_string(),
+            text: String::new(),
+            created_at: "2026-12-13T00:00:00Z".to_string(),
+            attachments: vec![
+                voice(serde_json::json!({
+                    "audioId": audio_id,
+                    "mimeType": "audio/webm",
+                    "sizeBytes": 2400,
+                })),
+                voice(serde_json::json!({ "data": "dm9pY2U=", "mimeType": "audio/ogg" })),
+                // Neither a reference nor bytes: shown as a plain attachment, not a player.
+                voice(serde_json::json!({ "mimeType": "audio/webm" })),
+            ],
+        },
+        timing: Default::default(),
+    });
+
+    assert_eq!(user.parts.len(), 3, "{:?}", user.parts);
+    assert_eq!(
+        user.parts[..2],
+        [
+            MessagePart::Audio {
+                media_type: "audio/webm".to_string(),
+                audio_id,
+                size_bytes: 2400,
+            },
+            MessagePart::Audio {
+                media_type: "audio/ogg".to_string(),
+                audio_id: pending_id,
+                size_bytes: 5,
+            },
+        ]
+    );
+    let MessagePart::Attachment { attachment } = &user.parts[2] else {
+        panic!("expected a plain attachment, got {:?}", user.parts[2]);
+    };
+    assert_eq!(attachment.label, "Voice message");
+}
+
+#[test]
 fn projects_thought_messages_as_system_chat_items() {
     let item = project_chat_item(&ChatMessage {
         cursor: "msg-1".to_string(),

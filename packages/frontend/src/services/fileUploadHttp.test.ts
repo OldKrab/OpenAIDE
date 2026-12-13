@@ -263,6 +263,23 @@ describe("file upload transport", () => {
       .toEqual(["image", "image", undefined]);
   });
 
+  it("marks every request of a voice message upload with the audio kind", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+    FakeXMLHttpRequest.planned = [
+      { kind: "error" },
+      { kind: "load", status: 200, body: '{"attachment":{"handleId":"attachment-voice","label":"Voice message"}}' },
+    ];
+    const log = vi.fn();
+
+    await expect(upload(new File(["opus"], "Voice message", { type: "audio/webm" }), { kind: "audio", log }))
+      .resolves.toEqual({ handleId: "attachment-voice", label: "Voice message" });
+
+    // The single request and its chunk fallback both ask for an audio handle.
+    expect(FakeXMLHttpRequest.requests.map((request) => request.headers.get("X-OpenAIDE-Upload-Kind")))
+      .toEqual(["audio", "audio"]);
+    expect(log.mock.calls[0]).toEqual(["info", "file_upload_started", expect.objectContaining({ kind: "audio" })]);
+  });
+
   it("logs one metadata-only lifecycle across the chunk fallback", async () => {
     vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
     FakeXMLHttpRequest.planned = [

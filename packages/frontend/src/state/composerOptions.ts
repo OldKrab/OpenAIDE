@@ -2,6 +2,7 @@ import type { AgentIconId, Attachment, IsolationKind } from "@openaide/app-shell
 import { projectIdForWorkspaceRoot } from "@openaide/app-shell-contracts";
 import type { AttachmentHandleId, ComposerImage, PreSendAttachment } from "@openaide/app-server-client";
 import { agentCatalogEntry, builtInAgents, defaultAgent } from "@openaide/app-shell-contracts";
+import { uploadedVoiceAttachment, type VoiceRecordingSummary } from "./voiceMessages";
 
 export type AgentOption = {
   id: string;
@@ -144,6 +145,17 @@ export function uploadedImageAttachment(attachment: PreSendAttachment, file: Fil
     app_server_handle_id: attachment.handleId,
     preview_url: typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined,
   };
+}
+
+/** The draft row of one finished upload: an Image, a voice message, or a File Attachment. */
+export function uploadedComposerAttachment(
+  attachment: PreSendAttachment,
+  file: File | undefined,
+  options: { kind?: import("../services/fileUploadHttp").FileUploadKind; voice?: VoiceRecordingSummary },
+): ComposerAttachment {
+  if (file && options.kind === "image") return uploadedImageAttachment(attachment, file);
+  if (file && options.kind === "audio" && options.voice) return uploadedVoiceAttachment(attachment, file, options.voice);
+  return appServerAttachment(attachment);
 }
 
 /** Moves one draft row to `targetIndex`; row order is the order Send delivers within each content kind. */

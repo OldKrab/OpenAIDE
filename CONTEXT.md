@@ -52,6 +52,10 @@ _Avoid_: PastedImage, treating Image as a workspace-file attachment
 A visual projection of explicitly marked diagram source inside Agent Chat text. Its source remains the durable Chat content; the generated visual is not an Image or File Attachment.
 _Avoid_: Image, Attachment, persisted SVG
 
+**Voice message**:
+An audio recording added to an unsent message with the Composer's mic, sent to the Agent as audio and kept in Chat as a player. It is distinct from a **File Attachment** of an audio file.
+_Avoid_: voice note, audio attachment, recording (for the sent message)
+
 **File Attachment**:
 A general file explicitly linked to one unsent message through **Attach files**. It is distinct from an Image and from an `@file` mention.
 _Avoid_: Upload when the App Shell references an original local path, treating `@file` text as attached content

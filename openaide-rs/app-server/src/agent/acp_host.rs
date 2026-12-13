@@ -41,15 +41,24 @@ fn initialize_request_with_subagents(
         ASYNC_TASKS_CAPABILITY.to_string(),
         serde_json::Value::Bool(true),
     );
+    // OpenAIDE's own extensions travel in one namespaced object.
+    let mut openaide = serde_json::Map::new();
+    // An Agent that supports it lists each model value's input modalities, which narrow the
+    // Task's audio capability to the selected model (ADR-0090).
+    openaide.insert(
+        "modelInputModalities".to_string(),
+        serde_json::Value::Bool(true),
+    );
     if native_subagents {
         // SDK 1.4 strips the draft standard field before Codex ACP can inspect it.
         // TODO: Remove this namespaced bridge when the released ACP SDK preserves
         // canonical Subagent capabilities, so negotiation has only one wire form.
-        meta.insert(
-            "openaide".to_string(),
-            serde_json::json!({ "nativeSubagentSessions": true }),
+        openaide.insert(
+            "nativeSubagentSessions".to_string(),
+            serde_json::Value::Bool(true),
         );
     }
+    meta.insert("openaide".to_string(), serde_json::Value::Object(openaide));
     let elicitation = ElicitationCapabilities::new().form(ElicitationFormCapabilities::new());
     let elicitation = if host_bridge.is_enabled() {
         elicitation.url(ElicitationUrlCapabilities::new())

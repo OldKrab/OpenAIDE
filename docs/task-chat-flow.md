@@ -41,7 +41,7 @@ A Task Workspace is either the selected Project root or one durable worktree ide
 - Ordinary navigation, view unmount, and switching to Settings or an existing Task retain the lease and Native Session.
 - The first durably accepted User message atomically makes the same Prepared Task visible through normal Task queries and events.
 - App Server owns Task identity, Prepared-Task leases, pool policy, Native Session state, options, commands, readiness, capabilities, first-Send promotion, and durable Chat.
-- Frontend owns the unsent composer: prompt text, `@file` mention text, Image bytes and previews, opaque file-attachment handles with safe labels, and ephemeral streaming/upload presentation. Raw local paths never enter Frontend state.
+- Frontend owns the unsent composer: prompt text, `@file` mention text, Image bytes and previews, a recording in progress and an unsent voice message's bytes and waveform, opaque file-attachment handles with safe labels, and ephemeral streaming/upload presentation. Raw local paths never enter Frontend state.
 - **Native Session update consumer** is the canonical name for the one session-lifetime listener that projects `session/update` notifications into Task state.
 - **Baseline** is the complete authoritative state a client installs for the global state, one Navigation view, or one subscribed entity. An entity baseline whose content the client already holds at a known version may report that content current or carry only the later changes.
 
@@ -213,9 +213,11 @@ App Server sends lessee-scoped Task events as Native Session preparation changes
 - Native Session preparation and readiness;
 - the configuration-option catalog and pending option mutation state;
 - the slash-command catalog;
-- Image and message capabilities;
+- Image, audio, and message capabilities;
 - Send readiness;
 - recoverable preparation errors.
+
+The audio capability is the Agent's ACP audio prompt capability, narrowed to the selected model when the Agent lists each model's input modalities, so it changes with the model selection ([ADR-0090](adr/0090-voice-messages.md)).
 
 Frontend applies Task changes in the order App Server published them. The page remains rendered throughout preparation, and Composer controls show honest disabled or preparing states until their required capability is ready.
 
@@ -231,7 +233,7 @@ If Native Session preparation returns ACP `auth_required`, App Server keeps the 
 
 Task Navigation keeps saved Tasks and its ordinary empty state authoritative when optional Native Session Discovery fails. It renders a separate, non-blocking notice that names the affected Agent. Authentication blockers say **Codex needs sign-in** (using that Agent's label) and offer **Sign in** and **Disable Codex**. **Sign in** opens that Agent's Settings detail without changing the retained New Task context; **Disable Codex** turns the Agent off so discovery stops asking for it. Other discovery failures keep exactly one cause-specific action: **Set up Codex** or **Try again**. Task Navigation never duplicates credential controls and never presents Native Session Discovery failure as an inability to load saved OpenAIDE Tasks.
 
-App Server Send capability contains authoritative readiness and blockers. Frontend combines it with local draft content, pending uploads, and Image compatibility through one shared Composer availability model. ACP has no text-required prompt capability: a completely empty message is invalid, while Image-only and file-only input are valid.
+App Server Send capability contains authoritative readiness and blockers. Frontend combines it with local draft content, pending uploads, and Image and voice compatibility through one shared Composer availability model. ACP has no text-required prompt capability: a completely empty message is invalid, while Image-only and file-only input are valid.
 
 Send never goes out while an upload or inline Image read is still in flight. Pressing Send or the Send shortcut during that wait, for example together with an Image paste, holds the Send instead of dropping it: the Composer shows **Sends after upload** and sends the unchanged draft once every upload finishes. An in-flight Image counts as draft content, so an Image-only paste can be held. Editing the draft, removing an attachment, cancelling an upload, Escape, or clicking the held indicator cancels it; a new upload failure or a Composer that can no longer send ends it without sending. The held Send is Frontend-only presentation and does not survive leaving the Composer.
 
@@ -253,7 +255,7 @@ message.text
 message.images[] { label, mimeType, data }
 ```
 
-Each Image is encoded inline from the Frontend-owned draft only when Send is invoked. General files are represented by ordered opaque attachment handles. The request does not resend Project, Agent, local paths, configuration values or catalogs, or the slash-command catalog. Those already belong to the Task, Native Session, or App Server attachment runtime.
+Each Image is encoded inline from the Frontend-owned draft only when Send is invoked. General files, and Images and voice messages uploaded where the App Shell uploads files, are represented by ordered opaque attachment handles. The request does not resend Project, Agent, local paths, configuration values or catalogs, or the slash-command catalog. Those already belong to the Task, Native Session, or App Server attachment runtime.
 
 Frontend issues each `task/send` mutation once and never automatically replays it after timeout, disconnect, reconnect, reload, or an unknown transport outcome. An ordinary `clientRequestId` may correlate the request and response and record accepted-message provenance, but it is not a retry instruction and is not persisted across reload for replay. Frontend retries only the read-only event stream as defined by [ADR-0023](adr/0023-task-state-publication-and-replica-recovery.md).
 
@@ -305,6 +307,14 @@ A **Quote** is ordinary editable User text, not a relationship to its source. Se
 Quote preserves selected internal spacing and line breaks. Every resulting line is prefixed with `> ` (or `>` for a selected blank line). It appends those quoted lines to the end of the current plain-text Composer draft, ignoring any prior Composer caret or selection and preserving existing draft text. When the preceding draft text is not already on a new line, Quote inserts one newline before it; Quote itself ends with one trailing newline, so the caret lands immediately on the following line. Activating Quote dismisses the action and focuses Composer there.
 
 Quote is available whenever the active Task has an editable Composer, including while Send is temporarily unavailable. Archive and setup or authentication states that replace Composer hide it. The action dismisses when the selection collapses, Escape is pressed, the user interacts elsewhere, the route or source content changes, or Quote is activated. It does not alter ordinary selection or Copy behavior. Quote creates no source metadata, protocol field, persistence behavior, navigation affordance, or Agent prompt wrapper; existing Send, Queue, Composer History, persistence, and prompt paths handle the resulting draft text unchanged.
+
+### Voice messages
+
+A **voice message** is an audio recording added to an unsent message with the Composer's mic ([ADR-0090](adr/0090-voice-messages.md)). The mic sits beside Send when the Task's audio capability is on, the App Shell uploads files, and the browser can record; it slides in and out as the selected model changes. Tapping it asks for microphone access the first time and starts recording. While recording, a strip lies over the text field with a recording dot, the elapsed time, a live level, and a cancel action, the field keeps its place underneath so nothing in the Composer moves, and the mic becomes a red Stop. Stop or Enter finishes the recording; cancel or Escape discards it. A recording ends by itself at ten minutes. Denied or missing microphone access shows a Composer status instead of starting.
+
+A finished recording becomes a voice tile above the text field: play and pause, a waveform that seeks by tap, drag, or arrow keys, the duration, and remove. The tile uploads at once and holds Send like any upload, showing its progress and Retry in place. A draft may hold several voice messages beside text, Images, and files, and each counts toward the message's attachment limit. When the selected model cannot hear while the draft holds a voice message, the tile says **{Model} can't hear voice. Switch the model or remove it.** and Send stays unavailable until the user switches the model or removes the tile.
+
+In Chat, a User message shows each voice message as a player with the same controls. Its bytes load with `task/audio` when the message is shown; until then the player keeps its size and shows a neutral waveform and no duration, and a failed load says the voice message is unavailable and offers Retry. A Queued Message keeps its voice messages and delivers them as audio; **Edit in Composer** returns each one as a draft row labelled **Voice message** that sends unchanged.
 
 ### Task Message Queue
 

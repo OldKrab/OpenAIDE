@@ -17,7 +17,10 @@ import {
   releaseAttachmentResources,
 } from "../services/attachmentResources";
 import { createConfirmedEmbeddedAttachment } from "../services/embeddedAttachmentSelection";
-import { appServerAttachment, localImageAttachment, uploadedImageAttachment } from "../state/composerOptions";
+import { appServerAttachment, localImageAttachment, uploadedComposerAttachment } from "../state/composerOptions";
+import type { VoiceRecordingSummary } from "../state/voiceMessages";
+import type { ClientDiagnosticFields } from "../intents/clientDiagnosticsIntents";
+import { recordFrontendLifecycleEvent } from "../services/frontendLifecycleTelemetry";
 import type { FileUploadKind } from "../services/fileUploadHttp";
 import { uploadComposerFile } from "../services/composerUploads";
 import { mapProtocolTaskSnapshot } from "../state/appServerProtocolMapping";
@@ -215,7 +218,7 @@ function createFileBrowserCallbacks({
     ...(currentFrontendShell()?.photoCapture ? { photoCapture: true as const } : {}),
     ...(files ? { attachmentMode: files.kind, attachFiles: async (
       selectedFiles: File[],
-      options: { onProgress: (progress: { loaded: number; total: number }) => void; signal: AbortSignal; maxFiles: number; kind?: FileUploadKind },
+      options: { onProgress: (progress: { loaded: number; total: number }) => void; signal: AbortSignal; maxFiles: number; kind?: FileUploadKind; voice?: VoiceRecordingSummary },
     ) => {
       const pickerLease = newTaskController.currentLease(preparedTaskId);
       // A native file picker can suspend browser timers past the App Server's
@@ -251,15 +254,19 @@ function createFileBrowserCallbacks({
         dispatch({
           type: "taskInput:attachment:addAppServer",
           taskId: lease.taskId,
-          attachment: options.kind === "image" && selectedFiles[0]
-            ? uploadedImageAttachment(attachment, selectedFiles[0])
-            : appServerAttachment(attachment),
+          attachment: uploadedComposerAttachment(attachment, selectedFiles[0], options),
         });
       }
       for (const attachment of attachments.slice(options.maxFiles)) {
         releaseLateHandle(lease.taskId, attachment.handleId);
       }
     } } : {}),
+    // A New Task has no Task id until preparation; the prepared one, when known, keys the event.
+    recordComposerEvent: (event: string, fields: ClientDiagnosticFields) => recordFrontendLifecycleEvent(
+      backendConnection?.request ? backendConnection as Required<Pick<typeof backendConnection, "request">> : undefined,
+      event,
+      { ...(preparedTaskId ? { task_id: preparedTaskId } : {}), ...fields },
+    ),
     searchFiles: async (query: string) => {
       const lease = await ensureTaskId();
       const result = await request(TASK_SEARCH_FILES, { taskId: lease.taskId, query });

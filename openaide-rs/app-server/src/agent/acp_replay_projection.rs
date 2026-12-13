@@ -23,8 +23,9 @@ use crate::agent::acp_tool_call_projection::{
 use crate::agent::normalizer::normalize_event;
 use crate::agent::tool_details::tool_call_event;
 use crate::agent::AgentReplayPlanState;
+use crate::attachment_runtime::{VOICE_MESSAGE_KIND, VOICE_MESSAGE_LABEL};
 use crate::protocol::model::{
-    AgentMessagePart, AgentMessageRole, AgentPlan, AgentPlanStatus, NormalizedMessage,
+    AgentMessagePart, AgentMessageRole, AgentPlan, AgentPlanStatus, Attachment, NormalizedMessage,
 };
 use crate::time::now_string;
 
@@ -146,12 +147,18 @@ impl ReplayBuffer {
     ) {
         match update {
             SessionUpdate::UserMessageChunk(chunk) => {
-                if let ContentBlock::Text(text) = chunk.content {
-                    self.push_user_text(
-                        text.text,
-                        chunk.message_id.map(|id| id.to_string()),
-                        created_at,
-                    );
+                let source_message_id = chunk.message_id.map(|id| id.to_string());
+                match chunk.content {
+                    ContentBlock::Text(text) => {
+                        self.push_user_text(text.text, source_message_id, created_at)
+                    }
+                    content => {
+                        if let Some(attachment) =
+                            replayed_user_attachment(content, &self.session_id)
+                        {
+                            self.push_user_attachment(attachment, source_message_id, created_at);
+                        }
+                    }
                 }
             }
             SessionUpdate::AgentMessageChunk(chunk) => self.push_agent_part(
@@ -409,6 +416,39 @@ impl ReplayBuffer {
             .insert(source_message_id, message_index);
     }
 
+    /// Adds a replayed voice message or Image to the User message it belongs to: the one with
+    /// the same native message id, or the current anonymous User run. The journal writer then
+    /// stores its bytes like a sent one's.
+    fn push_user_attachment(
+        &mut self,
+        attachment: Attachment,
+        source_message_id: Option<String>,
+        created_at: &str,
+    ) {
+        let message_index = match source_message_id {
+            Some(source_message_id) => {
+                self.end_anonymous_text_run();
+                match self.sourced_user_indices.get(&source_message_id) {
+                    Some(index) => *index,
+                    None => {
+                        self.push_user_text(String::new(), Some(source_message_id), created_at);
+                        self.messages.len() - 1
+                    }
+                }
+            }
+            None => match &self.active_anonymous_text {
+                Some(active) if active.kind == ReplayTextKind::User => active.message_index,
+                _ => {
+                    self.push_anonymous_text(ReplayTextKind::User, String::new(), created_at);
+                    self.messages.len() - 1
+                }
+            },
+        };
+        if let NormalizedMessage::User { attachments, .. } = &mut self.messages[message_index] {
+            attachments.push(attachment);
+        }
+    }
+
     fn push_anonymous_text(&mut self, kind: ReplayTextKind, text: String, created_at: &str) {
         if let Some(active) = self.active_anonymous_text.as_ref() {
             let message_index = active.message_index;
@@ -473,6 +513,48 @@ impl ReplayBuffer {
             set_message_id(message, stable_id);
         }
     }
+}
+
+/// The User attachment a replayed non-text user chunk becomes: an `audio` block is a voice
+/// message (ADR-0090) and an `image` block an Image, each in the inline form Send produces.
+/// Content whose bytes could not be stored is dropped and logged rather than failing the load.
+fn replayed_user_attachment(content: ContentBlock, session_id: &str) -> Option<Attachment> {
+    let (kind, label, data, mime_type, valid) = match content {
+        ContentBlock::Audio(audio) => {
+            let valid =
+                crate::media::validate_base64_audio(&audio.mime_type, &audio.data, usize::MAX);
+            (
+                VOICE_MESSAGE_KIND,
+                VOICE_MESSAGE_LABEL,
+                audio.data,
+                audio.mime_type,
+                valid,
+            )
+        }
+        ContentBlock::Image(image) => {
+            let valid =
+                crate::media::validate_base64_image(&image.mime_type, &image.data, usize::MAX);
+            ("image", "Image", image.data, image.mime_type, valid)
+        }
+        _ => return None,
+    };
+    if valid.is_err() {
+        crate::logging::warn(
+            "acp_replayed_user_media_dropped",
+            serde_json::json!({
+                "session_id": session_id,
+                "kind": kind,
+                "reason": "invalid_data",
+            }),
+        );
+        return None;
+    }
+    Some(Attachment {
+        kind: kind.to_string(),
+        label: label.to_string(),
+        path: None,
+        payload: Some(serde_json::json!({ "data": data, "mimeType": mime_type })),
+    })
 }
 
 fn replay_tool_event(

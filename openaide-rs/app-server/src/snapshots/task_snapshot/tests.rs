@@ -864,12 +864,14 @@ pub(super) fn task_record(task_id: &str) -> TaskRecord {
         last_turn_usage: None,
         model_id: None,
         supports_image_input: false,
+        supports_audio_input: false,
         preparation: TaskPreparationRecord::Ready,
     }
 }
 
+/// Chat images and voice messages share one media store and one access check (ADR-0090).
 #[test]
-fn chat_image_reads_only_the_requested_tasks_images_after_its_access_check() {
+fn chat_media_reads_only_the_requested_tasks_files_after_its_access_check() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let mut prepared = task_record("task-2");
@@ -882,27 +884,37 @@ fn chat_image_reads_only_the_requested_tasks_images_after_its_access_check() {
     store.write_task(&task_record("task-3")).unwrap();
     store.write_task(&prepared).unwrap();
     let tasks = temp.path().join("task-store-v1/tasks");
-    let image_id = crate::storage::chat_images::store(&tasks.join("task-1"), b"image").unwrap();
-    crate::storage::chat_images::store(&tasks.join("task-2"), b"image").unwrap();
+    let media_id = crate::storage::chat_images::store(&tasks.join("task-1"), b"media").unwrap();
+    crate::storage::chat_images::store(&tasks.join("task-2"), b"media").unwrap();
     let snapshots = TaskSnapshotStore::new(store);
     let client_id = openaide_app_server_protocol::ids::ClientInstanceId::from("test-client");
-    let load = |task_id: &str, image_id: &str| {
-        snapshots.chat_image_for_client(&client_id, &TaskId::from(task_id), image_id)
+    let read_image = |task_id: &str, id: &str| {
+        snapshots.chat_image_for_client(&client_id, &TaskId::from(task_id), id)
     };
+    let read_audio = |task_id: &str, id: &str| {
+        snapshots.chat_audio_for_client(&client_id, &TaskId::from(task_id), id)
+    };
+    type Load<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<u8>, ProtocolError>;
+    let loaders: [(&str, Load); 2] = [("image", &read_image), ("voice message", &read_audio)];
 
-    assert_eq!(load("task-1", &image_id).unwrap(), b"image");
-    assert_eq!(
-        load("task-3", &image_id).unwrap_err().code,
-        ProtocolErrorCode::NotFound,
-        "an id of another Task is not found"
-    );
-    assert_eq!(
-        load("task-2", &image_id).unwrap_err().code,
-        ProtocolErrorCode::NotFound,
-        "a Prepared Task leased to another client is not readable"
-    );
-    assert_eq!(
-        load("task-1", "../task-2/images/x").unwrap_err().code,
-        ProtocolErrorCode::NotFound
-    );
+    for (kind, load) in loaders {
+        assert_eq!(load("task-1", &media_id).unwrap(), b"media", "{kind}");
+        let missing = load("task-3", &media_id).unwrap_err();
+        assert_eq!(
+            missing.code,
+            ProtocolErrorCode::NotFound,
+            "{kind}: an id of another Task is not found"
+        );
+        assert_eq!(missing.message, format!("{kind} not found"));
+        assert_eq!(
+            load("task-2", &media_id).unwrap_err().code,
+            ProtocolErrorCode::NotFound,
+            "{kind}: a Prepared Task leased to another client is not readable"
+        );
+        assert_eq!(
+            load("task-1", "../task-2/images/x").unwrap_err().code,
+            ProtocolErrorCode::NotFound,
+            "{kind}"
+        );
+    }
 }

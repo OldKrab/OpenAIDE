@@ -99,6 +99,10 @@ pub(in crate::tasks::product_api) fn protocol_error_from_attachment_runtime(
         AttachmentRuntimeError::UnsupportedImage => {
             validation_error("message.images", "Images must be PNG, JPEG, GIF, or WebP")
         }
+        AttachmentRuntimeError::UnsupportedAudio => validation_error(
+            "attachments",
+            "Voice messages must be WebM, Ogg, MP4, WAV, or MP3 audio",
+        ),
         AttachmentRuntimeError::TooLarge => {
             validation_error("message.images", "Image data is too large")
         }

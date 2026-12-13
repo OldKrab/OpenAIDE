@@ -1,4 +1,5 @@
 //! Composer Images that arrive through the upload route instead of inline in `task/send`.
+//! Voice messages (`uploaded_audio`) share the file owner and the read at Send.
 //!
 //! The upload streams the bytes into the App Server's private upload area; this module owns
 //! that file from registration until its handle is released, consumed by Send, or expires.
@@ -19,29 +20,40 @@ use super::AttachmentRuntimeError;
 /// Header bytes enough for every supported format's signature.
 const SIGNATURE_BYTES: usize = 64;
 
-/// The upload file behind one Image handle; dropping the last owner deletes it.
+/// The upload file behind one Image or voice message handle; dropping the last owner deletes it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct UploadedImageFile {
+pub(crate) struct UploadedMediaFile {
     path: PathBuf,
+    /// The attachment kind Send produces from it: `image` or `audio`.
+    kind: &'static str,
 }
 
-impl Drop for UploadedImageFile {
+impl UploadedMediaFile {
+    pub(super) fn new(path: PathBuf, kind: &'static str) -> Self {
+        Self { path, kind }
+    }
+}
+
+impl Drop for UploadedMediaFile {
     fn drop(&mut self) {
         match std::fs::remove_file(&self.path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => crate::logging::warn(
-                "attachment_uploaded_image_cleanup_failed",
-                serde_json::json!({ "error_kind": format!("{:?}", error.kind()) }),
+                "attachment_uploaded_media_cleanup_failed",
+                serde_json::json!({
+                    "kind": self.kind,
+                    "error_kind": format!("{:?}", error.kind()),
+                }),
             ),
         }
     }
 }
 
-/// An uploaded file accepted as an Image: its owner, media type, and byte size.
+/// An uploaded file accepted as an Image or voice message: its owner, media type, and size.
 #[derive(Debug)]
-pub(crate) struct AcceptedUploadedImage {
-    pub(crate) file: Arc<UploadedImageFile>,
+pub(crate) struct AcceptedUploadedMedia {
+    pub(crate) file: Arc<UploadedMediaFile>,
     pub(crate) mime_type: &'static str,
     pub(crate) size_bytes: u64,
 }
@@ -52,7 +64,7 @@ pub(crate) struct AcceptedUploadedImage {
 /// On rejection the caller still owns the file and removes it with the failed upload.
 pub(crate) fn accept_uploaded_image(
     path: impl Into<PathBuf>,
-) -> Result<AcceptedUploadedImage, AttachmentRuntimeError> {
+) -> Result<AcceptedUploadedMedia, AttachmentRuntimeError> {
     let path = path.into();
     let size_bytes = std::fs::metadata(&path)
         .map_err(|error| AttachmentRuntimeError::ReadFailed(error.to_string()))?
@@ -61,14 +73,15 @@ pub(crate) fn accept_uploaded_image(
         return Err(AttachmentRuntimeError::InvalidImage);
     }
     let mime_type = image_mime_type(&path)?;
-    Ok(AcceptedUploadedImage {
-        file: Arc::new(UploadedImageFile { path }),
+    Ok(AcceptedUploadedMedia {
+        file: Arc::new(UploadedMediaFile::new(path, "image")),
         mime_type,
         size_bytes,
     })
 }
 
-fn image_mime_type(path: &Path) -> Result<&'static str, AttachmentRuntimeError> {
+/// The first bytes of an upload, enough for every supported Image and audio signature.
+pub(super) fn read_signature(path: &Path) -> Result<Vec<u8>, AttachmentRuntimeError> {
     let mut signature = Vec::with_capacity(SIGNATURE_BYTES);
     std::fs::File::open(path)
         .and_then(|file| {
@@ -76,6 +89,11 @@ fn image_mime_type(path: &Path) -> Result<&'static str, AttachmentRuntimeError> 
                 .read_to_end(&mut signature)
         })
         .map_err(|error| AttachmentRuntimeError::ReadFailed(error.to_string()))?;
+    Ok(signature)
+}
+
+fn image_mime_type(path: &Path) -> Result<&'static str, AttachmentRuntimeError> {
+    let signature = read_signature(path)?;
     match image::guess_format(&signature) {
         Ok(image::ImageFormat::Png) => Ok("image/png"),
         Ok(image::ImageFormat::Jpeg) => Ok("image/jpeg"),
@@ -85,14 +103,14 @@ fn image_mime_type(path: &Path) -> Result<&'static str, AttachmentRuntimeError> 
     }
 }
 
-impl UploadedImageFile {
-    /// Reads the bytes into the inline image attachment Send stores and delivers.
+impl UploadedMediaFile {
+    /// Reads the bytes into the inline image or audio attachment Send stores and delivers.
     ///
     /// A file that vanished (for example, OS temp cleanup) reports an unknown handle, so the
-    /// client receives the recoverable handle error and uploads the Image again.
+    /// client receives the recoverable handle error and uploads the file again.
     // TODO: Stream the file into the Task's `images` directory and the Agent prompt instead of
     // holding base64 in memory; that needs Chat storage and ACP delivery to accept a file-backed
-    // image, which today take the inline attachment shared with pasted and queued Images.
+    // attachment, which today take the inline attachment shared with pasted and queued media.
     pub(crate) fn read_attachment(
         &self,
         label: &str,
@@ -110,7 +128,7 @@ impl UploadedImageFile {
             return Err(AttachmentRuntimeError::UnknownHandle);
         }
         Ok(Attachment {
-            kind: "image".to_string(),
+            kind: self.kind.to_string(),
             label: label.to_string(),
             path: None,
             payload: Some(serde_json::json!({

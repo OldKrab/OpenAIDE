@@ -1575,6 +1575,7 @@ pub(in crate::storage::task_journal) fn task_projection(task_id: &str) -> TaskPr
             last_turn_usage: None,
             model_id: None,
             supports_image_input: false,
+            supports_audio_input: false,
             preparation: TaskPreparationRecord::Ready,
         },
         messages: Vec::new(),

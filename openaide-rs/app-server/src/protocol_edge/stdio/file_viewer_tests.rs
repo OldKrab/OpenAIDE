@@ -74,6 +74,7 @@ pub(super) fn task_record(task_id: &str, workspace_root: String) -> TaskRecord {
         last_turn_usage: None,
         model_id: None,
         supports_image_input: false,
+        supports_audio_input: false,
         preparation: TaskPreparationRecord::Ready,
     }
 }

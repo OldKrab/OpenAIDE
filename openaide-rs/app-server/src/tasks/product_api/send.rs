@@ -123,13 +123,14 @@ impl TaskProductApi {
             return Err(validation_error("message.text", "Message text is required"));
         }
         if attachments.contains_images() && !existing_task.supports_image_input {
-            return Err(ProtocolError {
-                code:
-                    openaide_app_server_protocol::errors::ProtocolErrorCode::CapabilityUnavailable,
-                message: "The selected Agent does not accept Images".to_string(),
-                recoverable: true,
-                target: None,
-            });
+            return Err(capability_unavailable(
+                "The selected Agent does not accept Images",
+            ));
+        }
+        if attachments.contains_audio() && !existing_task.accepts_audio_input() {
+            return Err(capability_unavailable(
+                "The selected model can't hear voice messages. Switch the model or remove them.",
+            ));
         }
         self.agent_registry
             .require(&existing_task.agent_id)
@@ -530,5 +531,14 @@ fn durable_send_commit_options() -> super::TaskCommitOptions {
     super::TaskCommitOptions {
         refresh_message_history: true,
         response_snapshot_tail_limit: None,
+    }
+}
+
+fn capability_unavailable(message: &str) -> ProtocolError {
+    ProtocolError {
+        code: openaide_app_server_protocol::errors::ProtocolErrorCode::CapabilityUnavailable,
+        message: message.to_string(),
+        recoverable: true,
+        target: None,
     }
 }

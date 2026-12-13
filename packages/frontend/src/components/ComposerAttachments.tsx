@@ -25,7 +25,7 @@ export type ComposerFileUpload = {
 
 export function ComposerAttachments({
   agentLabel,
-  attachments,
+  attachments: draftAttachments,
   disabled,
   imageAttachmentsAllowed,
   onMoveAttachment,
@@ -43,6 +43,12 @@ export function ComposerAttachments({
   onRevealAttachment?: (attachmentId: string) => Promise<void> | void;
   uploads?: ComposerFileUpload[];
 }) {
+  // Voice messages have their own tiles (ComposerVoiceTiles); a move names the draft position.
+  const attachments = draftAttachments.filter((attachment) => attachment.kind !== "audio");
+  const moveAttachment = onMoveAttachment && ((attachmentId: string, targetIndex: number) => {
+    const target = attachments[targetIndex];
+    onMoveAttachment(attachmentId, target ? draftAttachments.indexOf(target) : targetIndex);
+  });
   const [openImage, setOpenImage] = useState<AttachmentImagePreviewSource | undefined>();
   const [revealFeedback, setRevealFeedback] = useState<Record<string, "pending" | "requested" | "failed">>({});
   const revealFeedbackTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -53,7 +59,7 @@ export function ComposerAttachments({
   const reorder = useAttachmentReorder({
     enabled: !disabled,
     items: attachments.map((attachment) => ({ id: attachment.local_id, label: attachment.label })),
-    onMove: onMoveAttachment,
+    onMove: moveAttachment,
   });
   const reveal = async (attachment: ComposerAttachment) => {
     if (!onRevealAttachment) return;

@@ -165,6 +165,16 @@ pub trait TaskSnapshotSource: Send + Sync {
         Err(chat_image::not_found())
     }
 
+    /// Reads one stored voice message of a Task the client may access (ADR-0090).
+    fn chat_audio_for_client(
+        &self,
+        _client_instance_id: &ClientInstanceId,
+        _task_id: &TaskId,
+        _audio_id: &str,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        Err(chat_image::audio_not_found())
+    }
+
     /// Resolves the Task Workspace for a File Viewer open without exposing a client path authority.
     fn workspace_root_for_client(
         &self,
@@ -370,6 +380,17 @@ impl TaskSnapshotSource for TaskSnapshotStore {
         image_id: &str,
     ) -> Result<Vec<u8>, ProtocolError> {
         chat_image::load(&self.store, client_instance_id, task_id, image_id)
+            .and_then(|bytes| bytes.ok_or_else(chat_image::not_found))
+    }
+
+    fn chat_audio_for_client(
+        &self,
+        client_instance_id: &ClientInstanceId,
+        task_id: &TaskId,
+        audio_id: &str,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        chat_image::load(&self.store, client_instance_id, task_id, audio_id)
+            .and_then(|bytes| bytes.ok_or_else(chat_image::audio_not_found))
     }
 
     fn workspace_root_for_client(
@@ -492,6 +513,10 @@ pub(crate) fn project_stored_task_snapshot_with_history_sync(
         input_capabilities: Some(
             openaide_app_server_protocol::snapshot::TaskInputCapabilities {
                 image: snapshot.supports_image_input,
+                audio: crate::protocol::model::task_accepts_audio_input(
+                    snapshot.supports_audio_input,
+                    snapshot.config_options_catalog.as_ref(),
+                ),
             },
         ),
         context_usage: snapshot.context_usage.map(|usage| {

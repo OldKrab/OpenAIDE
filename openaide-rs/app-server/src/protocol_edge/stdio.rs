@@ -25,6 +25,8 @@ mod factory;
 #[cfg(test)]
 mod file_viewer_tests;
 #[cfg(test)]
+mod task_audio_tests;
+#[cfg(test)]
 mod task_image_tests;
 #[cfg(test)]
 mod tests;

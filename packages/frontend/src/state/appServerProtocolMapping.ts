@@ -328,6 +328,7 @@ function mapProtocolTaskSnapshotWithCache(
       },
       input_capabilities: {
         image: snapshot.inputCapabilities?.image ?? false,
+        audio: snapshot.inputCapabilities?.audio ?? false,
       },
       context_usage: snapshot.contextUsage ? {
         used_tokens: snapshot.contextUsage.usedTokens,

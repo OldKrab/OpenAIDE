@@ -17,6 +17,7 @@ import { AccountLimitsDetails, AccountLimitsIndicator, LimitsGlance, limitsAlert
 import { PopupPanel } from "./Popup";
 import { RollingDigits } from "./RollingDigits";
 import { usePhone } from "./usePhone";
+import { selectedModelLabel } from "../state/configOptionState";
 
 type UsageTone = "normal" | "high" | "critical";
 const ContextUsageControl = createContext<ReactNode>(null);
@@ -324,9 +325,3 @@ function formatCost(amount: string, currency: string) {
   }
 }
 
-function selectedModelLabel(configOptions?: ConfigOptionsCatalog) {
-  const model = configOptions?.options.find((option) => option.category === "model");
-  if (!model || model.current_value.type !== "id") return undefined;
-  return model.values.find((value) => value.id === model.current_value.value)?.label
-    ?? model.current_value.value;
-}

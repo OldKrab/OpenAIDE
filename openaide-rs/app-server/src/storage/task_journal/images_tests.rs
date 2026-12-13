@@ -153,6 +153,94 @@ fn a_sent_image_is_stored_before_its_frame_and_the_frame_holds_a_reference() {
 }
 
 #[test]
+fn a_sent_voice_message_is_stored_before_its_frame_and_the_frame_holds_a_reference() {
+    use base64::Engine;
+
+    let root = TempDir::new().unwrap();
+    let task_id = "task_sent_voice";
+    let (store, _commits) = TaskJournalStore::open(root.path().to_path_buf()).unwrap();
+    let mut projection = super::super::store::tests::task_projection(task_id);
+    store
+        .submit(TaskWrite::barrier_create(projection.clone()))
+        .unwrap()
+        .wait()
+        .unwrap();
+    let recording = b"\x1a\x45\xdf\xa3 opus voice";
+    let encoded = base64::engine::general_purpose::STANDARD.encode(recording);
+    projection.message_meta.message_count += 1;
+    let message = crate::storage::records::StoredMessage {
+        sequence: projection.message_meta.message_count,
+        chat: crate::protocol::model::ChatMessage {
+            cursor: "1".to_string(),
+            message_id: "user-voice".to_string(),
+            identity: "user:voice".to_string(),
+            message_type: "user".to_string(),
+            message: NormalizedMessage::User {
+                id: "user:voice".to_string(),
+                text: String::new(),
+                created_at: "2026-12-13T00:00:00Z".to_string(),
+                attachments: vec![crate::protocol::model::Attachment {
+                    kind: "audio".to_string(),
+                    label: "Voice message".to_string(),
+                    path: None,
+                    payload: Some(serde_json::json!({
+                        "data": encoded,
+                        "mimeType": "audio/webm",
+                        "sizeBytes": recording.len(),
+                    })),
+                }],
+            },
+            timing: Default::default(),
+        },
+    };
+    // The operation Send's mutation emits for the accepted User message.
+    store
+        .submit(TaskWrite::barrier_operations_with_artifacts(
+            task_id.to_string(),
+            vec![
+                super::super::model::TaskOperation::AppendMessage {
+                    message: Box::new(message),
+                },
+                super::super::model::TaskOperation::ReplaceMessageMeta {
+                    message_meta: Box::new(projection.message_meta.clone()),
+                },
+            ],
+            Vec::new(),
+            Vec::new(),
+        ))
+        .unwrap()
+        .wait()
+        .unwrap();
+    let loaded = store.load(task_id).unwrap();
+    store.shutdown().unwrap();
+
+    let task_dir = root.path().join("task-store-v1/tasks").join(task_id);
+    let mut journal = Vec::new();
+    for entry in std::fs::read_dir(&task_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            journal.extend(std::fs::read(path).unwrap());
+        }
+    }
+    assert!(
+        !String::from_utf8_lossy(&journal).contains(&encoded),
+        "no Task file carries the recording's bytes"
+    );
+    let NormalizedMessage::User { attachments, .. } = &loaded.messages[0].chat.message else {
+        panic!("expected the voice message");
+    };
+    let audio_id = chat_images::attachment_audio_id(&attachments[0]).unwrap();
+    assert_eq!(
+        chat_images::read(&task_dir, &audio_id).unwrap().unwrap(),
+        recording
+    );
+    assert_eq!(
+        attachments[0].payload.as_ref().unwrap()["mimeType"],
+        "audio/webm"
+    );
+}
+
+#[test]
 fn stored_references_gain_their_image_size_when_the_task_opens() {
     let root = TempDir::new().unwrap();
     let task_id = "task_image_sizes";

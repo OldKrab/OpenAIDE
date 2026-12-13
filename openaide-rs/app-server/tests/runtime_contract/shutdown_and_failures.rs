@@ -199,6 +199,7 @@ fn runtime_startup_recovers_stale_active_turn_and_session_binding() {
             last_turn_usage: None,
             model_id: None,
             supports_image_input: false,
+            supports_audio_input: false,
             preparation: TaskPreparationRecord::Ready,
         })
         .unwrap();

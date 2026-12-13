@@ -111,6 +111,47 @@ fn image_payload_requires_and_uses_image_prompt_capability() {
 }
 
 #[test]
+fn voice_message_requires_and_uses_audio_prompt_capability() {
+    let voice_message = || Attachment {
+        kind: "audio".to_string(),
+        label: "Voice message".to_string(),
+        path: None,
+        payload: Some(json!({"data": "dm9pY2U=", "mimeType": "audio/webm", "sizeBytes": 5})),
+    };
+
+    let refused = validate_prompt_attachments(
+        &[voice_message()],
+        PromptContentPolicy::new(PromptContentCapabilities {
+            image: true,
+            ..PromptContentCapabilities::default()
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("audio prompt capability"),
+        "{refused}"
+    );
+
+    let blocks = build_prompt_content_with_policy(
+        String::new(),
+        vec![voice_message()],
+        PromptContentPolicy::new(PromptContentCapabilities {
+            audio: true,
+            ..PromptContentCapabilities::default()
+        }),
+    )
+    .unwrap();
+    assert_eq!(blocks.len(), 1);
+    match &blocks[0] {
+        ContentBlock::Audio(audio) => {
+            assert_eq!(audio.data, "dm9pY2U=");
+            assert_eq!(audio.mime_type, "audio/webm");
+        }
+        other => panic!("expected audio block, got {other:?}"),
+    }
+}
+
+#[test]
 fn attachment_only_image_omits_an_empty_text_block() {
     let blocks = build_prompt_content_with_policy(
         String::new(),

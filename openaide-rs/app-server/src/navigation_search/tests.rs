@@ -137,6 +137,7 @@ fn task_record(task_id: &str, title: &str, activity: &str) -> TaskRecord {
         last_turn_usage: None,
         model_id: None,
         supports_image_input: false,
+        supports_audio_input: false,
         preparation: crate::storage::records::TaskPreparationRecord::Ready,
     }
 }

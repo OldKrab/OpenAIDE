@@ -82,6 +82,7 @@ impl TaskTurnLifecycle {
                 last_turn_usage: None,
                 model_id: params.model_id.or(session.model_id.clone()),
                 supports_image_input: session.prompt_capabilities.image,
+                supports_audio_input: session.prompt_capabilities.audio,
                 preparation: TaskPreparationRecord::Ready,
             };
             let result = self.mutations.create_task(

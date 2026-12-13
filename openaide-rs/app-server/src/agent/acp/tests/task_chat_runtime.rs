@@ -447,6 +447,48 @@ fn acp_usage_is_published_in_the_authoritative_task_snapshot() {
 }
 
 #[test]
+fn agent_media_prompt_capabilities_reach_the_task_snapshot() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let Some((api, store, workspace_root)) = task_chat_fixture(&temp, "media_input") else {
+        return;
+    };
+    let created = api
+        .create_for_test(TaskAcquireParams {
+            project_id: project_id_for_workspace(&workspace_root),
+            agent_id: AgentId::from("codex"),
+            workspace_root: None,
+        })
+        .expect("create task");
+    let task_id = created.task.task_id;
+    wait_until(|| {
+        matches!(
+            store
+                .read_task(task_id.as_str())
+                .map(|task| task.preparation),
+            Ok(TaskPreparationRecord::Ready)
+        )
+    });
+
+    let snapshot = api
+        .open_for_test(openaide_app_server_protocol::task::TaskOpenParams {
+            task_id: task_id.clone(),
+        })
+        .expect("open prepared task");
+    let snapshot = serde_json::to_value(snapshot).expect("serialize task snapshot");
+    assert_eq!(
+        snapshot.get("inputCapabilities"),
+        Some(&serde_json::json!({"image": true, "audio": true})),
+        "the Agent's image and audio prompt capabilities reach clients"
+    );
+    let stored = store.read_task(task_id.as_str()).expect("read task");
+    assert!(
+        stored.supports_image_input && stored.supports_audio_input,
+        "both capabilities are stored with the Task"
+    );
+    api.shutdown().expect("shutdown task runtime");
+}
+
+#[test]
 fn incomplete_acp_plan_is_published_in_the_authoritative_task_snapshot() {
     let temp = tempfile::TempDir::new().expect("temp dir");
     let Some((api, store, workspace_root)) = task_chat_fixture(&temp, "incomplete_plan") else {
@@ -1723,12 +1765,15 @@ for line in sys.stdin:
         continue
     method = message.get("method")
     if method == "initialize":
+        capabilities = {
+            "loadSession": True,
+            "sessionCapabilities": {"close": {}, "list": {}},
+        }
+        if mode == "media_input":
+            capabilities["promptCapabilities"] = {"image": True, "audio": True}
         respond(message, {
             "protocolVersion": 1,
-            "agentCapabilities": {
-                "loadSession": True,
-                "sessionCapabilities": {"close": {}, "list": {}},
-            },
+            "agentCapabilities": capabilities,
             "authMethods": [],
         })
     elif method == "session/new":

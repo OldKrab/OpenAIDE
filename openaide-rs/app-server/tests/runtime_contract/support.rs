@@ -679,6 +679,7 @@ fn model_catalog(current_model: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
                 ConfigOptionValue {
                     id: "gpt-5.5".to_string(),
@@ -686,6 +687,7 @@ fn model_catalog(current_model: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
             ],
         }],
@@ -710,6 +712,7 @@ fn mode_only_catalog(current_mode: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
                 ConfigOptionValue {
                     id: "code".to_string(),
@@ -717,6 +720,7 @@ fn mode_only_catalog(current_mode: &str) -> ConfigOptionsCatalog {
                     description: None,
                     group_id: None,
                     group_label: None,
+                    input_modalities: None,
                 },
             ],
         }],

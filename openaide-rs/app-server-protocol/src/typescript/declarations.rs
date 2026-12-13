@@ -167,23 +167,24 @@ use crate::task::{
     TaskAdoptNativeSessionResult, TaskArchiveOlderCutoff, TaskArchiveOlderParams,
     TaskArchiveOlderProtectedNativeSession, TaskArchiveOlderProtectedReason,
     TaskArchiveOlderProtectedTask, TaskArchiveOlderResult, TaskArchiveParams, TaskArchiveResult,
-    TaskAttentionWaitParams, TaskAttentionWaitResult, TaskCancelParams, TaskCancelResult,
-    TaskChatPageParams, TaskChatPageResult, TaskClosePlanParams, TaskClosePlanResult,
-    TaskImageParams, TaskImageResult, TaskImageVariant, TaskLifecycleChanged, TaskListLifecycle,
-    TaskListParams, TaskListResult, TaskMarkReadParams, TaskMarkReadResult,
-    TaskNavigationRefreshParams, TaskNavigationRefreshResult, TaskNavigationSearchHit,
-    TaskNavigationSearchParams, TaskNavigationSearchResult, TaskNavigationSection, TaskOpenParams,
-    TaskOpenResult, TaskQueueAppendParams, TaskQueueAppendResult, TaskQueueMoveParams,
-    TaskQueueMoveResult, TaskQueueRemoveParams, TaskQueueRemoveResult, TaskQueueSendSelection,
-    TaskQueueTakeParams, TaskQueueTakeResult, TaskReleaseParams, TaskReleaseResult,
-    TaskReloadNativeSessionParams, TaskReloadNativeSessionResult, TaskRestoreParams,
-    TaskRestoreResult, TaskSearchFilesParams, TaskSearchFilesResult, TaskSendParams,
-    TaskSendResult, TaskSetConfigOptionParams, TaskSetConfigOptionResult,
-    TaskSetPermissionPolicyParams, TaskSetPermissionPolicyResult, TaskSetPinnedParams,
-    TaskSetPinnedResult, TaskSetTitleParams, TaskSetTitleResult, TaskStopBackgroundCommandParams,
-    TaskStopBackgroundCommandResult, TaskStopSubagentParams, TaskStopSubagentResult,
-    TaskTitleSelection, TaskToolImagePreviewParams, TaskToolImagePreviewResult,
-    TerminalOutputSnapshot, ToolDetailSnapshot, ToolImagePreview, WorkspaceFileSearchState,
+    TaskAttentionWaitParams, TaskAttentionWaitResult, TaskAudioParams, TaskAudioResult,
+    TaskCancelParams, TaskCancelResult, TaskChatPageParams, TaskChatPageResult,
+    TaskClosePlanParams, TaskClosePlanResult, TaskImageParams, TaskImageResult, TaskImageVariant,
+    TaskLifecycleChanged, TaskListLifecycle, TaskListParams, TaskListResult, TaskMarkReadParams,
+    TaskMarkReadResult, TaskNavigationRefreshParams, TaskNavigationRefreshResult,
+    TaskNavigationSearchHit, TaskNavigationSearchParams, TaskNavigationSearchResult,
+    TaskNavigationSection, TaskOpenParams, TaskOpenResult, TaskQueueAppendParams,
+    TaskQueueAppendResult, TaskQueueMoveParams, TaskQueueMoveResult, TaskQueueRemoveParams,
+    TaskQueueRemoveResult, TaskQueueSendSelection, TaskQueueTakeParams, TaskQueueTakeResult,
+    TaskReleaseParams, TaskReleaseResult, TaskReloadNativeSessionParams,
+    TaskReloadNativeSessionResult, TaskRestoreParams, TaskRestoreResult, TaskSearchFilesParams,
+    TaskSearchFilesResult, TaskSendParams, TaskSendResult, TaskSetConfigOptionParams,
+    TaskSetConfigOptionResult, TaskSetPermissionPolicyParams, TaskSetPermissionPolicyResult,
+    TaskSetPinnedParams, TaskSetPinnedResult, TaskSetTitleParams, TaskSetTitleResult,
+    TaskStopBackgroundCommandParams, TaskStopBackgroundCommandResult, TaskStopSubagentParams,
+    TaskStopSubagentResult, TaskTitleSelection, TaskToolImagePreviewParams,
+    TaskToolImagePreviewResult, TerminalOutputSnapshot, ToolDetailSnapshot, ToolImagePreview,
+    WorkspaceFileSearchState,
 };
 use crate::terminals::{
     TerminalAttach, TerminalCollectionSnapshot, TerminalStatus, TerminalSummary, TerminalTarget,
@@ -582,6 +583,8 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<TaskClosePlanResult>(output, config);
     push_decl::<TaskToolImagePreviewParams>(output, config);
     push_decl::<TaskToolImagePreviewResult>(output, config);
+    push_decl::<TaskAudioParams>(output, config);
+    push_decl::<TaskAudioResult>(output, config);
     push_decl::<TaskImageParams>(output, config);
     push_decl::<TaskImageResult>(output, config);
     push_decl::<TaskImageVariant>(output, config);

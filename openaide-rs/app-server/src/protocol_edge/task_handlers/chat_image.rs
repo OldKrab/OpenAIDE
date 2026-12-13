@@ -90,12 +90,18 @@ impl RpcGateway {
             serde_json::from_value(params).map_err(responses::invalid_params)?;
         let started_at = Instant::now();
         let variant = params.variant.unwrap_or(TaskImageVariant::Original);
+        // The id is client input: only a well-formed media id is logged as itself.
+        let logged_id = if crate::storage::chat_images::is_image_id(&params.image_id) {
+            params.image_id.clone()
+        } else {
+            "malformed".to_string()
+        };
         crate::logging::info(
             "task_image_started",
             serde_json::json!({
                 "operation": "task/image",
                 "task_id": params.task_id,
-                "image_id": params.image_id,
+                "image_id": logged_id,
                 "variant": variant,
                 "attempt": 1,
             }),
@@ -126,7 +132,7 @@ impl RpcGateway {
                     serde_json::json!({
                         "operation": "task/image",
                         "task_id": params.task_id,
-                        "image_id": params.image_id,
+                        "image_id": logged_id,
                         "variant": variant,
                         "outcome": "failed",
                         "duration_ms": started_at.elapsed().as_millis(),

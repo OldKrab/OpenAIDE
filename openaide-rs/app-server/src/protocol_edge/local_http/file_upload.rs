@@ -225,12 +225,15 @@ pub(crate) enum UploadKind {
     File,
     /// A Composer Image the Agent receives as image content.
     Image,
+    /// A voice message the Agent receives as audio content (ADR-0090).
+    Audio,
 }
 
 impl UploadKind {
     pub(crate) fn from_header(value: Option<&str>) -> Self {
         match value {
             Some("image") => Self::Image,
+            Some("audio") => Self::Audio,
             _ => Self::File,
         }
     }
@@ -239,6 +242,7 @@ impl UploadKind {
         match self {
             Self::File => "file",
             Self::Image => "image",
+            Self::Audio => "audio",
         }
     }
 }
