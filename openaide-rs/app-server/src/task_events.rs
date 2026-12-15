@@ -144,6 +144,18 @@ impl TaskUpdateNotifier {
         }
     }
 
+    /// Capture the destination once, before the new attention event is persisted and published.
+    pub(crate) fn notification_client(&self, task_id: &str, event_id: &str) -> Option<String> {
+        match &self.sink {
+            Sink::Dispatcher(dispatcher) => dispatcher.notification_client(
+                &TaskId::from(task_id),
+                event_id,
+                crate::client_lifecycle::AppServerTime::now(),
+            ),
+            _ => None,
+        }
+    }
+
     pub(crate) fn task_changed(&self, task_id: &str, revision: u64, change: CommittedTaskChange) {
         self.publish(TaskUpdate {
             task_id: task_id.to_string(),

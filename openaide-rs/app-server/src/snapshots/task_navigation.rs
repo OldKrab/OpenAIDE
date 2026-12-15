@@ -155,6 +155,7 @@ pub(crate) fn project_task_lifecycle(
 
 fn project_attention(attention: StoredTaskAttentionEvent) -> TaskAttentionEvent {
     TaskAttentionEvent {
+        notification_client_id: attention.notification_client_id,
         event_id: attention.event_id,
         reason: match attention.reason {
             StoredTaskAttentionReason::Finished => TaskAttentionReason::Finished,

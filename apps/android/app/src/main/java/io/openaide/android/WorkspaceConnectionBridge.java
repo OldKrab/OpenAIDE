@@ -83,6 +83,7 @@ final class WorkspaceConnectionBridge {
         }, new Handler(Looper.getMainLooper()));
         browser.postWebMessage(new WebMessage("openaide:connection-controls:1", new WebMessagePort[]{channel[1]}),
             Uri.parse(profile.endpoint.substring(0, profile.endpoint.length() - 1)));
+        send("notificationClient", "id", AttentionNotifications.CLIENT_ID);
         if (settingsRoute()) controller.resume();
         else controller.refresh();
         // Every workspace page gets the update state, so navigation can mark an available update.

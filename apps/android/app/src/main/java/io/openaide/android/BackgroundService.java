@@ -250,6 +250,7 @@ public final class BackgroundService extends Service {
         }
         if (decision.baseline > 0) diagnostics.record("task_attention_notification", "suppressed", decision.baseline, 0, Map.of("cause", "baseline", "source", source.wire));
         if (decision.inSight > 0) diagnostics.record("task_attention_notification", "suppressed", decision.inSight, 0, Map.of("cause", "in_sight", "source", source.wire));
+        if (decision.otherClient > 0) diagnostics.record("task_attention_notification", "suppressed", decision.otherClient, 0, Map.of("cause", "other_client", "source", source.wire));
         if (!stale.isEmpty()) diagnostics.record("task_attention_notification", "withdrawn", stale.size(), 0, Map.of("source", source.wire));
     }
 

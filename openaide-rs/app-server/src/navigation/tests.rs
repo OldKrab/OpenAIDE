@@ -210,6 +210,7 @@ fn live_rows_outside_the_limit_stay_and_do_not_use_history_slots() {
     rows[0].status = TaskStatus::Waiting;
     rows[1].unread = true;
     rows[2].attention = Some(TaskAttentionEvent {
+        notification_client_id: None,
         event_id: "e".to_string(),
         reason: TaskAttentionReason::Finished,
         occurred_at: "3".to_string(),
@@ -575,6 +576,7 @@ fn a_task_attention_event_keeps_a_row_in_the_window_whatever_the_limit() {
     let mut h = harness();
     let mut waiting = task("old", 1);
     waiting.attention = Some(TaskAttentionEvent {
+        notification_client_id: None,
         event_id: "attention-1".to_string(),
         reason: TaskAttentionReason::NeedsPermission,
         occurred_at: "1".to_string(),

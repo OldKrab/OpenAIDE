@@ -5,6 +5,7 @@ import {
   CLIENT_CAPABILITIES_CHANGED,
   CLIENT_DETACH,
   CLIENT_INITIALIZE,
+  CLIENT_USER_ACTIVITY,
   SHELL_RESOLVE_FILE_REVEAL,
   TASK_OPEN,
   type ReliableHttpFetch,
@@ -80,6 +81,20 @@ describe("AppServerHostClient", () => {
     });
     expect(fetch.mock.calls[0]?.[1].headers["X-OpenAIDE-Connection-Id"])
       .toBe("vscode-connection-host-client-1");
+  });
+
+  it("forwards only the activity signal from an attached view to the existing host session", async () => {
+    const sent = deferred<RpcMessage>();
+    const fetch = reliableFetch((message) => {
+      if ("method" in message && message.method === CLIENT_USER_ACTIVITY) sent.resolve(message);
+      return "id" in message ? [response("rpc-1", { result: initializeResult() })] : [];
+    });
+    vi.stubGlobal("fetch", fetch);
+    client = new AppServerHostClient(providerReturningConnection());
+    client.attachView("view", vi.fn());
+    await client.handleViewMessage("view", { type: "appServer.session.initialize", requestId: "first" });
+    await client.handleViewMessage("view", { type: "appServer.session.userActivity", extra: "ignored" });
+    expect(await sent.promise).toEqual({ jsonrpc: "2.0", method: CLIENT_USER_ACTIVITY, params: { notificationClientId: "host-client-1" } });
   });
 
   it("hands a later-attaching view the initial state with every sync change applied", async () => {

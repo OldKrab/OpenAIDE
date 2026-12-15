@@ -363,6 +363,25 @@ describe("host bridge", () => {
     }));
   });
 
+  it.each([
+    ["Desktop browser", false, true],
+    ["Mobile browser", true, true],
+    ["Mozilla/5.0 OpenAIDE-Android/1", false, false],
+  ] as const)("reports browser activity regardless of pointer type and waits for the native Android destination (%s)", async (userAgent, touch, expected) => {
+    vi.stubGlobal("document", { body: { dataset: { shell: "web" } } });
+    vi.stubGlobal("window", {
+      ...webPage("/"),
+      navigator: { userAgent },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      matchMedia: (query: string) => ({ matches: touch && query.includes("pointer: coarse"), addEventListener: vi.fn() }),
+    });
+    const { createBrowserShell } = await import("../../../../apps/browser/frontend/browserShell");
+    const notify = vi.fn();
+    createBrowserShell().reportUserActivity?.({ notify });
+    expect(notify).toHaveBeenCalledTimes(expected ? 1 : 0);
+  });
+
   it("creates a tokenless WebProxy BackendConnection from bootstrap endpoint info", async () => {
     const fetch = reliableFetch();
     vi.stubGlobal("fetch", fetch);

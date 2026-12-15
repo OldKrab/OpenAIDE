@@ -33,6 +33,20 @@ describe("Desktop Task notifications", () => {
     expect(host.sent).toHaveLength(0);
   });
 
+  it("skips an approval routed to another client and still presents a later unrouted request", async () => {
+    const host = fakeHost();
+    const manager = createDesktopTaskNotifications(host);
+    await settled();
+    manager.reconcile("root-1", []);
+    const elsewhere = task("elsewhere");
+    elsewhere.attention!.reason = "needsPermission";
+    elsewhere.attention!.notification_client_id = "another-client";
+    manager.reconcile("root-1", [elsewhere]);
+    expect(host.sent).toHaveLength(0);
+    manager.reconcile("root-1", [task("after-idle")]);
+    expect(host.sent).toHaveLength(1);
+  });
+
   it("shows an unattended Task Attention Event natively and routes its click to the Task", async () => {
     const host = fakeHost();
     const manager = createDesktopTaskNotifications(host);

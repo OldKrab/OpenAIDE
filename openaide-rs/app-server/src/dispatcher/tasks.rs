@@ -85,14 +85,32 @@ impl Dispatcher {
     /// order they were true.
     pub(crate) fn task_requests(&self, task_id: &TaskId, requests: Vec<PendingRequestSnapshot>) {
         let mut state = self.state();
-        let published = state.requests.get(task_id).map(Vec::as_slice);
+        let published = state
+            .requests
+            .get(task_id)
+            .map(|pending| pending.snapshots.as_slice());
         if published.unwrap_or_default() == requests {
             return;
         }
         let was_visible = published.is_some();
         let visible = !requests.is_empty();
         if visible {
-            state.requests.insert(task_id.clone(), requests.clone());
+            let destination = state.active_client(crate::client_lifecycle::AppServerTime::now());
+            let pending = state.requests.entry(task_id.clone()).or_default();
+            pending.snapshots = requests.clone();
+            pending.destinations = requests
+                .iter()
+                .map(|request| {
+                    let id = crate::tasks::attention::request_attention_event_id(
+                        request.request_id.as_str(),
+                    );
+                    let recipient = pending
+                        .destinations
+                        .remove(&id)
+                        .unwrap_or_else(|| destination.clone());
+                    (id, recipient)
+                })
+                .collect();
         } else {
             state.requests.remove(task_id);
         }

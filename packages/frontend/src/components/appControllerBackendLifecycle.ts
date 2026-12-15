@@ -13,6 +13,8 @@ import { refreshAgentSettingsThroughBackend } from "../intents/agentSettingsInte
 import { refreshSettingsProjectionsThroughBackend } from "../intents/settingsProjectionIntents";
 import { startAppServerServerRequestBridge } from "../services/appServerServerRequests";
 import { startGlobalSyncSubscription } from "../services/appServerGlobalSync";
+import { currentFrontendShell } from "../services/frontendShell";
+import { observeClientActivity } from "../services/clientActivity";
 import { startSecretKeyDeclaration } from "../services/secretKeyDeclaration";
 import {
   mappingContextFromClientSnapshot,
@@ -205,6 +207,14 @@ export function useAppControllerBackendLifecycle({
       setBackendConnectionState({ status: "ready" });
     }
   };
+
+  useEffect(() => {
+    const report = currentFrontendShell()?.reportUserActivity;
+    if (!backendSessionReady || !backendConnection || !report) return;
+    return observeClientActivity(() => report(backendConnection), () => {
+      sendWebviewTelemetry(postHostMessage, "client_activity_report_failed", { error_kind: "transport_unavailable" });
+    });
+  }, [backendConnection, backendSessionReady]);
 
   useEffect(() => {
     if (initialBootstrap.surface === "invalid") return;

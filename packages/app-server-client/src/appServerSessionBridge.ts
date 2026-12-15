@@ -34,6 +34,7 @@ export type AppServerSessionViewMessage =
   | { type: "appServer.session.registerRequestHandler"; method: ServerRequestMethod }
   | { type: "appServer.session.unregisterRequestHandler"; method: ServerRequestMethod }
   | { type: "appServer.session.serverResponse"; requestId: string; result?: unknown; error?: SerializedBridgeError }
+  | { type: "appServer.session.userActivity" }
   | { type: "appServer.session.detach" };
 
 export type AppServerSessionHostMessage =

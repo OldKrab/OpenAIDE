@@ -108,6 +108,10 @@ pub(super) fn push_method_constants(output: &mut String) {
         CLIENT_REPLACEMENT_IMPACT
     ));
     output.push_str(&format!(
+        "export const CLIENT_USER_ACTIVITY = {:?} as const;\n",
+        crate::methods::CLIENT_USER_ACTIVITY
+    ));
+    output.push_str(&format!(
         "export const CLIENT_SECRET_KEYS_CHANGED = {:?} as const;\n\n",
         CLIENT_SECRET_KEYS_CHANGED
     ));

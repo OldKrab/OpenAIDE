@@ -110,6 +110,11 @@ growing intervals up to a minute; while the phone sleeps, retries wait until And
 next lets the app run. There is no push service: notifications stop when the app
 process is gone.
 
+While you work on a computer from multiple OpenAIDE clients, only the client you
+used most recently can alert you about its tasks. This includes questions,
+permission requests, completions, stops and failures. After two minutes of
+inactivity, new events can notify on all enabled clients again.
+
 Hidden WebView timers pause; returning resumes the existing transport and draft.
 Idle foreground checks run less frequently, status reads coalesce, and ordinary
 browser console output is not copied into Android diagnostics. Background safety

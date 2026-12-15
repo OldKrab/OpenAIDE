@@ -3,6 +3,7 @@ import {
   ATTACHMENT_REVEAL_SENT,
   createBridgedAppServerSession,
   isAppServerSessionHostMessage,
+  type AppServerSessionViewMessage,
   type TaskId,
 } from "@openaide/app-server-client";
 import type { WebviewBootstrap } from "../../../packages/frontend/src/state/surfaceTypes";
@@ -93,6 +94,8 @@ export function createVsCodeShell(): FrontendShell {
       })
     : undefined;
   return {
+    // The extension host owns the single App Server connection shared by all views.
+    reportUserActivity: () => vscode?.postMessage({ type: "appServer.session.userActivity" } satisfies AppServerSessionViewMessage),
     bootstrap: () => bootstrapWithCurrentDocument(currentBootstrap),
     ...(backendConnection ? { backendConnection: () => backendConnection } : {}),
     clipboard: {

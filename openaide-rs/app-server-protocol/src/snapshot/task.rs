@@ -75,6 +75,9 @@ pub struct TaskSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAttentionEvent {
+    /// Only this client may alert. Absent when nobody was active at the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_client_id: Option<String>,
     pub event_id: String,
     pub reason: TaskAttentionReason,
     pub occurred_at: String,

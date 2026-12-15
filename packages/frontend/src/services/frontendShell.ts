@@ -233,6 +233,8 @@ export type FrontendShell = {
   };
   /** OS notifications for Task Attention Events, by the Web and Desktop shells; omitted elsewhere. */
   taskNotifications?: WebTaskNotificationManager;
+  /** Reports interaction on the selected Computer to route Task notifications. */
+  reportUserActivity?(connection: Pick<AppServerSession, "notify">): void;
   /**
    * Where the Frontend opens a Terminal byte stream (ADR-0071). The attach token in the
    * stream authenticates it, so the URL carries no credential. Omitted by shells that

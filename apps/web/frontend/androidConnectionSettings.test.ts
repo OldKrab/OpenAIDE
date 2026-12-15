@@ -22,6 +22,13 @@ describe("Android connection controls", () => {
   it("leaves ordinary browser Settings unchanged", () => {
     expect(harness("Mozilla/5.0 Android").capability).toBeUndefined();
   });
+  it("uses the native alert destination for the Android WebView", () => {
+    const test = harness();
+    test.attach();
+    expect(test.capability!.notificationClientId()).toBeUndefined();
+    test.receive({ type: "notificationClient", id: "watcher" });
+    expect(test.capability!.notificationClientId()).toBe("watcher");
+  });
   it("waits for the native channel and correlates command acceptance", async () => {
     const test = harness();
     const accepted = test.capability!.execute({ action: "state" });

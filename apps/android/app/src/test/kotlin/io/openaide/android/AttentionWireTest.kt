@@ -42,6 +42,29 @@ class AttentionWireTest {
         assertNull(AttentionWire.waitResult(JSONObject().put("tasks", org.json.JSONArray())))
     }
 
+    @Test fun followsTheDestinationAcrossPairedAndLocalWatches() {
+        val policy = AttentionNotifications()
+        policy.observe(emptyList(), false, 1)
+        val reasons = listOf("finished", "needsPermission", "needsAnswer", "failed", "stopped")
+        val tasks = (reasons + listOf("needsAnswer", "failed")).mapIndexed { index, reason ->
+            val target = when (index) {
+                5 -> AttentionNotifications.CLIENT_ID
+                6 -> null
+                else -> "other"
+            }
+            val event = JSONObject().put("eventId", "e$index").put("reason", reason)
+                .put("occurredAt", "5").put("notificationClientId", target)
+            JSONObject().put("taskId", "task$index").put("attention", event)
+        }
+        val result = JSONObject().put("cursor", "c").put("tasks", org.json.JSONArray(tasks))
+        val current = AttentionWire.waitResult(result)!!.attention
+        val decision = policy.observe(current, false, 1)
+        assertEquals(listOf("e5", "e6"), decision.show.map { it.eventId })
+        assertEquals(5, decision.otherClient)
+        assertTrue(policy.observe(current, false, 1).show.isEmpty())
+        assertTrue(AttentionWire.attention(tasks.first())!!.forAnotherClient)
+    }
+
     @Test fun classifiesFailuresByWhatTheWatchMustDo() {
         fun error(code: String) = http(200, """{"jsonrpc":"2.0","id":"7","error":{"code":-32600,"message":"x","error":{"code":"$code"}}}""")
 

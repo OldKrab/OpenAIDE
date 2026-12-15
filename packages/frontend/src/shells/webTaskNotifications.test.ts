@@ -8,6 +8,25 @@ import {
 } from "./webTaskNotifications";
 
 describe("Web Task notifications", () => {
+  it("only the active client may present a completion, without claiming another tab's alert", () => {
+    const other = testEnvironment({ focused: false, permission: "granted", enabled: true });
+    const active = testEnvironment({ focused: false, permission: "granted", enabled: true });
+    const publish = vi.fn();
+    const background = createWebTaskNotificationManager({ ...other, notificationClientId: "other", publish });
+    const foreground = createWebTaskNotificationManager({ ...active, notificationClientId: "active" });
+    const row = task("finished-on-active", "finished");
+    row.attention!.notification_client_id = "active";
+    for (const manager of [background, foreground]) {
+      manager.reconcile("root", []);
+      manager.reconcile("root", [row]);
+    }
+    expect(other.notifications).toHaveLength(0);
+    expect(publish).not.toHaveBeenCalledWith(expect.objectContaining({ type: "handled" }));
+    expect(active.notifications).toHaveLength(1);
+    background.reconcile("root", [task("after-idle", "finished")]);
+    expect(other.notifications).toHaveLength(1);
+  });
+
   it("uses the first authoritative task list as a silent startup baseline", () => {
     const environment = testEnvironment({ focused: false, permission: "granted", enabled: true });
     const manager = createWebTaskNotificationManager(environment);

@@ -481,6 +481,7 @@ function mapProtocolTaskSummaryWithWarnings(
       unread: summary.unread,
       pinned: summary.pinned ?? false,
       attention: summary.attention ? {
+        notification_client_id: summary.attention.notificationClientId ?? undefined,
         event_id: summary.attention.eventId,
         reason: summary.attention.reason,
         occurred_at: summary.attention.occurredAt,

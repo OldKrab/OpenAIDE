@@ -528,8 +528,9 @@ pub(super) fn push_method_maps(output: &mut String) {
         "export type TaskArchiveResponse = ResponseEnvelope<TaskArchiveResult>;\nexport type TaskRestoreResponse = ResponseEnvelope<TaskRestoreResult>;\n",
     );
     output.push('\n');
-    output.push_str("export type ClientNotificationMethod = typeof CLIENT_SECRET_KEYS_CHANGED;\n");
+    output.push_str("export type ClientNotificationMethod = typeof CLIENT_SECRET_KEYS_CHANGED | typeof CLIENT_USER_ACTIVITY;\n");
     output.push_str("export type ClientNotificationParamsByMethod = {\n");
+    output.push_str("  [CLIENT_USER_ACTIVITY]: ClientUserActivityParams;\n");
     output.push_str("  [CLIENT_SECRET_KEYS_CHANGED]: ClientSecretKeysChangedParams;\n");
     output.push_str("};\n\n");
     output.push_str("export type ServerRequestMethod = typeof SECRET_READ | typeof SHELL_AUTH_TERMINAL | typeof SHELL_OPEN_EXTERNAL | typeof SHELL_SHOW_NOTIFICATION | typeof SHELL_REVEAL_FILE;\n");

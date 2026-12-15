@@ -20,6 +20,8 @@ import java.util.Set;
  * The WebView cannot do this itself: its JavaScript is paused while the app is hidden.
  */
 final class AttentionNotifications {
+    /** Shared by this process's foreground WebView and its native notification watches. */
+    static final String CLIENT_ID = java.util.UUID.randomUUID().toString();
     static final int MAX_HANDLED = 500;
 
     static final class Attention {
@@ -28,9 +30,15 @@ final class AttentionNotifications {
         final String eventId;
         final String reason;
         final long occurredAt;
+        final boolean forAnotherClient;
 
         Attention(String taskId, String title, String eventId, String reason, long occurredAt) {
+            this(taskId, title, eventId, reason, occurredAt, false);
+        }
+
+        Attention(String taskId, String title, String eventId, String reason, long occurredAt, boolean forAnotherClient) {
             this.taskId = taskId;
+            this.forAnotherClient = forAnotherClient;
             this.title = title;
             this.eventId = eventId;
             this.reason = reason;
@@ -45,6 +53,8 @@ final class AttentionNotifications {
         int baseline;
         /** New events that occurred while the app was on the screen. */
         int inSight;
+        /** Events addressed to another client on this Computer. */
+        int otherClient;
     }
 
     private final Set<String> handled = new LinkedHashSet<>();
@@ -59,6 +69,7 @@ final class AttentionNotifications {
             if (!remember(attention.eventId)) continue;
             if (baseline) decision.baseline++;
             else if (visible || attention.occurredAt < hiddenSince) decision.inSight++;
+            else if (attention.forAnotherClient) decision.otherClient++;
             else decision.show.add(attention);
         }
         return decision;

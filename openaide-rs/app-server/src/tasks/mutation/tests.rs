@@ -1348,3 +1348,44 @@ fn function_name(line: &str) -> Option<&str> {
     })?;
     rest.split('(').next()
 }
+
+#[test]
+fn completion_keeps_its_original_notification_client_through_edits_and_reloads() {
+    use crate::client_lifecycle::AppServerTime;
+    use crate::storage::records::{TaskAttentionEvent, TaskAttentionReason};
+    let (_dir, store, mut mutations, _) = test_mutations(0);
+    let dispatcher = crate::dispatcher::Dispatcher::new();
+    mutations.notifier = TaskUpdateNotifier::to_dispatcher(dispatcher.clone());
+    store.write_task(&task_record("routed")).unwrap();
+    dispatcher.user_activity(
+        &"first".into(),
+        "destination-1".into(),
+        AppServerTime::now(),
+    );
+    mutations
+        .commit_existing_task("routed", TaskCommitOptions::metadata(), |ctx| {
+            ctx.task_mut().attention = Some(TaskAttentionEvent::new(
+                "e1",
+                TaskAttentionReason::Finished,
+                "100",
+            ));
+            Ok(TaskMutationResult::Changed)
+        })
+        .unwrap();
+    dispatcher.user_activity(
+        &"second".into(),
+        "destination-2".into(),
+        AppServerTime::now(),
+    );
+    mutations
+        .commit_existing_task("routed", TaskCommitOptions::metadata(), |ctx| {
+            ctx.task_mut().pinned = true;
+            Ok(TaskMutationResult::Changed)
+        })
+        .unwrap();
+    let row = crate::snapshots::project_task_summary(store.read_task("routed").unwrap());
+    assert_eq!(
+        row.attention.unwrap().notification_client_id.as_deref(),
+        Some("destination-1")
+    );
+}

@@ -20,6 +20,7 @@ import type { HostChannelMessage } from "../../../packages/frontend/src/state/po
 import { clientInstanceIdForBootstrap } from "../../../packages/frontend/src/services/backendInitialization";
 import { uploadFileOverHttp } from "../../../packages/frontend/src/services/fileUploadHttp";
 import { readFileViewerContentOverHttp } from "../../../packages/frontend/src/services/fileViewerContentHttp";
+import { reportUserActivity } from "../../../packages/frontend/src/services/clientActivity";
 import { createShellAppearance } from "../../../packages/frontend/src/services/shellAppearance";
 import {
   createRuntimeLogger,
@@ -293,6 +294,12 @@ export function createWebAppShell(): FrontendShell {
         );
       },
     },
+    reportUserActivity: connectionSettings
+      ? (connection) => {
+          const id = connectionSettings.notificationClientId();
+          if (id) reportUserActivity(connection, id);
+        }
+      : reportUserActivity,
     taskNotifications,
   };
 }
