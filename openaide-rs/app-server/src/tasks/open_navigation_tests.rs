@@ -61,7 +61,8 @@ fn opening_an_unread_task_keeps_its_project_in_the_top_zone_after_it_is_read() {
     let store = Store::open(root.path().join("state")).unwrap();
     for (task_id, folder, activity, unread) in [
         ("idle", "app", "2026-01-02T00:00:00Z", false),
-        ("idle-too", "other", "2026-01-01T00:00:00Z", false),
+        // A day older, so it is not part of the latest stretch of work of `read-me`.
+        ("idle-too", "other", "2025-12-31T00:00:00Z", false),
         ("read-me", "other", "2026-01-01T00:00:00Z", true),
     ] {
         let workspace = root.path().join(folder);
@@ -107,6 +108,6 @@ fn opening_an_unread_task_keeps_its_project_in_the_top_zone_after_it_is_read() {
     assert_eq!(elsewhere.group_order.as_ref().unwrap()[1], other);
     assert_eq!(
         rows_of(&elsewhere, &other),
-        vec!["task:idle-too", "task:read-me"]
+        vec!["task:read-me", "task:idle-too"]
     );
 }

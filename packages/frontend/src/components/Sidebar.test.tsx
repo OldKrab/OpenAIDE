@@ -1667,11 +1667,12 @@ describe("Sidebar Navigation view", () => {
   describe("Show more asks for exactly the rows its label names", () => {
     const live = (id: string) => taskRow(task({ task_id: id, title: id, project_id: "project_1", status: "active" }), true);
     const others = [navigationGroup("project_2", "Two", []), navigationGroup("project_3", "Three", [])];
-    const press = (group: ReturnType<typeof navigationGroup>) => {
+    const press = (group: ReturnType<typeof navigationGroup>, activeTaskId?: string) => {
       const onSetProjectHistoryLimit = vi.fn();
       const tree = render(
         <Sidebar
           {...sidebarCallbacks()}
+          activeTaskId={activeTaskId}
           historyLimit={3}
           nativeSessions={navigationState([group, ...others])}
           onSetProjectHistoryLimit={onSetProjectHistoryLimit}
@@ -1695,6 +1696,22 @@ describe("Sidebar Navigation view", () => {
 
     it("asks for one page beyond the history window a Project already shows", () => {
       const { named, limit } = press(navigationGroup("project_1", "OpenAIDE", [live("l1"), ...rows(3)], { total: 14, hidden: 10 }));
+
+      expect(limit).toBe(3 + named);
+    });
+
+    it("asks for one page beyond the idle rows of a top-zone Project's latest stretch", () => {
+      const { named, limit } = press(navigationGroup("project_1", "OpenAIDE", [live("l1"), ...rows(1)], { total: 14, hidden: 12 }));
+
+      expect(limit).toBe(1 + named);
+    });
+
+    it("counts the open row, which App Server marks live, as a shown history row", () => {
+      const open = taskRow(task({ task_id: "task_open", title: "Open", project_id: "project_1" }), true);
+      const { named, limit } = press(
+        navigationGroup("project_1", "OpenAIDE", [open, ...rows(2)], { total: 14, hidden: 11 }),
+        "task_open",
+      );
 
       expect(limit).toBe(3 + named);
     });

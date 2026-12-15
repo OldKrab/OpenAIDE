@@ -313,7 +313,7 @@ export function SidebarProjectTaskGroup({
                 className="project-task-more"
                 disabled={loading}
                 key={MORE_KEY}
-                onClick={() => onLoadMore(nextHistoryLimit(group, historyLimit, pageSize))}
+                onClick={() => onLoadMore(nextHistoryLimit(group, historyLimit, pageSize, activeTaskId))}
                 ref={moreRef}
                 type="button"
               >
@@ -333,14 +333,18 @@ type GroupItem = NavigationRowState | MoreItem;
 const MORE_KEY = "more";
 
 /**
- * The history limit Show more asks for: one page beyond what the group shows. A group that shows
- * only live rows (a Project in the top zone) shows no history, so its next limit is that one page
- * rather than the default window plus a page, which would show more rows than the label promised.
+ * The history limit Show more asks for: one page beyond the history rows the group shows. A
+ * Project in the top zone shows only the idle Tasks of its latest stretch of work, which can be
+ * fewer than its history limit, so the next limit counts the history rows shown instead of adding
+ * a page to the limit, which would show more rows than the label promised. App Server marks the
+ * open row live even when it takes a history slot, so a live open row counts as one; when it is
+ * live by its own state instead (running or unread), the page shows one row more than the label.
  */
-function nextHistoryLimit(group: NavigationGroupState, historyLimit: number, pageSize: number) {
-  const increment = group.hidden > 0 ? Math.min(pageSize, group.hidden) : pageSize;
-  const showsHistory = group.rows.some((row) => !row.live);
-  return group.hidden > 0 && !showsHistory ? increment : historyLimit + increment;
+function nextHistoryLimit(group: NavigationGroupState, historyLimit: number, pageSize: number, activeTaskId?: string) {
+  if (group.hidden === 0) return historyLimit + pageSize;
+  const isOpen = (row: NavigationRowState) => row.kind === "task" && row.task.task_id === activeTaskId;
+  const shownHistory = group.rows.filter((row) => !row.live || isOpen(row)).length;
+  return Math.min(historyLimit, shownHistory) + Math.min(pageSize, group.hidden);
 }
 
 /** Names the rows a press reveals when they are already loaded; further Agent pages have no known count. */
