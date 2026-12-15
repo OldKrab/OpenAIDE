@@ -1,4 +1,4 @@
-import { AlertCircle, Check, CircleX, LoaderCircle } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, CircleX, LoaderCircle } from "lucide-react";
 import { Fragment, useState } from "react";
 import type {
   ElicitationMessage,
@@ -90,12 +90,29 @@ function PendingQuestion({
   );
 }
 
+type SavedAnswer = NonNullable<ElicitationMessage["answers"]>[number];
+
+// Codex saves a companion note as a separate field, numbering the suffix on ID collisions.
+function isCompanionNote(answer: SavedAnswer, previous?: SavedAnswer) {
+  return previous && answer.label === "Additional answer or note"
+    && answer.field_id.replace(/_note\d*$/, "") === previous.field_id;
+}
+
+function QuestionLabel({ label }: { label: string }) {
+  // Numbered prompts can include the entire scenario after the question on the same line.
+  const numbered = label.match(/^(?:❓\uFE0F?\s*)?(Q\d+\s*—\s*[^?\n]+\?)(?:\s+([\s\S]*))?$/);
+  if (!numbered) return <>{label}</>;
+  return <>{numbered[1]}{numbered[2] && <span>{numbered[2]}</span>}</>;
+}
+
 function ResolvedQuestion({ elicitation }: { elicitation: ElicitationMessage }) {
   const [expanded, setExpanded] = useState(false);
   const answered = elicitation.state === "resolved";
   const failed = elicitation.state === "error";
   const answers = elicitation.answers ?? [];
-  const shownAnswers = expanded ? answers : answers.slice(0, 3);
+  // Keep the three-answer preview from cutting a note off from its answer.
+  const limit = answers[3] && isCompanionNote(answers[3], answers[2]) ? 4 : 3;
+  const shownAnswers = expanded ? answers : answers.slice(0, limit);
   const answerCount = `${answers.length} ${answers.length === 1 ? "answer" : "answers"}`;
   if (answered) {
     return (
@@ -104,16 +121,25 @@ function ResolvedQuestion({ elicitation }: { elicitation: ElicitationMessage }) 
         {shownAnswers.length ? (
           <div className="question-answer-preview">
             <dl>
-              {shownAnswers.map((answer) => (
-                <Fragment key={answer.field_id}>
-                  <dt>{answer.label}</dt>
-                  <dd>{displayAnswer(answer.value)}</dd>
-                </Fragment>
-              ))}
+              {shownAnswers.map((answer, index) => {
+                const note = isCompanionNote(answer, answers[index - 1]);
+                return (
+                  <Fragment key={answer.field_id}>
+                    <dt className={note ? "question-note-label" : undefined}>
+                      {note ? answer.label : <QuestionLabel label={answer.label} />}
+                    </dt>
+                    <dd>
+                      {!note && <Check aria-hidden="true" size={16} />}
+                      {displayAnswer(answer.value)}
+                    </dd>
+                  </Fragment>
+                );
+              })}
             </dl>
-            {answers.length > 3 ? (
-              <button onClick={() => setExpanded((current) => !current)} type="button">
-                {expanded ? "Show less" : "Show all"}
+            {answers.length > limit ? (
+              <button aria-expanded={expanded} onClick={() => setExpanded((current) => !current)} type="button">
+                <span>{expanded ? "Show less" : "Show all"}</span>
+                <ChevronDown aria-hidden="true" size={14} />
               </button>
             ) : null}
           </div>

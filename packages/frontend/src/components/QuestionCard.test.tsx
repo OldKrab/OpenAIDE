@@ -83,9 +83,20 @@ describe("QuestionCard", () => {
     expect(compact).toContain("Form only");
     expect(compact).not.toContain("No confirmation");
 
-    act(() => tree!.root.findByProps({ children: "Show all" }).props.onClick());
+    act(() => tree!.root.findByProps({ "aria-expanded": false }).props.onClick());
     expect(JSON.stringify(tree!.toJSON())).toContain("No confirmation");
-    expect(tree!.root.findByProps({ children: "Show less" })).toBeDefined();
+    expect(tree!.root.findByProps({ "aria-expanded": true })).toBeDefined();
+  });
+
+  it("keeps a companion note with the last previewed answer", () => {
+    const question = resolvedQuestion();
+    question.answers!.splice(3, 0, {
+      field_id: "count_note1", label: "Additional answer or note", value: "Include the summary.",
+    });
+    const html = renderToStaticMarkup(<QuestionCard elicitation={question} onRespond={vi.fn()} />);
+    expect(html).toContain("Include the summary.");
+    expect(html).not.toContain("No confirmation");
+    expect(html).toContain("Show all");
   });
 
   it("keeps cancelled and failed questions as compact history blocks", () => {
