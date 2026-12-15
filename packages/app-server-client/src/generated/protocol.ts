@@ -2444,4 +2444,4 @@ export type TypedServerRequest<M extends ServerRequestMethod> = ServerRequestEnv
   method: M;
 };
 
-export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 2 };
+export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 3 };
