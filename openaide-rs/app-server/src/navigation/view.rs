@@ -3,8 +3,10 @@
 //!
 //! A Tasks view of two or more Projects splits them into two zones (ADR-0089). Projects with a
 //! Task that runs or needs the user ([`focus_by_state`](super::rows::focus_by_state)), and the
-//! Project of the Task the client is reading ([`Hold`]), form the top zone and show only those
-//! rows; every other Project follows below with its history window.
+//! Project of the Task the client is reading ([`Hold`]), form the top zone and show those rows
+//! with the idle Tasks of their latest stretch of work
+//! ([`in_latest_stretch`](ProjectRows::in_latest_stretch)); every other Project follows below
+//! with its history window.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -74,8 +76,8 @@ impl View {
         self.group_order.clear();
     }
 
-    /// The history limit this view applies to a Project in the bottom zone. Discovery lists
-    /// every shown Project this deep, so a Project that moves down has its rows ready.
+    /// The history limit this view applies to a Project. Discovery lists every shown Project
+    /// this deep, so a Project that moves down has its rows ready.
     pub(super) fn history_limit(&self, project_id: &ProjectId) -> usize {
         self.history_limit_override(project_id)
             .unwrap_or(self.params.history_limit as usize)
@@ -100,8 +102,8 @@ impl View {
     /// The rows of one Project this view shows: every live row, the first `history_limit`
     /// history rows, and the open row. Rows keep their sorted position. An idle open row keeps
     /// its own history slot and is added only when the window would hide it. In the top zone
-    /// the history limit is zero unless the user asked for more, and the held row stays like
-    /// the open one.
+    /// only rows of the Project's latest stretch of work take history slots unless the user
+    /// asked for more, and the held row stays like the open one.
     fn window<'a>(
         &self,
         project_id: &ProjectId,
@@ -109,11 +111,8 @@ impl View {
         top: bool,
         hold: Option<&Hold>,
     ) -> Vec<(&'a Row, bool)> {
-        let limit = if top {
-            self.history_limit_override(project_id).unwrap_or(0)
-        } else {
-            self.history_limit(project_id)
-        };
+        let limit = self.history_limit(project_id);
+        let latest_stretch_only = top && self.history_limit_override(project_id).is_none();
         let open = self.params.open_row.as_ref().map(row_ref_id);
         let held = hold.filter(|_| top).map(|hold| hold.row_id.as_str());
         let mut history = 0usize;
@@ -122,10 +121,12 @@ impl View {
             .filter_map(|row| {
                 let is_open =
                     open.as_deref() == Some(row.id.as_str()) || held == Some(row.id.as_str());
-                let in_history_window = !row.live_by_state && {
-                    history += 1;
-                    history <= limit
-                };
+                let in_history_window = !row.live_by_state
+                    && (!latest_stretch_only || rows.in_latest_stretch(row))
+                    && {
+                        history += 1;
+                        history <= limit
+                    };
                 (row.live_by_state || in_history_window || is_open)
                     .then_some((row, row.live_by_state || is_open))
             })

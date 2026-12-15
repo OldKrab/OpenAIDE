@@ -8,6 +8,9 @@ use openaide_app_server_protocol::snapshot::{
     TaskNavigationEntry, TaskStatus as ProtocolTaskStatus,
 };
 
+/// The longest pause between two Tasks of one stretch of work, in milliseconds.
+const STRETCH_PAUSE_MILLIS: i128 = 60 * 60 * 1000;
+
 /// One sorted row. `hash` fingerprints the body so a view can tell what it last sent.
 pub(crate) struct Row {
     pub(crate) id: String,
@@ -39,6 +42,8 @@ pub(crate) struct ProjectRows {
     /// The group's activity: its running Tasks' newest clock when it has any (listing
     /// timestamps are heartbeats and must not leapfrog a live Project), else its newest row.
     pub(crate) activity: Option<i128>,
+    /// Where the Project's latest stretch of work begins (see [`Self::in_latest_stretch`]).
+    stretch_since: Option<i128>,
 }
 
 pub(crate) fn row_id(entry: &TaskNavigationEntry) -> String {
@@ -71,7 +76,23 @@ impl ProjectRows {
             has_in_progress: false,
             has_focus: false,
             activity: None,
+            stretch_since: None,
         }
+    }
+
+    /// Whether a row belongs to the Project's latest stretch of work: the Tasks from the newest
+    /// one back to the first pause longer than an hour between one Task's activity and the next
+    /// older one's. A top-zone group shows its idle rows from this stretch (ADR-0089). It
+    /// depends only on the Tasks' own activity, never on the current time, so it changes only
+    /// when a Task does. Native Sessions neither belong to it nor extend it: their listing
+    /// timestamps can move while nobody works.
+    pub(crate) fn in_latest_stretch(&self, row: &Row) -> bool {
+        matches!(row.entry, TaskNavigationEntry::Task { .. })
+            && row
+                .sort
+                .activity
+                .zip(self.stretch_since)
+                .is_some_and(|(activity, since)| activity >= since)
     }
 
     /// Puts one row in, instead of the one with the same id when it `replaces` one. Returns
@@ -114,6 +135,7 @@ impl ProjectRows {
             .filter(|row| !self.has_in_progress || row.sort.active)
             .filter_map(|row| row.sort.activity)
             .max();
+        self.stretch_since = self.latest_stretch_start();
         if !self.configured {
             // A Task names its Project by the Project root; a Native Session only by the folder
             // it ran in, which may be a worktree.
@@ -126,6 +148,24 @@ impl ProjectRows {
                 self.label.clone_from(&row.label);
             }
         }
+    }
+
+    fn latest_stretch_start(&self) -> Option<i128> {
+        let mut activities: Vec<i128> = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row.entry, TaskNavigationEntry::Task { .. }))
+            .filter_map(|row| row.sort.activity)
+            .collect();
+        activities.sort_unstable_by(|left, right| right.cmp(left));
+        let mut since = *activities.first()?;
+        for activity in activities.into_iter().skip(1) {
+            if since - activity > STRETCH_PAUSE_MILLIS {
+                break;
+            }
+            since = activity;
+        }
+        Some(since)
     }
 }
 

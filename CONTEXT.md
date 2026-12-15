@@ -125,7 +125,7 @@ The compact App Shell navigation surface for finding, creating, selecting, archi
 _Avoid_: Full Task pages or Settings inside the sidebar
 
 **Navigation Zone**:
-With two or more Projects, Task Navigation splits Project groups into a top zone, for Projects with a Task that runs or needs the user and the Project of the Task the user is reading, and a bottom zone for every other Project. A top-zone group shows only that work; a bottom-zone group shows its newest history rows.
+With two or more Projects, Task Navigation splits Project groups into a top zone, for Projects with a Task that runs or needs the user and the Project of the Task the user is reading, and a bottom zone for every other Project. A top-zone group shows that work and the idle Tasks of the Project's latest stretch of work, the Tasks back to the first pause longer than an hour; a bottom-zone group shows its newest history rows.
 _Avoid_: Active section, listing a Task outside its Project group
 
 **Pinned Task**:
