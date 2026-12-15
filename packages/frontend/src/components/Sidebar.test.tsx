@@ -1380,7 +1380,7 @@ describe("Sidebar", () => {
     expect(settings.props.className).toContain("settings-button selected");
   });
 
-  it("keeps an available Desktop update discoverable beside Settings", () => {
+  it("marks the gear while an update waits and reads the words out after Settings", () => {
     const tree = render(
       <TestSidebar
         {...sidebarCallbacks()}
@@ -1391,8 +1391,23 @@ describe("Sidebar", () => {
       />,
     );
 
-    expect(tree.root.findByProps({ className: "settings-button-copy" }).findByType("small").children)
-      .toEqual(["Update available"]);
+    // The words stay off screen: beside the computer switch they were cut to "Upda…".
+    expect(tree.root.findAllByProps({ className: "settings-status-dot" })).toHaveLength(1);
+    expect(tree.root.findByProps({ className: "settings-button-copy" }).findByProps({ className: "visually-hidden" }).children)
+      .toEqual([", ", "Update available"]);
+  });
+
+  it("shows no dot when nothing waits in Settings", () => {
+    const tree = render(
+      <TestSidebar
+        {...sidebarCallbacks()}
+        nativeSessions={nativeSessions()}
+        showArchived={false}
+        tasks={[]}
+      />,
+    );
+
+    expect(tree.root.findAllByProps({ className: "settings-status-dot" })).toHaveLength(0);
   });
 
   it("describes background refresh in the control tooltip without extra status text", () => {

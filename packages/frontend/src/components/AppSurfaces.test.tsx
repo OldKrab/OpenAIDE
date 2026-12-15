@@ -142,6 +142,23 @@ describe("AppSurfaces callback wiring", () => {
     expect(controller.callbacks.navigation.openTask).toHaveBeenCalledWith("task_1");
   });
 
+  it("opens Settings where it always does while an update waits, and marks the gear", () => {
+    const update = { revision: 1, installedVersion: "1.0.0", kind: "available" as const };
+    frontendShellMocks.current = {
+      desktopUpdates: { snapshot: () => update, subscribe: () => () => undefined },
+    } as unknown as Partial<FrontendShell>;
+    const sidebarProps = () => latestMockProps<ComponentProps<typeof import("./Sidebar").Sidebar>>(surfaceMocks.sidebar)!;
+
+    for (const controller of [controllerFor("navigation"), webControllerFor("task")]) {
+      surfaceMocks.sidebar.mockClear();
+      render(controller);
+      act(() => sidebarProps().onSettings());
+
+      expect(sidebarProps().settingsStatus).toBe("Update available");
+      expect(controller.callbacks.navigation.openSettings).toHaveBeenCalledWith();
+    }
+  });
+
   it("passes navigation callbacks to the sidebar", () => {
     const controller = controllerFor("navigation");
 

@@ -297,13 +297,21 @@ body[data-shell="web"] .sidebar {
   gap: 8px;
 }
 
-.settings-button-copy small {
-  overflow: hidden;
-  color: var(--oa-focus);
-  font-size: 11px;
-  font-weight: 580;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.settings-button-icon {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+/* Something waits in Settings, such as an update; the words are read out, not shown. */
+.settings-status-dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oa-focus);
 }
 
 .add-project-button {

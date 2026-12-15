@@ -96,6 +96,11 @@ export type SettingsSection = {
   icon: LucideIcon;
   /** Current choice worth seeing from the navigation, such as the computer in use. */
   value?: string;
+  /**
+   * Something waiting for the user here, such as an update. The navigation shows it in place
+   * of `value`, in full and in the accent colour, so a phone's section list says where to go.
+   */
+  attention?: string;
   info?: InfoText;
   action?: ReactNode;
   /** Loading, failure, or empty state for the whole section. */
