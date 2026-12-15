@@ -9,6 +9,9 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use crate::agent::acp_account_limits_projection::{
+    ACCOUNT_LIMITS_UPDATE_METHOD, LEGACY_CLAUDE_LIMITS_KEY,
+};
 use crate::agent::acp_background_work::{
     route_async_task_update, AsyncTaskRouting, SESSION_STATE_METHOD,
 };
@@ -86,9 +89,10 @@ where
         .name("openaide")
         .on_receive_notification(
             async move |notification: UntypedMessage, cx| {
-                if notification.method()
-                    == crate::agent::acp_account_limits_projection::ACCOUNT_LIMITS_KEY
-                {
+                if matches!(
+                    notification.method(),
+                    ACCOUNT_LIMITS_UPDATE_METHOD | LEGACY_CLAUDE_LIMITS_KEY
+                ) {
                     crate::agent::acp_account_limits_read::record_pushed_account_limits(
                         agent_reports.as_ref(),
                         notification.params(),

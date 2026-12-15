@@ -48,9 +48,9 @@ function limits(fiveHour: number, overrides: Partial<AgentAccountLimits["windows
   };
 }
 
-async function render(accountLimits?: AgentAccountLimits, usage: TaskContextUsage | null = CONTEXT) {
+async function render(accountLimits?: AgentAccountLimits, usage: TaskContextUsage | null = CONTEXT, agentLabel = "Claude") {
   await act(async () => root.render(
-    <ComposerWithContextUsage accountLimits={accountLimits} agentLabel="Claude" usage={usage ?? undefined}>
+    <ComposerWithContextUsage accountLimits={accountLimits} agentLabel={agentLabel} usage={usage ?? undefined}>
       <section className="composer">
         <div className="composer-actions"><ComposerContextUsageControl /></div>
       </section>
@@ -79,6 +79,18 @@ describe("Composer account limits", () => {
     // The per-model window stays in the details panel.
     expect(container.textContent).not.toContain("Opus");
     expect(edge()).toBeNull();
+  });
+
+  it("shows a weekly-only Codex reading before the first turn", async () => {
+    await render({
+      windows: [{ kind: "weekly", usedPercent: 22, status: "ok", resetsAtMs: Date.parse("2026-10-12T09:00:00") }],
+    }, null, "Codex");
+    expect(usageButton()?.getAttribute("aria-label")).toBe("Weekly limit: 78% left. Show details");
+    await act(async () => usageButton()!.click());
+    const details = document.querySelector('[role="dialog"]')?.textContent;
+    expect(details).toContain("Codex limits");
+    expect(details).toContain("78% left");
+    expect(details).not.toContain("5-hour");
   });
 
   it("adds the figure of the window that is reached", async () => {

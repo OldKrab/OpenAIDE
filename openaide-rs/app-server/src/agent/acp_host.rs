@@ -43,6 +43,8 @@ fn initialize_request_with_subagents(
     );
     // OpenAIDE's own extensions travel in one namespaced object.
     let mut openaide = serde_json::Map::new();
+    // Account readings arrive once per connection, independently of Task updates.
+    openaide.insert("accountLimits".to_string(), serde_json::Value::Bool(true));
     // An Agent that supports it lists each model value's input modalities, which narrow the
     // Task's audio capability to the selected model (ADR-0090).
     openaide.insert(
