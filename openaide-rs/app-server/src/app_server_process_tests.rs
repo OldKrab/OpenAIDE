@@ -365,6 +365,179 @@ fn inactive_last_client_expiry_enters_draining_until_a_client_reconnects() {
     assert_eq!(messages["result"]["result"]["lifecycle"], "running");
 }
 
+/// A published App Server whose clients are driven over its real HTTP endpoint.
+struct PublishedServer {
+    record: crate::storage_runtime::RuntimeEndpointRecord,
+    gateway: crate::protocol_edge::SharedRpcGateway,
+    published: super::PublishedAppServerEndpoint,
+    _state_dir: tempfile::TempDir,
+    _runtime_dir: tempfile::TempDir,
+}
+
+impl PublishedServer {
+    fn start() -> Self {
+        let state_dir = tempfile::TempDir::new().expect("state dir");
+        let runtime_dir = tempfile::TempDir::new().expect("runtime dir");
+        let state_root = StateRoot::resolve(state_dir.path()).expect("state root");
+        let gateway =
+            ProtocolEdgeStdioDispatcher::new_for_test(state_root.clone()).shared_gateway();
+        let published =
+            publish_local_http_probe_endpoint(gateway.clone(), &state_root, runtime_dir.path())
+                .expect("publish endpoint");
+        let record = EndpointRecordStore::new(runtime_dir.path())
+            .read(state_root.fingerprint())
+            .unwrap()
+            .expect("endpoint record");
+        Self {
+            record,
+            gateway,
+            published,
+            _state_dir: state_dir,
+            _runtime_dir: runtime_dir,
+        }
+    }
+
+    /// Initializes `client` and returns the reply, whether it was accepted or not.
+    fn initialize(&self, client: &str, from: Origin) -> Value {
+        self.post(client, from, &initialize_request("initialize", client))
+    }
+
+    fn detach(&self, client: &str, from: Origin) {
+        let body = json!({
+            "jsonrpc": "2.0", "id": "detach", "method": "client/detach", "params": {}
+        });
+        let reply = self.post(client, from, &body.to_string());
+        assert!(reply.to_string().contains("detach"), "{reply}");
+    }
+
+    fn post(&self, client: &str, from: Origin, body: &str) -> Value {
+        // A Remote Device's request head passes the bridge before it reaches the listener.
+        let response = post_head(
+            &self.record.endpoints[0].address,
+            |head| match from {
+                Origin::SameComputer => head.into_bytes(),
+                Origin::RemoteDevice => {
+                    crate::remote_devices::bridge::trust_head(
+                        head.as_bytes(),
+                        &self.record.auth_token,
+                    )
+                    .expect("bridged head")
+                    .bytes
+                }
+            },
+            &self.record.auth_token,
+            client,
+            body,
+        );
+        let body = response.split("\r\n\r\n").nth(1).expect("body");
+        serde_json::from_str(body).unwrap()
+    }
+
+    fn stopping(&self) -> bool {
+        self.gateway.should_shutdown_after_last_client()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Origin {
+    SameComputer,
+    RemoteDevice,
+}
+
+#[test]
+fn a_remote_device_does_not_keep_a_started_app_server_running() {
+    let server = PublishedServer::start();
+    server.initialize("desktop", Origin::SameComputer);
+    server.initialize("phone", Origin::RemoteDevice);
+
+    server.detach("desktop", Origin::SameComputer);
+
+    assert!(server.stopping());
+    assert!(matches!(
+        server.published.shutdown_when_requested().unwrap(),
+        crate::app_lifecycle::ShutdownCompletion::CleanRelease
+    ));
+}
+
+#[test]
+fn another_same_computer_client_takes_over_the_app_server() {
+    let server = PublishedServer::start();
+    server.initialize("desktop", Origin::SameComputer);
+    server.initialize("editor", Origin::SameComputer);
+    server.initialize("phone", Origin::RemoteDevice);
+
+    server.detach("desktop", Origin::SameComputer);
+    assert!(!server.stopping());
+
+    server.detach("phone", Origin::RemoteDevice);
+    assert!(!server.stopping());
+
+    server.detach("editor", Origin::SameComputer);
+    assert!(server.stopping());
+}
+
+#[test]
+fn a_remote_device_cannot_revive_an_app_server_whose_owner_left() {
+    let server = PublishedServer::start();
+    server.initialize("desktop", Origin::SameComputer);
+    server.detach("desktop", Origin::SameComputer);
+
+    let refused = server.initialize("phone", Origin::RemoteDevice);
+
+    assert!(refused.to_string().contains("serverStopping"), "{refused}");
+    assert!(server.stopping());
+}
+
+#[test]
+fn an_app_server_without_an_owner_stops_after_its_last_remote_device() {
+    let server = PublishedServer::start();
+    server.initialize("phone", Origin::RemoteDevice);
+    server.initialize("tablet", Origin::RemoteDevice);
+
+    server.detach("phone", Origin::RemoteDevice);
+    assert!(!server.stopping());
+
+    server.detach("tablet", Origin::RemoteDevice);
+    assert!(server.stopping());
+}
+
+#[test]
+fn a_crashed_owner_is_treated_as_gone_once_its_grace_ends() {
+    let server = PublishedServer::start();
+    server.initialize("desktop", Origin::SameComputer);
+    let now = AppServerTime::now();
+    server
+        .gateway
+        .expire_inactive_clients(AppServerTime(now.0 + 30_001));
+    // The phone connects inside the window in which Desktop may still come back.
+    server.initialize("phone", Origin::RemoteDevice);
+    assert!(!server.stopping());
+
+    server
+        .gateway
+        .expire_inactive_clients(AppServerTime(now.0 + 40_002));
+
+    assert!(server.stopping());
+}
+
+#[test]
+fn a_restarted_desktop_takes_the_app_server_back_before_its_grace_ends() {
+    let server = PublishedServer::start();
+    server.initialize("desktop-before", Origin::SameComputer);
+    let now = AppServerTime::now();
+    server
+        .gateway
+        .expire_inactive_clients(AppServerTime(now.0 + 30_001));
+    server.initialize("desktop-after", Origin::SameComputer);
+
+    server.gateway.expire_client_after_reconnect_grace(
+        &openaide_app_server_protocol::ids::ClientInstanceId::from("desktop-before"),
+        AppServerTime(now.0 + 40_002),
+    );
+
+    assert!(!server.stopping());
+}
+
 fn initialize_request(id: &str, client_instance_id: &str) -> String {
     json!({
         "jsonrpc": "2.0",
@@ -398,6 +571,31 @@ fn post_json(address: &str, token: &str, connection_id: Option<&str>, body: &str
         .set_read_timeout(Some(crate::test_sync::WATCHDOG))
         .unwrap();
     stream.write_all(wire.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+/// Posts `body` after `bridge` had its chance to rewrite the request head.
+fn post_head(
+    address: &str,
+    bridge: impl FnOnce(String) -> Vec<u8>,
+    token: &str,
+    connection_id: &str,
+    body: &str,
+) -> String {
+    let target = address.strip_prefix("http://").expect("http address");
+    let (authority, path) = target.split_once('/').expect("endpoint path");
+    let head = format!(
+        "POST /{path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {token}\r\nX-OpenAIDE-Connection-Id: {connection_id}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(authority).unwrap();
+    stream
+        .set_read_timeout(Some(crate::test_sync::WATCHDOG))
+        .unwrap();
+    stream.write_all(&bridge(head)).unwrap();
+    stream.write_all(body.as_bytes()).unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
     response

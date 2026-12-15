@@ -565,7 +565,7 @@ impl SharedRpcGateway {
         let gateway = self.lock();
         gateway.lifecycle.state() == LifecycleState::Draining
             && gateway.client_hub.has_ever_initialized_clients()
-            && !gateway.client_hub.has_initialized_clients()
+            && !gateway.client_hub.keeps_server_running()
     }
 
     pub fn shutdown(&self, cause: ShutdownCause) -> Result<ShutdownCompletion, RuntimeError> {

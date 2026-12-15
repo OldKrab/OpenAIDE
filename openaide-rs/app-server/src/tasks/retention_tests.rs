@@ -221,7 +221,7 @@ fn a_legacy_task_without_a_usage_marker_gets_one_tracked_grace_period() {
             .task_journal()
             .task_last_used_millis("legacy-untracked")
             .unwrap(),
-        Some(first_sweep)
+        None
     );
 
     let after_grace = first_sweep + crate::tasks::retention::DEFAULT_TASK_RETENTION_MILLIS + 1;

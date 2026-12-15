@@ -3,7 +3,7 @@ use openaide_app_server_protocol::methods::{
 };
 use serde_json::{json, Value};
 
-use crate::client_lifecycle::ConnectionId;
+use crate::client_lifecycle::{ConnectionId, LOCAL_HTTP_CONNECTION_PREFIX};
 use crate::logging;
 use crate::protocol_edge::outbox::ProtocolExchange;
 use crate::protocol_edge::stdio::wire::{
@@ -413,7 +413,9 @@ pub(super) fn valid_connection_id(value: Option<&str>) -> Option<ConnectionId> {
     {
         return None;
     }
-    Some(ConnectionId::new(format!("local-http:{value}")))
+    Some(ConnectionId::new(format!(
+        "{LOCAL_HTTP_CONNECTION_PREFIX}{value}"
+    )))
 }
 
 #[cfg(test)]

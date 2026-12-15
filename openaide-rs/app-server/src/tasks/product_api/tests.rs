@@ -62,6 +62,12 @@ use std::time::Instant;
 #[path = "adopt_native_session_tests.rs"]
 mod adopt_native_session_tests;
 
+#[path = "catalog_wake_tests.rs"]
+mod catalog_wake_tests;
+
+#[path = "released_session_recovery_tests.rs"]
+mod released_session_recovery_tests;
+
 #[path = "native_catalog_refresh_tests.rs"]
 mod native_catalog_refresh_tests;
 

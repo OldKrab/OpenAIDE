@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
+use crate::agent::acp_background_work::BackgroundWork;
 use crate::agent::acp_schema::InitializeResponse;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::Agent;
@@ -115,6 +116,7 @@ pub(super) struct AcpAgentProcessOpen {
         tokio::sync::watch::Receiver<crate::agent::attached_native_session::SessionIdleTimeouts>,
     /// Receives the started session before startup is reported, then moves to the event loop.
     pub(super) snapshot: crate::agent::attached_native_session::SessionSnapshotPublisher,
+    pub(super) release: crate::agent::attached_native_session::SessionRelease,
 }
 
 pub(super) struct AcpAgentProcessInput {
@@ -202,6 +204,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
         session_event_sinks.clone(),
     );
     let session_background_works = native_subagents.background_works();
+    let process_background_works = native_subagents.background_works();
     let session_traces: crate::agent::acp_host_capabilities::AcpSessionTraceMap = Arc::default();
     let diagnostic_current_prompts = current_prompts.clone();
     let diagnostic_active_session_ids = active_session_ids.clone();
@@ -471,7 +474,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
     let (result, selected_shutdown, idle_timeout) = tokio::select! {
         result = connection => (result.map_err(acp_error), false, None),
         _ = shutdown_rx.changed() => (Ok(()), true, None),
-        timeout = lifetime.expired() => (Ok(()), true, Some(timeout)),
+        timeout = lifetime.expired(|| BackgroundWork::any_keeps_session(&process_background_works)) => (Ok(()), true, Some(timeout)),
     };
     // Shutdown and transport completion can become ready in the same scheduler turn. The
     // authoritative control signal wins even when `select!` observes the connection first.
@@ -508,6 +511,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
                 "exit_signal": terminal.exit_signal,
                 "active_session_count": terminal.active_session_count,
                 "active_prompt_count": terminal.active_prompt_count,
+                "retention": lifetime.retention_report(),
             }),
         ),
         Err(_) => logging::warn(
@@ -524,6 +528,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
                 "exit_signal": terminal.exit_signal,
                 "active_session_count": terminal.active_session_count,
                 "active_prompt_count": terminal.active_prompt_count,
+                "retention": lifetime.retention_report(),
             }),
         ),
     }
@@ -661,6 +666,7 @@ async fn open_on_shared_process(
         terminal_owner_id,
         session_idle,
         snapshot,
+        release,
     } = open;
     terminal_registry.begin_open(terminal_owner_id);
     let terminal_owner = terminal_registry.owner(terminal_owner_id);
@@ -741,7 +747,10 @@ async fn open_on_shared_process(
     let session_traces_for_task = Arc::clone(session_traces);
     let session_id_for_task = session_id.clone();
     let process_lifetime = process_lifetime.clone();
+    let session_ended = release.ended_on_drop();
     tokio::spawn(async move {
+        // Last to drop: until then this process rejects the session as already attached.
+        let _session_ended = session_ended;
         let result = AttachedNativeSession::run(AttachedNativeSessionRunInput {
             opened,
             request_agent_id,
@@ -759,6 +768,7 @@ async fn open_on_shared_process(
             session_idle,
             process_lifetime,
             snapshot,
+            release,
         })
         .await;
         let _ = tokio::task::spawn_blocking(move || terminal_owner.close()).await;

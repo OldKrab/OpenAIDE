@@ -3,9 +3,10 @@ use std::sync::Arc;
 use crate::agent::status_cache::AgentStatusCache;
 use crate::agent::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentProbeRequest, AgentPrompt, AgentRuntime, AgentSession,
-    AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionKey, AgentSessionLoad,
-    AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart,
+    AgentLoadedSession, AgentProbeRequest, AgentProcessRun, AgentPrompt, AgentRuntime,
+    AgentSession, AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionHold,
+    AgentSessionKey, AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest,
+    AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{
@@ -72,6 +73,10 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
         self.inner.shutdown_agent(agent_id)
     }
 
+    fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.inner.process_run(agent_id)
+    }
+
     fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -79,13 +84,16 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
         let agent_id = request.agent_id.clone();
         let result = self.inner.list_sessions(request);
         let snapshot = self.statuses.snapshot(&agent_id);
-        let probe = if snapshot.auth_methods.is_empty()
+        let incomplete = snapshot.auth_methods.is_empty()
             || matches!(
                 snapshot.status,
                 AgentStatus::Launching | AgentStatus::Installing | AgentStatus::Disconnected
-            ) {
+            );
+        // The probe only completes what this listing already learned, so it must not
+        // start an Agent the listing left stopped.
+        let probe = if incomplete && !matches!(result, Err(RuntimeError::AgentStopped(_))) {
             self.inner
-                .probe(AgentProbeRequest {
+                .probe_running(AgentProbeRequest {
                     agent_id: agent_id.clone(),
                 })
                 .ok()
@@ -142,6 +150,10 @@ impl AgentRuntime for AgentStatusRecordingRuntime {
         let result = self.inner.resume_session(request);
         self.record_session_outcome(&agent_id, &result);
         result
+    }
+
+    fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.inner.hold_session(session)
     }
 
     fn attach_session_event_sink(

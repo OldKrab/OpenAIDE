@@ -217,6 +217,10 @@ impl AcpHostCapabilityHandlers {
         let Some(sink) = sink else {
             return Ok(ElicitationCreateResponse::Cancel);
         };
+        let root_session_id = child_attribution
+            .as_ref()
+            .map_or(&session_id, |(root_session_id, _)| root_session_id);
+        let _open_question = self.native_subagents.question_opened(root_session_id);
         let Some(schema) = request.requested_schema else {
             let _ = sink.record_question_error("The Agent sent an invalid question.".to_string());
             return Err(invalid_params("form elicitation requires requestedSchema"));

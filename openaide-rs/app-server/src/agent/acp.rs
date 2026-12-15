@@ -9,9 +9,10 @@ use crate::agent::registry_handle::AgentRegistryHandle;
 use crate::agent::status_cache::AgentStatusCache;
 use crate::agent::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentProbeRequest, AgentPrompt, AgentRuntime, AgentSession,
-    AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionKey, AgentSessionLoad,
-    AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart,
+    AgentLoadedSession, AgentProbeRequest, AgentProcessRun, AgentPrompt, AgentRuntime,
+    AgentSession, AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionHold,
+    AgentSessionKey, AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest,
+    AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::host::HostBridge;
@@ -137,7 +138,11 @@ impl AcpAgentRuntime {
 
 impl AgentRuntime for AcpAgentRuntime {
     fn probe(&self, request: AgentProbeRequest) -> Result<AgentProbeResult, RuntimeError> {
-        self.kernel.probe(request)
+        self.kernel.probe(request, true)
+    }
+
+    fn probe_running(&self, request: AgentProbeRequest) -> Result<AgentProbeResult, RuntimeError> {
+        self.kernel.probe(request, false)
     }
 
     fn authenticate(
@@ -166,6 +171,10 @@ impl AgentRuntime for AcpAgentRuntime {
         self.kernel.shutdown_agent(agent_id)
     }
 
+    fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.kernel.process_run(agent_id)
+    }
+
     fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -190,6 +199,10 @@ impl AgentRuntime for AcpAgentRuntime {
 
     fn resume_session(&self, request: AgentSessionResume) -> Result<AgentSession, RuntimeError> {
         self.kernel.resume_session(request)
+    }
+
+    fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.kernel.hold_session(session)
     }
 
     fn attach_session_event_sink(

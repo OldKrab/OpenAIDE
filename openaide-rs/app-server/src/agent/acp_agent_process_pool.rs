@@ -23,15 +23,18 @@ use crate::agent::managed_acp_provisioner::{
 };
 use crate::agent::registry_handle::AgentRegistryHandle;
 use crate::agent::{
-    AgentAuthenticateRequest, AgentForkedSession, AgentListSessionsRequest, AgentSecretResolver,
+    AgentAuthenticateRequest, AgentForkedSession, AgentProcessRun, AgentSecretResolver,
     AgentSessionDelete, AgentSessionFork,
 };
 use crate::logging;
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::host::HostBridge;
 
+#[path = "acp_process_listing.rs"]
+mod listing;
+
 const DEFAULT_LIST_TIMEOUT: Duration = Duration::from_secs(30);
-const LIST_REPLY_TIMEOUT_GRACE: Duration = Duration::from_secs(1);
+
 /// Outlasts the process's own bound on the request, so the process reports the timeout.
 const ACCOUNT_LIMITS_REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a process that has not answered `initialize` survives request timeouts. A
@@ -199,17 +202,19 @@ impl AcpAgentProcessPool {
         self.list_timeout = timeout;
     }
 
+    pub(super) fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.existing_process(agent_id)
+            .map_or(AgentProcessRun::Stopped, |process| {
+                AgentProcessRun::Running(process.lifetime.operation_id().to_string())
+            })
+    }
+
     pub(super) fn open_session(
         &self,
         agent_id: &str,
         mut open: AcpAgentProcessOpen,
     ) -> Result<AcpAgentProcessSession, RuntimeError> {
-        if let Some((process, operation)) = self.existing_process(agent_id).and_then(|process| {
-            process
-                .lifetime
-                .acquire()
-                .map(|operation| (process, operation))
-        }) {
+        if let Ok((process, operation)) = self.running_process(agent_id) {
             let owner_id = open.terminal_owner_id;
             match process.open_tx.send(open) {
                 Ok(()) => {
@@ -246,114 +251,6 @@ impl AcpAgentProcessPool {
         reason: ProcessStopReason,
     ) {
         self.stop_process(agent_id, &session.process, reason);
-    }
-
-    pub(super) fn list_sessions(
-        &self,
-        request: AgentListSessionsRequest,
-        preferred_auth_method_id: Option<String>,
-        process_operation: &Mutex<()>,
-    ) -> Result<crate::protocol::model::AgentListSessionsResult, RuntimeError> {
-        let agent_id = request.agent_id.clone();
-        let operation_id = request.operation_id.clone();
-        let started_at = Instant::now();
-        let mut attempts = 0;
-        // The last attempt's dispatch timings, reported with the terminal event.
-        let mut lock_wait_ms = 0;
-        let mut dispatch_ms = 0;
-        logging::info(
-            "acp_session_list_started",
-            serde_json::json!({
-                "operation": "agent/list_sessions/page", "operation_id": operation_id,
-                "agent_id": agent_id, "attempt": 1,
-            }),
-        );
-        let result = (|| {
-            for attempt in 1..=2 {
-                attempts = attempt;
-                // Serialize process launch/dispatch with lifecycle mutations, then release
-                // before the reply. Independent history reads share one live Agent process.
-                let queued_at = Instant::now();
-                let dispatch = lock_listing_dispatch(process_operation, self.list_timeout)?;
-                lock_wait_ms = queued_at.elapsed().as_millis();
-                let dispatch_started = Instant::now();
-                let (process, _operation) = self.get_or_launch_process(&agent_id)?;
-                let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-                let sent = process.list_tx.send(AcpAgentProcessList {
-                    request: request.clone(),
-                    preferred_auth_method_id: preferred_auth_method_id.clone(),
-                    timeout: self.list_timeout,
-                    reply_tx,
-                });
-                drop(dispatch);
-                dispatch_ms = dispatch_started.elapsed().as_millis();
-                if sent.is_err() {
-                    self.remove_process_if_current(&agent_id, &process);
-                    if attempt == 1 {
-                        logging::info(
-                            "acp_session_list_retry",
-                            serde_json::json!({
-                                "operation": "agent/list_sessions",
-                                "operation_id": operation_id,
-                                "agent_id": agent_id,
-                                "attempt": 2,
-                                "reason": "process_ended",
-                            }),
-                        );
-                        continue;
-                    }
-                    return Err(RuntimeError::NotReady(
-                        "ACP agent process ended before session listing".to_string(),
-                    ));
-                }
-                match reply_rx
-                    .recv_timeout(self.list_timeout.saturating_add(LIST_REPLY_TIMEOUT_GRACE))
-                {
-                    Ok(result) => return result,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        self.remove_process_if_current(&agent_id, &process);
-                        if attempt == 1 {
-                            logging::info(
-                                "acp_session_list_retry",
-                                serde_json::json!({
-                                    "operation": "agent/list_sessions",
-                                    "operation_id": operation_id,
-                                    "agent_id": agent_id,
-                                    "attempt": 2,
-                                    "reason": "process_ended",
-                                }),
-                            );
-                            continue;
-                        }
-                        return Err(RuntimeError::NotReady(
-                            "ACP agent process ended during session listing".to_string(),
-                        ));
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        // The async ACP request owns the listing deadline. This receiver is only a
-                        // worker watchdog and must never terminate a process with live attachments.
-                        return Err(RuntimeError::NotReady(
-                            "ACP session listing timed out".to_string(),
-                        ));
-                    }
-                }
-            }
-            unreachable!("ACP session listing attempts are bounded")
-        })();
-        let fields = serde_json::json!({
-            "operation": "agent/list_sessions/page", "operation_id": operation_id,
-            "agent_id": agent_id, "attempt": attempts,
-            "outcome": if result.is_ok() { "completed" } else { "failed" },
-            "duration_ms": started_at.elapsed().as_millis(),
-            "lock_wait_ms": lock_wait_ms, "dispatch_ms": dispatch_ms,
-            "error_kind": result.as_ref().err().map(RuntimeError::reason),
-        });
-        if result.is_ok() {
-            logging::info("acp_session_list_completed", fields);
-        } else {
-            logging::warn("acp_session_list_failed", fields);
-        }
-        result
     }
 
     pub(super) fn fork_session(
@@ -396,8 +293,13 @@ impl AcpAgentProcessPool {
         &self,
         agent_id: &str,
         timeout: std::time::Duration,
+        wakes_agent: bool,
     ) -> Result<crate::protocol::model::AgentProbeResult, RuntimeError> {
-        let (process, _operation) = self.get_or_launch_process(agent_id)?;
+        let (process, _operation) = if wakes_agent {
+            self.get_or_launch_process(agent_id)?
+        } else {
+            self.running_process(agent_id)?
+        };
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         process
             .control_tx
@@ -485,7 +387,7 @@ impl AcpAgentProcessPool {
         let (result, reconnect) = result?;
         if reconnect {
             self.stop_process(&agent_id, &process, ProcessStopReason::AuthReconnect);
-            self.probe(&agent_id, Duration::from_secs(30))?;
+            self.probe(&agent_id, Duration::from_secs(30), true)?;
         }
         Ok(result)
     }
@@ -572,7 +474,7 @@ impl AcpAgentProcessPool {
         &self,
         agent_id: &str,
     ) -> Result<AccountLimitsRead, RuntimeError> {
-        let (process, operation) = self.get_or_launch_process(agent_id)?;
+        let (process, operation) = self.running_process(agent_id)?;
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         process
             .control_tx
@@ -639,12 +541,24 @@ impl AcpAgentProcessPool {
         &self,
         agent_id: &str,
     ) -> Result<(AcpAgentProcessClient, ProcessOperation), RuntimeError> {
-        if let Some(process) = self.existing_process(agent_id) {
-            if let Some(operation) = process.lifetime.acquire() {
-                return Ok((process, operation));
-            }
+        match self.running_process(agent_id) {
+            Err(RuntimeError::AgentStopped(_)) => self.launch_process(agent_id, None),
+            running => running,
         }
-        self.launch_process(agent_id, None)
+    }
+
+    /// The Agent's current process, held for the caller. Reads that must not start an
+    /// Agent use this instead of `get_or_launch_process`.
+    fn running_process(
+        &self,
+        agent_id: &str,
+    ) -> Result<(AcpAgentProcessClient, ProcessOperation), RuntimeError> {
+        self.existing_process(agent_id)
+            .and_then(|process| {
+                let operation = process.lifetime.acquire()?;
+                Some((process, operation))
+            })
+            .ok_or_else(|| RuntimeError::AgentStopped(agent_id.to_string()))
     }
 
     fn launch_process(
@@ -779,35 +693,6 @@ impl AcpAgentProcessPool {
         drop(list_tx);
         drop(control_tx);
         Ok((process, operation))
-    }
-}
-
-/// User authentication can hold the lifecycle gate indefinitely; passive discovery
-/// must settle within its own deadline so Navigation can expose a retry.
-fn lock_listing_dispatch(
-    gate: &Mutex<()>,
-    timeout: Duration,
-) -> Result<std::sync::MutexGuard<'_, ()>, RuntimeError> {
-    let started = Instant::now();
-    loop {
-        match gate.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err(RuntimeError::Internal(
-                    "ACP Agent process operation lock poisoned".into(),
-                ))
-            }
-            Err(std::sync::TryLockError::WouldBlock) if started.elapsed() < timeout => {
-                thread::sleep(
-                    Duration::from_millis(10).min(timeout.saturating_sub(started.elapsed())),
-                );
-            }
-            Err(_) => {
-                return Err(RuntimeError::NotReady(
-                    "Agent is busy; retry history refresh".into(),
-                ))
-            }
-        }
     }
 }
 

@@ -86,6 +86,12 @@ impl AcpAgentConfig {
         }
     }
 
+    /// A missing OpenCode binary falls back to a launch that can install a package.
+    pub(super) fn would_download_opencode(&self) -> bool {
+        self.agent_id == OPENCODE_AGENT_ID
+            && matches!(self.args.as_slice(), [flag, package, ..] if flag == "-y" && package == "opencode-ai")
+    }
+
     pub(crate) fn to_acp_agent(
         &self,
         trace: Option<AcpTraceSession>,

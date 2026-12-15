@@ -13,6 +13,9 @@ pub enum RuntimeError {
     NativeSessionMissing(String),
     #[error("runtime not ready: {0}")]
     NotReady(String),
+    /// The Agent has no process and the request may not start one.
+    #[error("agent is stopped: {0}")]
+    AgentStopped(String),
     #[error("conflict: {0}")]
     Conflict(String),
     /// A non-replayed external mutation may have committed before its response was lost.
@@ -47,6 +50,7 @@ impl RuntimeError {
             RuntimeError::TaskNotFound(_) | RuntimeError::NativeSessionMissing(_) => -32005,
             RuntimeError::Conflict(_) | RuntimeError::OutcomeUnknown(_) => -32009,
             RuntimeError::NotReady(_)
+            | RuntimeError::AgentStopped(_)
             | RuntimeError::AuthRequired(_)
             | RuntimeError::SetupRequired(_)
             | RuntimeError::NodeJsRequired(_) => -32002,
@@ -64,6 +68,7 @@ impl RuntimeError {
             RuntimeError::TaskNotFound(_) => "task_not_found",
             RuntimeError::NativeSessionMissing(_) => "native_session_missing",
             RuntimeError::NotReady(_) => "not_ready",
+            RuntimeError::AgentStopped(_) => "agent_stopped",
             RuntimeError::Conflict(_) => "conflict",
             RuntimeError::OutcomeUnknown(_) => "outcome_unknown",
             RuntimeError::AuthRequired(_) => "auth_required",

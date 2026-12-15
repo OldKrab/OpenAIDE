@@ -85,6 +85,9 @@ struct NativeCatalogRefreshState {
     /// Projects with a deepening run in flight. Their target lives on the demand board.
     deepening_projects: HashSet<String>,
     running: bool,
+    startup_requested: bool,
+    /// A sleeping Agent cannot prove that an earlier partial listing is now complete.
+    pending_history: HashMap<String, HashSet<String>>,
     /// Who asked during the current run, so the run that answers them can name its cause.
     trailing_requester: Option<NativeCatalogRefreshRequester>,
     last_run_started_at: Option<Instant>,
@@ -120,6 +123,12 @@ impl NativeCatalogRefreshCoordinator {
         };
         let queue_ms = started_at.elapsed().as_millis();
         let result = gateway.list_sessions(request);
+        if matches!(
+            result,
+            Err(crate::protocol::errors::RuntimeError::AgentStopped(_))
+        ) {
+            return result;
+        }
         // The Agent listing logs every page; this layer adds only the shared-budget
         // wait and the failure, so a healthy refresh stays quiet.
         let fields = serde_json::json!({
@@ -174,6 +183,33 @@ impl NativeCatalogRefreshCoordinator {
             .expect("Native Session catalog refresh state poisoned")
             .trailing_requester
             .is_some()
+    }
+
+    /// Startup is the first subscription with actual history demand, per App Server.
+    pub(super) fn first_subscription(&self) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .expect("Native Session catalog refresh state poisoned");
+        !std::mem::replace(&mut state.startup_requested, true)
+    }
+
+    /// Only replace depth information for providers that actually answered.
+    pub(super) fn update_pending_history(
+        &self,
+        project: &str,
+        enabled: &HashSet<String>,
+        listed: &HashSet<String>,
+        more: HashSet<String>,
+    ) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .expect("Native Session catalog refresh state poisoned");
+        let pending = state.pending_history.entry(project.to_owned()).or_default();
+        pending.retain(|id| enabled.contains(id) && !listed.contains(id));
+        pending.extend(more);
+        !pending.is_empty()
     }
 
     fn begin_ordinary_refresh(&self) {
@@ -258,7 +294,13 @@ impl TaskProductApi {
                 .lock()
                 .expect("Native Session catalog refresh state poisoned");
             if state.running {
-                state.trailing_requester = Some(requester);
+                // A background notification must not swallow an explicit refresh.
+                use NativeCatalogRefreshRequester::{ClientRefresh, NavigationSubscribed};
+                state.trailing_requester = Some(match (state.trailing_requester, requester) {
+                    (Some(ClientRefresh), _) | (_, ClientRefresh) => ClientRefresh,
+                    (Some(NavigationSubscribed), _) => NavigationSubscribed,
+                    _ => requester,
+                });
                 return;
             }
             state.running = true;
@@ -278,7 +320,11 @@ impl TaskProductApi {
                 serde_json::json!({ "operation": "agent/list_sessions", "operation_id": operation_id, "requester": requester.as_str(), "attempt": 1 }),
             );
             let refresh = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                api.refresh_native_session_project_trees_with_id(None, &operation_id)
+                api.refresh_native_session_project_trees_with_id(
+                    None,
+                    Some(requester),
+                    &operation_id,
+                )
             }))
             .unwrap_or_else(|_| {
                 Err(super::internal_error(
@@ -412,6 +458,7 @@ impl TaskProductApi {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 api.refresh_native_session_project_trees_with_id(
                     Some(project_id.as_str()),
+                    None,
                     &operation_id,
                 )
             }))
@@ -626,6 +673,7 @@ impl TaskProductApi {
                 .list_sessions(
                     &self.agent_gateway,
                     AgentListSessionsRequest {
+                        wakes_agent: true,
                         operation_id: uuid::Uuid::new_v4().to_string(),
                         agent_id: params.agent_id.as_str().to_string(),
                         cwd: Some(project.workspace_root.clone()),

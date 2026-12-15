@@ -65,6 +65,7 @@ fn prompt_returns_terminal_error_while_attachment_reply_is_pending() {
     let terminal_error = Arc::new(Mutex::new(None));
     let attachment = AttachedNativeSession::new(
         AttachedNativeSessionChannels {
+            release: Default::default(),
             command_tx,
             config_tx,
             cancel_tx,

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Notify;
 
+use crate::agent::acp_host_capabilities::AcpSessionBackgroundWorkMap;
 use crate::agent::acp_schema::SessionId;
 use crate::agent::acp_trace::AcpTraceSession;
 use crate::agent::events::{AgentBackgroundCommand, AgentBackgroundWork};
@@ -206,6 +207,14 @@ pub(crate) struct BackgroundWork {
     changed: Arc<Notify>,
 }
 
+pub(super) struct OpenQuestion(BackgroundWork);
+
+impl Drop for OpenQuestion {
+    fn drop(&mut self) {
+        self.0.state().open_questions -= 1;
+    }
+}
+
 /// A background command ended; reported once to the Task's Tool row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FinishedCommand {
@@ -228,6 +237,8 @@ struct State {
     /// The Agent's last reported state was a working one. The prompt response
     /// clears it, so during a hold it means a cycle the Agent started itself.
     agent_running: bool,
+    /// Agent questions the user has not answered yet, with or without a turn.
+    open_questions: usize,
     /// When the Agent started a cycle that no turn owns. Diagnostics only.
     unowned_cycle_started: Option<Instant>,
 }
@@ -487,17 +498,33 @@ impl BackgroundWork {
         holds
     }
 
-    pub(super) fn is_holding(&self) -> bool {
-        self.state().hold_started.is_some()
+    /// Whether releasing the session would end work the Agent does without a turn, or
+    /// drop a question the user still sees.
+    pub(super) fn keeps_session(&self) -> bool {
+        let state = self.state();
+        !state.live_tasks.is_empty()
+            || !state.running_subagents.is_empty()
+            || state.agent_running
+            || state.open_questions > 0
     }
 
-    /// Whether idle release must leave the session open. A cycle the Agent
-    /// started itself can sit silent for a long time, for example while it
-    /// waits on a Question, and a live command or Subagent still needs the
-    /// session to report back. Closing it would end that work.
-    pub(super) fn keeps_session_open(&self) -> bool {
-        let state = self.state();
-        state.agent_running || !state.live_tasks.is_empty() || !state.running_subagents.is_empty()
+    /// Whether any session of one process does such work.
+    pub(super) fn any_keeps_session(works: &AcpSessionBackgroundWorkMap) -> bool {
+        works
+            .lock()
+            .expect("ACP background work map lock poisoned")
+            .values()
+            .any(Self::keeps_session)
+    }
+
+    /// Counts a question as open until the guard drops.
+    pub(super) fn question_opened(&self) -> OpenQuestion {
+        self.state().open_questions += 1;
+        OpenQuestion(self.clone())
+    }
+
+    pub(super) fn is_holding(&self) -> bool {
+        self.state().hold_started.is_some()
     }
 
     /// What the Task shows of this work: the live commands, and whether they

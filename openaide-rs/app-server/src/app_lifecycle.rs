@@ -76,19 +76,23 @@ impl AppLifecycle {
         self.state
     }
 
-    pub fn admit_initialize(&mut self, _now: AppServerTime) -> InitializeAdmission {
+    /// `may_hold` is whether this client can keep the App Server running; one that cannot is
+    /// refused while draining instead of reviving a server whose owner left.
+    pub fn admit_initialize(&mut self, _now: AppServerTime, may_hold: bool) -> InitializeAdmission {
         match self.state {
             LifecycleState::Running => InitializeAdmission::Accepted,
-            LifecycleState::Draining => {
+            LifecycleState::Draining if may_hold => {
                 self.state = LifecycleState::Running;
                 InitializeAdmission::AcceptedAndAbortedDraining
             }
-            LifecycleState::Stopping => InitializeAdmission::Rejected(ProtocolError {
-                code: ProtocolErrorCode::ServerStopping,
-                message: "App Server is stopping".to_string(),
-                recoverable: true,
-                target: None,
-            }),
+            LifecycleState::Draining | LifecycleState::Stopping => {
+                InitializeAdmission::Rejected(ProtocolError {
+                    code: ProtocolErrorCode::ServerStopping,
+                    message: "App Server is stopping".to_string(),
+                    recoverable: true,
+                    target: None,
+                })
+            }
         }
     }
 
