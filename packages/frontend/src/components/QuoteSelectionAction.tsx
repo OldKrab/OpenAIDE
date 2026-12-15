@@ -135,15 +135,25 @@ function readQuoteSelection(root: HTMLElement, docked: boolean): QuoteSelection 
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
   const startSource = quoteSourceForNode(range.startContainer);
-  const endSource = quoteSourceForNode(range.endContainer);
-  if (!startSource || startSource !== endSource || !root.contains(startSource)) return undefined;
+  if (!startSource || !root.contains(startSource)) return undefined;
+  let textRange = range;
+  if (quoteSourceForNode(range.endContainer) !== startSource) {
+    // Chromium can include the final paragraph break by ending at offset
+    // zero in the next control. Keep the native selection intact for Copy.
+    if (range.endOffset !== 0) return undefined;
+    const tail = range.cloneRange();
+    tail.setStartAfter(startSource);
+    if (tail.toString().trim()) return undefined;
+    textRange = range.cloneRange();
+    textRange.setEnd(startSource, startSource.childNodes.length);
+  }
   const text = quoteableSelectionText(selection.toString());
   if (!text) return undefined;
   if (docked) return { source: startSource, text, x: 0, y: 0, placement: "docked", viewportWidth: 0 };
   // Range end follows document order. Selection focus is the actual endpoint
   // where a pointer or keyboard selection finished, including backward drags.
-  const rect = selectionFocusRect(selection, range, root.ownerDocument)
-    ?? range.getBoundingClientRect?.()
+  const rect = selectionFocusRect(selection, textRange)
+    ?? textRange.getBoundingClientRect?.()
     ?? startSource.getBoundingClientRect();
   const viewportWidth = root.ownerDocument.defaultView?.innerWidth ?? 0;
   const placement = rect.top < 44 ? "below" : "above";
@@ -157,15 +167,16 @@ function readQuoteSelection(root: HTMLElement, docked: boolean): QuoteSelection 
   };
 }
 
-function selectionFocusRect(selection: Selection, selectionRange: Range, document: Document) {
+function selectionFocusRect(selection: Selection, selectionRange: Range) {
   if (!selection.focusNode) return undefined;
-  const focusRange = document.createRange();
+  const focusStartsRange = selection.focusNode === selectionRange.startContainer
+    && selection.focusOffset === selectionRange.startOffset;
   try {
-    focusRange.setStart(selection.focusNode, selection.focusOffset);
-    focusRange.collapse(true);
+    const focusRange = selectionRange.cloneRange();
+    focusRange.collapse(focusStartsRange);
     const focusRect = focusRange.getBoundingClientRect?.();
     if (focusRect && focusRect.height > 0) return focusRect;
-    return selectionRangeEndpointRect(selection, selectionRange);
+    return selectionRangeEndpointRect(focusStartsRange, selectionRange);
   } catch {
     // A DOM mutation can invalidate the selection between qualification and
     // geometry lookup. Fall back to the selection range for this paint only.
@@ -173,11 +184,9 @@ function selectionFocusRect(selection: Selection, selectionRange: Range, documen
   }
 }
 
-function selectionRangeEndpointRect(selection: Selection, range: Range) {
+function selectionRangeEndpointRect(focusStartsRange: boolean, range: Range) {
   const rects = Array.from(range.getClientRects?.() ?? []);
   if (!rects.length) return undefined;
-  const focusStartsRange = selection.focusNode === range.startContainer
-    && selection.focusOffset === range.startOffset;
   const lineRect = focusStartsRange ? rects[0] : rects.at(-1)!;
   const x = focusStartsRange ? lineRect.left : lineRect.right;
   return {
