@@ -10,7 +10,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { Check, CircleAlert, Copy } from "lucide-react";
+import { Check, CircleAlert, Copy, WrapText } from "lucide-react";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -247,8 +247,15 @@ function isMermaidCode(children: ReactNode) {
 
 type CopyState = "idle" | "copied" | "failed";
 
+/**
+ * Code blocks keep their source lines by default, so a column-aligned scheme stays intact. Whether a
+ * block reads better wrapped, such as text to paste, is the reader's call, per block: the content
+ * alone cannot tell a scheme from prose. The choice is presentation state and lasts while the block
+ * stays mounted.
+ */
 function MarkdownCopyBlock({ children, kind, text }: { children: ReactNode; kind: "code" | "quote"; text: string }) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
+  const [wrapped, setWrapped] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(resetTimer.current), []);
   const capitalizedKind = kind === "code" ? "Code" : "Quote";
@@ -258,31 +265,52 @@ function MarkdownCopyBlock({ children, kind, text }: { children: ReactNode; kind
       ? { label: `Copy ${kind} failed`, text: "Copy failed", title: "Copy failed" }
       : { label: `Copy ${kind}`, text: "", title: `Copy ${kind}` };
   const Icon = copyState === "copied" ? Check : copyState === "failed" ? CircleAlert : Copy;
+  const copyButton = (
+    <button
+      aria-label={feedback.label}
+      className={`agent-markdown-copy agent-markdown-${kind}-copy`}
+      onClick={async () => {
+        clearTimeout(resetTimer.current);
+        try {
+          await copyText(text);
+          setCopyState("copied");
+        } catch (error) {
+          console.warn(`Failed to copy a Markdown ${kind} block.`, {
+            error_kind: error instanceof Error && error.name ? error.name : typeof error,
+          });
+          setCopyState("failed");
+        }
+        resetTimer.current = setTimeout(() => setCopyState("idle"), 1_400);
+      }}
+      title={feedback.title}
+      type="button"
+    >
+      <Icon aria-hidden="true" size={13} />
+      {feedback.text ? <span aria-live="polite">{feedback.text}</span> : null}
+    </button>
+  );
 
   return (
-    <div className={`agent-markdown-copy-block agent-markdown-${kind}-block`} data-copy-state={copyState}>
-      <button
-        aria-label={feedback.label}
-        className={`agent-markdown-copy agent-markdown-${kind}-copy`}
-        onClick={async () => {
-          clearTimeout(resetTimer.current);
-          try {
-            await copyText(text);
-            setCopyState("copied");
-          } catch (error) {
-            console.warn(`Failed to copy a Markdown ${kind} block.`, {
-              error_kind: error instanceof Error && error.name ? error.name : typeof error,
-            });
-            setCopyState("failed");
-          }
-          resetTimer.current = setTimeout(() => setCopyState("idle"), 1_400);
-        }}
-        title={feedback.title}
-        type="button"
-      >
-        <Icon aria-hidden="true" size={13} />
-        {feedback.text ? <span aria-live="polite">{feedback.text}</span> : null}
-      </button>
+    <div
+      className={`agent-markdown-copy-block agent-markdown-${kind}-block`}
+      data-copy-state={copyState}
+      data-wrap={kind === "code" ? String(wrapped) : undefined}
+    >
+      {kind === "code" ? (
+        <div className="agent-markdown-code-actions">
+          <button
+            aria-label="Wrap lines"
+            aria-pressed={wrapped}
+            className="agent-markdown-wrap"
+            onClick={() => setWrapped((current) => !current)}
+            title="Wrap lines"
+            type="button"
+          >
+            <WrapText aria-hidden="true" size={13} />
+          </button>
+          {copyButton}
+        </div>
+      ) : copyButton}
       {children}
     </div>
   );

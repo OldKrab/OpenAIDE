@@ -184,7 +184,7 @@ Desktop implementation uses OpenAIDE semantic tokens as its shared vocabulary. A
 
 ## 4. Typography
 
-The system UI stack provides native text rendering on macOS and Windows. One sans family carries the interface. Monospace is reserved for paths, commands, revisions, terminal output, and other code-like values. Platforms without one of the named monospace fonts, such as Android and Linux, use the bundled OpenAIDE Mono, a JetBrains Mono subset. Their system monospace fonts can lack box-drawing glyphs, which misaligns diagrams. Code blocks keep their source lines and scroll sideways instead of wrapping, so column-aligned text stays aligned.
+The system UI stack provides native text rendering on macOS and Windows. One sans family carries the interface. Monospace is reserved for paths, commands, revisions, terminal output, and other code-like values. Platforms without one of the named monospace fonts, such as Android and Linux, use the bundled OpenAIDE Mono, a JetBrains Mono subset. Their system monospace fonts can lack box-drawing glyphs, which misaligns diagrams. Code blocks keep their source lines and scroll sideways instead of wrapping, so column-aligned text stays aligned. A Wrap button beside Copy lets the reader wrap one block, such as text to paste, because the content alone cannot tell a scheme from prose.
 
 ### Hierarchy
 
