@@ -1,6 +1,8 @@
 use crate::file_references::*;
 use crate::project_files::*;
-use crate::snapshot::{AgentConfigPreferencesSnapshot, AgentConfigPreferencesState};
+use crate::snapshot::{
+    AgentConfigPreferencesSnapshot, AgentConfigPreferencesState, AgentMessagePhase,
+};
 use crate::task::{
     ConfigPreferencesResolution, TaskResolveConfigPreferencesParams,
     TaskResolveConfigPreferencesResult,
@@ -753,6 +755,7 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<TaskSendBlocker>(output, config);
     push_decl::<TaskSendBlockerKind>(output, config);
     push_decl::<ChatSnapshot>(output, config);
+    push_decl::<AgentMessagePhase>(output, config);
     push_decl::<ChatItem>(output, config);
     push_decl::<ChatRole>(output, config);
     push_decl::<ChatItemStatus>(output, config);

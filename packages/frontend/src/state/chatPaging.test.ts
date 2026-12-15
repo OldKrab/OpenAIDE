@@ -78,6 +78,53 @@ describe("chatPaging", () => {
     });
   });
 
+  it("keeps progress visible until a marked answer starts, then folds the whole run in order across pages", () => {
+    const before = [
+      agentMessage("p1", "Reading", "commentary"),
+      activityMessage("read", "Read", "completed", true, [{ kind: "tool", name: "read", status: "completed" }]),
+      thoughtMessage("t", "Check"),
+      agentMessage("p2", "Checked", "commentary"),
+    ];
+    const final = agentMessage("reply", "Result", "completedAnswer");
+    expect(renderedChat(snapshot(before), undefined).items.map(row => row.message_id))
+      .toEqual(["p1", "read", "p2"]);
+    // An unmarked reply is not known to end the work, so the notes stay where they are.
+    expect(renderedChat(snapshot([...before, agentMessage("reply", "Res")]), undefined).items.map(row => row.message_id))
+      .toEqual(["p1", "read", "p2", "reply"]);
+    // The first chunk of a marked answer folds them, before App Server confirms the turn.
+    expect(renderedChat(snapshot([...before, agentMessage("reply", "Res", "finalAnswer")]), undefined).items)
+      .toMatchObject([{ message_id: "p1", message: { kind: "activity", collapsed: true } }, { message_id: "reply" }]);
+    const chat = renderedChat(snapshot([before[3], final]), {
+      olderItems: before.slice(0, 3), pending: false, hasBefore: false,
+    });
+    expect(chat.items).toMatchObject([
+      { message: { kind: "activity", collapsed: true, steps: [
+        { kind: "commentary", message_id: "p1", text: "Reading" },
+        { kind: "tool", name: "read" },
+        { kind: "thought", message_id: "t" },
+        { kind: "commentary", message_id: "p2", text: "Checked" },
+      ] } },
+      final,
+    ]);
+    expect(renderedChat(snapshot([...before, final]), undefined).items[0]).toBe(chat.items[0]);
+  });
+
+  it("does not fold a stopped or unclassified exchange when the next answer succeeds", () => {
+    const first = agentMessage("old", "Checking", "commentary");
+    const latest = agentMessage("progress", "Verifying", "commentary");
+    const answer = agentMessage("answer", "Finished", "completedAnswer");
+    for (const boundary of [
+      agentMessage("legacy", "Legacy"),
+      { ...agentMessage("user", ""), message: { kind: "user", id: "user", text: "Continue", created_at: "1" } },
+      { ...agentMessage("stop", ""), message: { kind: "interruption", id: "stop", message: "Stopped", reason: "canceled", recoverable: false, created_at: "1" } },
+    ] satisfies ChatMessage[]) {
+      const items = renderedChat(snapshot([first, boundary, latest, answer]), undefined).items;
+      expect(items).toMatchObject([first, boundary, { message: {
+        kind: "activity", steps: [{ kind: "commentary", text: "Verifying" }],
+      } }, answer]);
+    }
+  });
+
   it("groups consecutive Thoughts while preserving their message identities", () => {
     const chat = renderedChat(snapshot([thoughtMessage("m1", "Think"), thoughtMessage("m2", "ing")]), undefined);
 
@@ -306,7 +353,7 @@ function page(items: ChatMessage[], hasBefore: boolean): MessagePage {
   };
 }
 
-function agentMessage(id: string, text: string): ChatMessage {
+function agentMessage(id: string, text: string, phase?: "commentary" | "finalAnswer" | "completedAnswer"): ChatMessage {
   return {
     cursor: `cursor_${id}`,
     identity: id,
@@ -316,6 +363,7 @@ function agentMessage(id: string, text: string): ChatMessage {
       kind: "agent_message",
       id,
       role: "agent",
+      ...(phase ? { phase } : {}),
       parts: [{ kind: "text", text }],
       created_at: "2026-05-17T00:00:00Z",
     },

@@ -1298,6 +1298,7 @@ fn agent_message(identity: &str, text: &str) -> StoredMessage {
             message_type: "agent_message".to_string(),
             message_id: identity.to_string(),
             message: NormalizedMessage::AgentMessage {
+                phase: None,
                 id: identity.to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

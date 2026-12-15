@@ -19,6 +19,7 @@
    They sit on these elements rather than the root because the theme's colours are only defined below the root. */
 .activity-group,
 .chat-thought-block,
+.chat-agent-block[data-phase="commentary"],
 .working-status {
   --step-row: 38px;
   --step-font: 14px;
@@ -516,6 +517,7 @@
 @media (min-width: 761px) {
   .activity-group,
   .chat-thought-block,
+  .chat-agent-block[data-phase="commentary"],
   .working-status {
     --step-row: 28px;
     --step-font: 13px;

@@ -27,6 +27,7 @@ fn stored_task(root: &Path) -> PathBuf {
             message_type: "agent_message".to_string(),
             message_id: "message_1".to_string(),
             message: NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "message_1".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

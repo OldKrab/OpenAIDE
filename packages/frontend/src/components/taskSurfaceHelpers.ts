@@ -97,6 +97,7 @@ export function taskWorkingStatusLabel(
     return latestWork.message.status === "in_progress" ? undefined : "Working";
   }
   if (latestWork?.message.kind === "agent_message") {
+    if (latestWork.message.phase === "commentary") return "Working";
     return latestWork.message.role === "thought" ? "Thinking" : "Writing response";
   }
   if (latestWork?.message.kind === "activity") {

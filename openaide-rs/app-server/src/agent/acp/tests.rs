@@ -924,6 +924,36 @@ fn load_session_capability_requires_explicit_support() {
 }
 
 #[test]
+fn replay_accepts_only_known_codex_phases_and_never_invents_an_outcome() {
+    use crate::protocol::model::AgentMessagePhase::*;
+    let updates = [
+        "commentary",
+        "final_answer",
+        "partial_answer",
+        "completedAnswer",
+    ]
+    .into_iter()
+    .map(|phase| {
+        serde_json::from_value::<SessionUpdate>(serde_json::json!({
+            "sessionUpdate": "agent_message_chunk", "messageId": phase,
+            "content": {"type": "text", "text": "message"},
+            "_meta": {"codex": {"phase": phase}}
+        }))
+        .unwrap()
+    })
+    .collect::<Vec<_>>();
+    // The Codex adapter may also be launched as a custom Agent.
+    for agent in ["codex", "custom.codex"] {
+        let replay = ReplayProjection::for_agent(agent, "session")
+            .project(updates.clone())
+            .iter()
+            .map(NormalizedMessage::agent_phase)
+            .collect::<Vec<_>>();
+        assert_eq!(replay, [Some(Commentary), Some(FinalAnswer), None, None]);
+    }
+}
+
+#[test]
 fn replayed_session_updates_are_normalized_as_chat_history() {
     let messages = ReplayProjection::for_agent("codex", "session-replay").project(vec![
         SessionUpdate::UserMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(

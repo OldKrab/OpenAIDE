@@ -13,6 +13,7 @@ import type { AppState, TaskLiveTextPresentation } from "../state/store";
 import { BackgroundCommandsRow } from "./BackgroundCommandsRow";
 import { BackgroundToolCallsContext, ChatContentSizeChangeContext, ChatPauseFollowingContext } from "./ChatActivityView";
 import { ChatRow } from "./ChatMessageView";
+import { useChatFoldMotion } from "./chatFoldTransition";
 import {
   ELAPSED_VISIBLE_AFTER_SECONDS,
   elapsedDurationLabel,
@@ -39,6 +40,8 @@ export type TaskChatTimelineRow =
       message: ChatMessage;
       permissionQueueCount?: number;
       permissionTool?: Extract<ActivityStep, { kind: "tool" }>;
+      /** Set only while progress folds into a group (chatFoldTransition.ts). */
+      fold?: "leaving" | "arriving";
     }
   | { key: "background-work"; kind: "background" }
   | { key: "timeline-status"; kind: "status" };
@@ -131,6 +134,7 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
   const latestTextMessageIds = latestTextMessageIdsByChannel(items);
   const awaitsUserAnswer = items.some(isPendingUserAnswer);
   const virtualItems = chatScroll.virtualItems;
+  useChatFoldMotion(chatScroll.messageListRef, rows);
   const measureChangedChatContent = useCallback((content: HTMLElement) => {
     const row = content.closest<HTMLElement>(".message-list-virtual-row");
     if (!row) return;
@@ -178,6 +182,7 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
                 data-follows-agent-answer={
                   followsAgentAnswer(previousRow, row) ? "true" : undefined
                 }
+                data-fold={row.kind === "message" ? row.fold : undefined}
                 data-index={virtualRow.index}
                 data-reveal-target={
                   revealedMessageId !== undefined
@@ -188,6 +193,8 @@ export const TaskChatTimeline = memo(function TaskChatTimeline({
                 }
                 data-row-key={row.key}
                 data-row-kind={row.kind}
+                // A row folding away is already gone from the Chat; it only shows its exit.
+                inert={row.kind === "message" && row.fold === "leaving" ? true : undefined}
                 data-user-message-navigation-target={
                   row.kind === "message"
                   && row.message.message.kind === "user"
@@ -364,10 +371,12 @@ export function followsAgentAnswer(previousRow: TaskChatTimelineRow | undefined,
   return isAgentAnswerRow(previousRow) && isAgentAnswerRow(row);
 }
 
+/** A progress note is a step of the work, so it keeps the steps' rhythm instead of an answer's spacing. */
 function isAgentAnswerRow(row: TaskChatTimelineRow | undefined) {
   return row?.kind === "message"
     && row.message.message.kind === "agent_message"
-    && row.message.message.role === "agent";
+    && row.message.message.role === "agent"
+    && row.message.message.phase !== "commentary";
 }
 
 export function chatRowKey(message: ChatMessage) {

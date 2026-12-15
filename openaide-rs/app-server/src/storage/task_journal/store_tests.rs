@@ -148,6 +148,7 @@ fn task_catalog_lists_metadata_without_replaying_corrupt_chat_history() {
                 message_type: "agent_message".to_string(),
                 message_id: "message_1".to_string(),
                 message: crate::protocol::model::NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "message_1".to_string(),
                     role: crate::protocol::model::AgentMessageRole::Agent,
                     parts: vec![crate::protocol::model::AgentMessagePart::Text {
@@ -1486,6 +1487,7 @@ fn replacing_a_large_message_history_completes_without_quadratic_delay() {
                 identity: format!("identity_{sequence}"),
                 message_type: "agent_message".to_string(),
                 message: crate::protocol::model::NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: format!("message_{sequence}"),
                     role: crate::protocol::model::AgentMessageRole::Agent,
                     parts: vec![crate::protocol::model::AgentMessagePart::Text {

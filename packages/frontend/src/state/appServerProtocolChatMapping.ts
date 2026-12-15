@@ -211,6 +211,7 @@ function mapProtocolMessage(item: ChatItem, createdAt: string): NormalizedMessag
       kind: "agent_message",
       id: item.messageId,
       role: item.role === "system" ? "thought" : "agent",
+      ...(item.phase && item.role === "agent" ? { phase: item.phase } : {}),
       parts: agentParts,
       created_at: createdAt,
       ...(closedTurn ? { closed_turn: closedTurn } : {}),
@@ -358,7 +359,7 @@ function activitySteps(activity: Extract<MessagePart, { kind: "activity" }>, run
     // The App Server times a whole Activity row. Only a single-step row says how long that step
     // took, and it keeps the time when adjacent rows are grouped for display.
     const [only] = steps;
-    return run && steps.length === 1 && only && only.kind !== "text" && only.kind !== "thought"
+    return run && steps.length === 1 && only && (only.kind === "tool" || only.kind === "command" || only.kind === "subagent")
       ? [{ ...only, run }]
       : steps;
   }

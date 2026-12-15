@@ -8,9 +8,12 @@ pub fn normalize_events(events: Vec<AgentEvent>, created_at: &str) -> Vec<Normal
         .into_iter()
         .filter_map(|event| match event {
             AgentEvent::UserMessageChunk { .. } => None,
-            AgentEvent::MessageChunk { role, part, .. } => Some(NormalizedMessage::AgentMessage {
+            AgentEvent::MessageChunk {
+                role, phase, part, ..
+            } => Some(NormalizedMessage::AgentMessage {
                 id: Uuid::new_v4().to_string(),
                 role,
+                phase,
                 parts: vec![part],
                 created_at: created_at.to_string(),
             }),

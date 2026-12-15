@@ -17,6 +17,7 @@ pub enum AgentEvent {
     },
     MessageChunk {
         role: AgentMessageRole,
+        phase: Option<crate::protocol::model::AgentMessagePhase>,
         part: AgentMessagePart,
         /// ACP correlation key shared by every ordered part of one message.
         source_message_id: Option<String>,

@@ -249,6 +249,7 @@ fn agent_text_appends_resolve_to_the_message_they_extend() {
     let store = open_store(&root);
     store.write_task(&task()).unwrap();
     let agent = NormalizedMessage::AgentMessage {
+        phase: None,
         id: "agent-1".to_string(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Text {

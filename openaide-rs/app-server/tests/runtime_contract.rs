@@ -44,6 +44,7 @@ include!("runtime_contract/support.rs");
 
 fn agent_text_event(text: impl Into<String>) -> AgentEvent {
     AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text { text: text.into() },
         source_message_id: None,
@@ -52,6 +53,7 @@ fn agent_text_event(text: impl Into<String>) -> AgentEvent {
 
 fn sourced_agent_text_event(text: impl Into<String>, source_message_id: &str) -> AgentEvent {
     AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text { text: text.into() },
         source_message_id: Some(source_message_id.to_string()),
@@ -64,6 +66,7 @@ fn normalized_agent_text(
     created_at: impl Into<String>,
 ) -> NormalizedMessage {
     NormalizedMessage::AgentMessage {
+        phase: None,
         id: id.into(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Text { text: text.into() }],

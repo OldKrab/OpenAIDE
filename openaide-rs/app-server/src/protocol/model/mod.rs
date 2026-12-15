@@ -22,6 +22,7 @@ pub use chat::{
     InterruptionReason, MessagePage, NormalizedMessage, ObservedSpan, QuestionAction,
     QuestionState,
 };
+pub use openaide_app_server_protocol::snapshot::AgentMessagePhase;
 pub use permission::{
     PermissionDecision, PermissionOption, PermissionOptionKind, PermissionState, PermissionToolCall,
 };

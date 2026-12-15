@@ -29,6 +29,59 @@ test.afterEach(async ({}, testInfo) => {
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`folds Codex progress as soon as the final answer starts at ${viewport.width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await openPreparedNewTask(page);
+    await harness.hold("message-phase");
+    const prompt = "smoke:message-phase";
+    const progress = page.getByText("Checking the project.", { exact: true });
+    const second = page.getByText("Found the documentation.", { exact: true });
+    const answer = page.getByText("The guide is ready.", { exact: true });
+    const group = page.getByRole("button", { name: "Read files once, 2 progress updates" });
+    try {
+      await harness.hold("message-phase-answer");
+      await send(page, prompt);
+      // While the Agent works, its notes show in the Chat as steps, with nothing to copy.
+      await expect(progress).toBeVisible();
+      await expect(second).toBeVisible();
+      await expect(page.locator(".chat-agent-block").filter({ hasText: "Checking the project." })
+        .getByRole("button", { name: "Copy message" })).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("working.png") });
+      await harness.release("message-phase-answer");
+      // The turn is still running: the answer has started, but App Server has not confirmed it.
+      await expect(answer).toBeVisible();
+      await expect(group).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByRole("paragraph").filter({ hasText: "Checking the project." })).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("answering.png") });
+    } finally {
+      await harness.release("message-phase-answer");
+      await harness.release("message-phase");
+    }
+    await waitForReply(page, prompt);
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await expect(answer).toBeVisible();
+    await page.reload();
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await group.click();
+    await expect(progress).toBeVisible();
+    await expect(second).toBeVisible();
+    await expect(answer).toBeVisible();
+    const read = page.getByRole("button", { name: /Read\s*README/ });
+    await expect(read).toBeVisible();
+    await expect.poll(async () => {
+      const positions = await Promise.all([progress, read, second, answer].map(row => row.boundingBox()));
+      return positions.every((row, index) => row && (!index || row.y > positions[index - 1].y));
+    }).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("expanded.png") });
+    // A note is a step of the work: it can be quoted, but it is not an answer to copy.
+    await progress.hover();
+    const note = page.locator(".chat-agent-block").filter({ hasText: "Checking the project." });
+    await expect(note.getByRole("button", { name: "Copy message" })).toHaveCount(0);
+    await selectRenderedText(progress);
+    await page.getByRole("button", { name: "Quote selected text" }).click();
+    await expect(page.getByRole("textbox", { name: "Message" })).toContainText("> Checking the project.");
+  });
+
   test(`restores latest after switching Tasks at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openPreparedNewTask(page);
@@ -1815,6 +1868,25 @@ test("keeps Images and files in one composer attachment list", async ({ page }) 
     tiles.map((tile) => Math.round(tile.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
 });
+
+for (const outcome of ["stop", "fail"]) {
+  test(`keeps Codex progress folded after ${outcome} during the final answer`, async ({ page }) => {
+    await openPreparedNewTask(page);
+    await harness.hold("message-phase");
+    try {
+      await send(page, `smoke:message-phase ${outcome}`);
+      await expect(page.getByText("The guide is ready.", { exact: true })).toBeVisible();
+      if (outcome === "stop") await pressStop(page, "click");
+    } finally {
+      await harness.release("message-phase");
+    }
+    await expect(page.getByLabel("Task status: Idle")).toHaveCount(1);
+    await expect(page.getByText("The guide is ready.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Read files once, 2 progress updates" }))
+      .toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("paragraph").filter({ hasText: "Checking the project." })).toHaveCount(0);
+  });
+}
 
 test("closes one permission for every client when either client answers", async ({ page, context }) => {
   await openPreparedNewTask(page);

@@ -18,7 +18,7 @@ export type ChatMessage = {
 
 export type NormalizedMessage =
   | { kind: "user"; id: string; text: string; created_at: string; sent_at?: string; attachments?: Attachment[] }
-  | { kind: "agent_message"; id: string; role: AgentMessageRole; parts: AgentMessagePart[]; created_at: string; closed_turn?: TimeSpan }
+  | { kind: "agent_message"; id: string; role: AgentMessageRole; phase?: "commentary" | "finalAnswer" | "completedAnswer"; parts: AgentMessagePart[]; created_at: string; closed_turn?: TimeSpan }
   | { kind: "activity"; id: string; title: string; status: ActivityStatus; created_at: string; collapsed: boolean; steps: ActivityStep[] }
   | { kind: "completed_plan"; id: string; entries: AgentPlanEntry[]; created_at: string }
   | { kind: "closed_plan"; id: string; entries: AgentPlanEntry[]; created_at: string }
@@ -89,6 +89,7 @@ export type StoredAudioAttachmentPayload = {
 
 export type ActivityStep =
   | { kind: "text"; text: string; level?: "info" | "warning" | "error" | "agent_boundary" }
+  | { kind: "commentary"; message_id: string; text: string }
   | { kind: "thought"; message_id?: string; text: string; streaming?: boolean }
   | { kind: "tool"; tool_call_id?: string; name: string; status: ActivityStatus; presentation?: ToolPresentation; description?: string; input_summary?: string; output_preview?: string; detail_artifact_id?: string; details?: ActivityToolDetails; permission_outcomes?: ToolPermissionOutcome[]; background_outcome?: "completed" | "failed" | "stopped"; /** Announced by the Agent but not started: its input may still be streaming, or it waits for permission. `status` stays "running". */ pending?: boolean; run?: TimeSpan }
   | { kind: "command"; command_label: string; status: ActivityStatus; exit_code?: number; output_preview?: string; run?: TimeSpan }

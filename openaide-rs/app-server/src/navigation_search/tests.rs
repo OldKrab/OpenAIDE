@@ -165,6 +165,7 @@ fn agent(id: &str, role: AgentMessageRole, text: &str) -> ChatMessage {
         message_type: "agent_message".to_string(),
         message_id: id.to_string(),
         message: NormalizedMessage::AgentMessage {
+            phase: None,
             id: id.to_string(),
             role,
             parts: vec![AgentMessagePart::Text {

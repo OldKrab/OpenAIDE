@@ -9,7 +9,7 @@ use crate::agent::acp_codex_subagent::{
 use crate::agent::acp_compaction_projection::{
     apply_compaction_change, project_compaction_summary_chunk, project_compaction_update,
 };
-use crate::agent::acp_content_projection::project_content_block;
+use crate::agent::acp_content_projection::{message_phase, project_content_block};
 use crate::agent::acp_live_prompt_projection::project_plan_entry;
 use crate::agent::acp_message_identity::{
     stable_agent_message_id, stable_compaction_id, stable_message_id,
@@ -163,12 +163,14 @@ impl ReplayBuffer {
             }
             SessionUpdate::AgentMessageChunk(chunk) => self.push_agent_part(
                 AgentMessageRole::Agent,
+                message_phase(&chunk),
                 project_content_block(chunk.content, AgentMessageRole::Agent),
                 chunk.message_id.map(|id| id.to_string()),
                 created_at,
             ),
             SessionUpdate::AgentThoughtChunk(chunk) => self.push_agent_part(
                 AgentMessageRole::Thought,
+                None,
                 project_content_block(chunk.content, AgentMessageRole::Thought),
                 chunk.message_id.map(|id| id.to_string()),
                 created_at,
@@ -332,6 +334,7 @@ impl ReplayBuffer {
     fn push_agent_part(
         &mut self,
         role: AgentMessageRole,
+        phase: Option<crate::protocol::model::AgentMessagePhase>,
         part: AgentMessagePart,
         source_message_id: Option<String>,
         created_at: &str,
@@ -361,6 +364,7 @@ impl ReplayBuffer {
                 );
                 self.next_text_ordinal += 1;
                 self.messages.push(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id,
                     role,
                     parts: vec![part],
@@ -385,6 +389,7 @@ impl ReplayBuffer {
         self.messages.push(NormalizedMessage::AgentMessage {
             id: stable_agent_message_id(&self.session_id, role, &source_message_id),
             role,
+            phase,
             parts: vec![part],
             created_at: created_at.to_string(),
         });
@@ -594,12 +599,14 @@ impl ReplayTextKind {
                 attachments: Vec::new(),
             },
             Self::Agent => NormalizedMessage::AgentMessage {
+                phase: None,
                 id,
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text { text }],
                 created_at: created_at.to_string(),
             },
             Self::Thought => NormalizedMessage::AgentMessage {
+                phase: None,
                 id,
                 role: AgentMessageRole::Thought,
                 parts: vec![AgentMessagePart::Text { text }],

@@ -4,6 +4,7 @@ import type { ActivityStep, ActivityToolDetails, NormalizedMessage } from "@open
 import type { ToolImagePreview } from "@openaide/app-server-client";
 import { toolDetailCacheKey } from "../state/store";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { AttachmentImagePreviewLightbox, type AttachmentImagePreviewSource } from "./AttachmentImagePreview";
 import { MessageCopyAction } from "./chatMessageActions";
 import {
   activityStatusLabel,
@@ -145,6 +146,20 @@ function thoughtCountLabel(count: number) {
   return `${count} ${count === 1 ? "Thought" : "Thoughts"} hidden`;
 }
 
+/**
+ * A folded progress note keeps the step look it had while the Agent worked (progress-updates.css):
+ * Agent Markdown with its links and quoting, but no Copy, since it is a step of the work.
+ */
+function ProgressUpdate({ step }: { step: Extract<ActivityStep, { kind: "commentary" }> }) {
+  const [image, setImage] = useState<AttachmentImagePreviewSource>();
+  return (
+    <div className="chat-agent-block" data-phase="commentary" data-step-id={step.message_id}>
+      <AgentMarkdown className="chat-agent" linkProseFiles onOpenImage={setImage} quoteSource="agent" renderDiagrams text={step.text} />
+      {image ? <AttachmentImagePreviewLightbox image={image} onClose={() => setImage(undefined)} /> : null}
+    </div>
+  );
+}
+
 export function ActivityStepRow({
   legacyToolName,
   onLoadToolImagePreview,
@@ -162,6 +177,9 @@ export function ActivityStepRow({
   taskId: string;
   toolDetails?: Record<string, { loading: boolean; details?: ActivityToolDetails; error?: string }>;
 }) {
+  if (step.kind === "commentary") {
+    return <ProgressUpdate step={step} />;
+  }
   const artifactState =
     step.kind === "tool" && step.detail_artifact_id
       ? toolDetails?.[toolDetailCacheKey(taskId, step.detail_artifact_id)]
@@ -726,7 +744,7 @@ export function activityStepIcon(step: ActivityStep, legacyToolName?: string) {
 }
 
 function activityStepIdentity(step: ActivityStep) {
-  if (step.kind === "thought") return step.message_id;
+  if (step.kind === "thought" || step.kind === "commentary") return step.message_id;
   if (step.kind === "tool") return step.tool_call_id;
   if (step.kind === "subagent") return step.tool_call_id;
   return undefined;

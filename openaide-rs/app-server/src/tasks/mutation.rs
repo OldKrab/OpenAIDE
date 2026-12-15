@@ -247,12 +247,7 @@ impl TaskMutationContext<'_> {
             .projection
             .messages
             .iter()
-            .map(|message| {
-                (
-                    message.chat.identity.clone(),
-                    (message.chat.message_id.clone(), message.chat.timing.clone()),
-                )
-            })
+            .map(|message| (message.chat.identity.as_str(), &message.chat))
             .collect::<std::collections::HashMap<_, _>>();
         let mut stored_messages = Vec::with_capacity(messages.len());
         for (index, mut message) in messages.into_iter().enumerate() {
@@ -260,12 +255,18 @@ impl TaskMutationContext<'_> {
                 .extend(extract_tool_artifacts(&mut message));
             let sequence = index as u64 + 1;
             let identity = message.identity();
-            // A reloaded row keeps the timing observed for the same identity and
-            // otherwise has none: native history carries no App Server times.
-            let (message_id, timing) = existing_ids
-                .get(&identity)
-                .cloned()
-                .unwrap_or_else(|| (uuid::Uuid::new_v4().to_string(), Default::default()));
+            // A native replay carries message phases but no prompt outcome.
+            // Keep only the confirmation and timing witnessed for this same id.
+            let (message_id, timing) = if let Some(previous) = existing_ids.get(identity.as_str()) {
+                if previous.message.agent_phase()
+                    == Some(crate::protocol::model::AgentMessagePhase::CompletedAnswer)
+                {
+                    message.confirm_final_answer();
+                }
+                (previous.message_id.clone(), previous.timing.clone())
+            } else {
+                (uuid::Uuid::new_v4().to_string(), Default::default())
+            };
             stored_messages.push(StoredMessage {
                 sequence,
                 chat: ChatMessage {

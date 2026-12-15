@@ -40,6 +40,7 @@ use super::{TaskEventSink, TaskSessionEventSink};
 
 fn agent_text_event(text: &str) -> AgentEvent {
     AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text {
             text: text.to_string(),
@@ -50,6 +51,7 @@ fn agent_text_event(text: &str) -> AgentEvent {
 
 fn sourced_agent_text_event(text: &str, source_message_id: &str) -> AgentEvent {
     AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text {
             text: text.to_string(),
@@ -2580,6 +2582,7 @@ fn sourced_mixed_content_updates_one_ordered_chat_message() {
     sink.emit(sourced_agent_text_event("Before", "message-1"))
         .unwrap();
     sink.emit(AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Resource {
             uri: "file:///result.txt".to_string(),

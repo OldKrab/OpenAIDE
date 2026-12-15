@@ -27,12 +27,25 @@ pub struct ChatItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<TurnId>,
     pub role: ChatRole,
+    /// Absent for unclassified messages and agents that do not report phases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<AgentMessagePhase>,
     pub status: ChatItemStatus,
     pub parts: Vec<MessagePart>,
     /// Times the App Server observed for this row while it was live. Absent for
     /// history it did not witness, such as a reloaded native session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<ChatItemTiming>,
+}
+
+/// A final answer can still be interrupted while streaming. Only the App
+/// Server can promote it to a completed answer after a successful prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMessagePhase {
+    Commentary,
+    FinalAnswer,
+    CompletedAnswer,
 }
 
 /// App Server-clock facts about one Chat row. Every field is optional because

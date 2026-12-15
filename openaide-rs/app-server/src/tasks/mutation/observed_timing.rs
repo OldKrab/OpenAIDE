@@ -6,7 +6,9 @@
 //! announced has not started, so its run starts when it does.
 
 use crate::protocol::errors::RuntimeError;
-use crate::protocol::model::{AgentMessageRole, NormalizedMessage, ObservedSpan};
+use crate::protocol::model::{
+    AgentMessagePhase, AgentMessageRole, NormalizedMessage, ObservedSpan,
+};
 use crate::storage::records::StoredMessage;
 use crate::task_events::CommittedChatChange;
 
@@ -21,10 +23,9 @@ impl TaskMutationContext<'_> {
     pub(crate) fn close_turn_on_final_answer(
         &mut self,
         ended_at: &str,
+        outcome: &crate::agent::AgentPromptOutcome,
     ) -> Result<(), RuntimeError> {
-        let Some(span) = self.active_turn_span(ended_at) else {
-            return Ok(());
-        };
+        let span = self.active_turn_span(ended_at);
         let final_answer = self
             .projection
             .messages
@@ -40,7 +41,20 @@ impl TaskMutationContext<'_> {
                     }
                 )
             });
-        let changed = final_answer.map(|stored| close_turn(stored, span));
+        // Persist the outcome in the same row update as the duration. A Stop,
+        // refusal or limit can arrive even after final-answer text has begun.
+        let changed = final_answer.and_then(|stored| {
+            if stored.chat.message.agent_phase() == Some(AgentMessagePhase::Commentary) {
+                return None;
+            }
+            if *outcome == crate::agent::AgentPromptOutcome::EndTurn {
+                stored.chat.message.confirm_final_answer();
+            }
+            if let Some(span) = span {
+                stored.chat.timing.closed_turn = Some(span);
+            }
+            Some(stored.clone())
+        });
         self.publish_closed_turn("final_answer", changed);
         Ok(())
     }
@@ -78,7 +92,8 @@ impl TaskMutationContext<'_> {
             serde_json::json!({
                 "task_id": self.task().task_id,
                 "target": target,
-                "recorded": changed.is_some(),
+                "recorded": duration_ms.is_some(),
+                "answer_phase": changed.as_ref().and_then(|row| row.chat.message.agent_phase()),
                 "duration_ms": duration_ms.map(|duration| duration.to_string()),
             }),
         );

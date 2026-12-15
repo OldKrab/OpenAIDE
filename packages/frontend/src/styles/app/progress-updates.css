@@ -1,0 +1,48 @@
+/*
+ * How a progress note looks: a step of the Agent's work, the same while it streams in the Chat and once a final
+ * answer folds it into the work group. An icon column and a words column like a Tool row, so the note's text starts
+ * where "Read" and "Search" start; step type sizes in the quiet step colour; no Copy and no room kept for it, since
+ * the note is not an answer. The step sizes come from activity-rows.css.
+ */
+.chat-agent-block[data-phase="commentary"] {
+  min-width: 0;
+  grid-template-columns: var(--step-icon) minmax(0, 1fr);
+  column-gap: var(--step-gap);
+  align-items: start;
+  padding-inline-end: 0;
+}
+
+.chat-agent-block[data-phase="commentary"]:not(:has(> .chat-message-actions)) {
+  padding-block: 4px;
+}
+
+/* A speech bubble, centred on the first line of text as a Tool icon is on its row. */
+.chat-agent-block[data-phase="commentary"]::before {
+  content: "";
+  width: var(--step-icon);
+  height: var(--step-icon);
+  margin-top: calc((var(--step-line) - var(--step-icon)) / 2);
+  background: var(--step-quiet);
+  opacity: 0.8;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.chat-agent-block[data-phase="commentary"] > .chat-agent {
+  grid-column: 2;
+  color: var(--step-quiet);
+  font-size: var(--step-font);
+  line-height: var(--step-line);
+}
+
+.chat-agent-block[data-phase="commentary"] > .chat-agent > :first-child {
+  margin-top: 0;
+}
+
+.chat-agent-block[data-phase="commentary"] > .chat-agent > :last-child {
+  margin-bottom: 0;
+}
+
+/* The duration of a turn stopped on a note sits under it, in the words column. */
+.chat-agent-block[data-phase="commentary"] > .chat-message-actions {
+  grid-column: 2;
+}

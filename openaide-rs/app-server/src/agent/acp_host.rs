@@ -51,6 +51,9 @@ fn initialize_request_with_subagents(
         "modelInputModalities".to_string(),
         serde_json::Value::Bool(true),
     );
+    // An Agent that supports it marks each Agent message as progress commentary or the final
+    // answer, so Chat can fold the progress once the answer starts.
+    openaide.insert("messagePhase".to_string(), serde_json::Value::Bool(true));
     if native_subagents {
         // SDK 1.4 strips the draft standard field before Codex ACP can inspect it.
         // TODO: Remove this namespaced bridge when the released ACP SDK preserves

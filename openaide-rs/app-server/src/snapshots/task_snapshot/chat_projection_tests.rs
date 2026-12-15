@@ -72,6 +72,7 @@ fn projects_stored_and_pending_image_references_and_omits_an_image_without_bytes
         message_type: "agent_message".to_string(),
         message_id: "agent-image".to_string(),
         message: NormalizedMessage::AgentMessage {
+            phase: None,
             id: "agent-image".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![
@@ -192,6 +193,7 @@ fn projects_thought_messages_as_system_chat_items() {
         message_type: "thought_message".to_string(),
         message_id: "msg-1".to_string(),
         message: NormalizedMessage::AgentMessage {
+            phase: None,
             id: "msg-1".to_string(),
             role: AgentMessageRole::Thought,
             parts: vec![AgentMessagePart::Text {
@@ -259,6 +261,7 @@ fn projects_one_agent_message_as_one_ordered_chat_item() {
         message_type: "agent_message".to_string(),
         message_id: "msg-2".to_string(),
         message: NormalizedMessage::AgentMessage {
+            phase: None,
             id: "msg-2".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![

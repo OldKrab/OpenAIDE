@@ -30,6 +30,7 @@ fn chunk(native_session_id: &str, text: &str) -> SubagentWrite {
     SubagentWrite {
         native_session_id: native_session_id.to_string(),
         operation: SubagentOperation::AppendMessagePart(NormalizedMessage::AgentMessage {
+            phase: None,
             id: "reply".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {

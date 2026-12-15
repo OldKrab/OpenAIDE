@@ -48,6 +48,7 @@ fn image_attachment(bytes: &[u8]) -> Attachment {
 
 fn agent_image(bytes: &[u8]) -> StoredMessage {
     stored(NormalizedMessage::AgentMessage {
+        phase: None,
         id: "agent-1".to_string(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Image {

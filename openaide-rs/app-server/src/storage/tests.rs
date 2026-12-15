@@ -1030,6 +1030,7 @@ fn agent_chat_message(id: &str, text: &str) -> ChatMessage {
         message_type: "agent_message".to_string(),
         message_id: id.to_string(),
         message: NormalizedMessage::AgentMessage {
+            phase: None,
             id: id.to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -1178,6 +1179,7 @@ fn agent_text_chunk_is_durable_without_rewriting_existing_history() {
             .append_agent_message_part(
                 task_id,
                 NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-message".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -1220,6 +1222,7 @@ fn first_agent_text_chunk_appends_without_rewriting_existing_history() {
         .append_agent_message_part(
             task_id,
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent-message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {
@@ -1252,6 +1255,7 @@ fn compacted_agent_text_accepts_later_durable_chunks() {
             .append_agent_message_part(
                 task_id,
                 NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-message".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -1273,6 +1277,7 @@ fn compacted_agent_text_accepts_later_durable_chunks() {
         .append_agent_message_part(
             task_id,
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent-message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {
@@ -1309,6 +1314,7 @@ fn native_history_replacement_records_the_native_history_clock() {
         .replace_messages_with_normalized_at(
             task_id,
             vec![NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "native-message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

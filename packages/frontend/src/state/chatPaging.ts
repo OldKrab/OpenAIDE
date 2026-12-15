@@ -16,7 +16,7 @@ export type RenderedChat = {
 
 /**
  * The presentation pass every Chat history gets, Main Agent or Subagent: hide placeholder
- * activity, then fold each uninterrupted run of Tool and Thought rows into one group.
+ * activity, then fold each uninterrupted run of Tools, Thoughts and completed commentary into one group.
  */
 export function presentedChatItems(items: ChatMessage[]): ChatMessage[] {
   return coalesceAdjacentActivities(visibleNormalizedChatItems(items));

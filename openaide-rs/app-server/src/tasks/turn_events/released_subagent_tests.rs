@@ -254,6 +254,7 @@ fn a_subagent_history_is_published_as_one_delta_per_committed_frame() {
         .subagent_id;
     let update = |event: AgentEvent| sink.subagent_session_update("child_1", event).unwrap();
     let agent_text = |text: &str| AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text {
             text: text.to_string(),

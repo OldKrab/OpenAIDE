@@ -34,7 +34,7 @@ fn native_subagent_rollback_omits_both_wire_capabilities() {
         assert!(value["clientCapabilities"].get("subagents").is_none());
         assert_eq!(
             value["clientCapabilities"]["_meta"]["openaide"],
-            serde_json::json!({ "modelInputModalities": true, "accountLimits": true })
+            serde_json::json!({ "modelInputModalities": true, "accountLimits": true, "messagePhase": true })
         );
     }
 }
@@ -109,9 +109,10 @@ fn disabling_native_subagents_omits_the_canonical_and_sdk_bridge_capabilities() 
     .unwrap();
 
     assert!(disabled["clientCapabilities"].get("subagents").is_none());
-    assert!(disabled["clientCapabilities"]["_meta"]["openaide"]
-        .get("nativeSubagentSessions")
-        .is_none());
+    assert_eq!(
+        disabled["clientCapabilities"]["_meta"]["openaide"],
+        serde_json::json!({ "modelInputModalities": true, "accountLimits": true, "messagePhase": true })
+    );
     assert_eq!(
         enabled["clientCapabilities"]["subagents"],
         serde_json::json!({})

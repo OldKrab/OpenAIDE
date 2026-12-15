@@ -27,6 +27,7 @@ const TASK: &str = "task_1";
 
 fn agent_text(text: &str) -> AgentEvent {
     AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text {
             text: text.to_string(),
