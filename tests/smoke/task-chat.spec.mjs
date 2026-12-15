@@ -1354,9 +1354,17 @@ test("quotes selected rendered Chat text into the Composer at desktop and narrow
 
   const chat = page.getByLabel("Task chat");
   const agent = chat.locator('[data-quote-source="agent"]').filter({ hasText: "linked text" });
-  const linkSelectionEnd = await selectRenderedText(agent.getByRole("link", { name: "linked text" }));
-
   const quote = page.getByRole("button", { name: "Quote selected text" });
+  const lastLine = agent.getByText("Final paragraph ends here");
+  const position = { x: 10, y: 10 };
+  await lastLine.dblclick({ position });
+  await expect(quote).toBeVisible();
+  await page.keyboard.press("Escape");
+  await lastLine.click({ position, clickCount: 3 });
+  await expect(quote).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const linkSelectionEnd = await selectRenderedText(agent.getByRole("link", { name: "linked text" }));
   await expect(quote).toBeVisible();
   const quoteAtSelectionEnd = await quote.boundingBox();
   expect(quoteAtSelectionEnd).not.toBeNull();

@@ -33,6 +33,27 @@ it("quotes a qualifying selection from one rendered message body", async () => {
   expect(onQuote).toHaveBeenCalledWith("Alpha");
 });
 
+it("quotes the last Agent line when the browser ends the selection at the next control", async () => {
+  const onQuote = vi.fn();
+  mount(<QuoteTestSurface onQuote={onQuote} />);
+  const source = document.querySelector('[data-quote-source="agent"]')!;
+  const copy = document.createElement("button");
+  copy.textContent = "Copy";
+  source.after(copy);
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(source.firstChild!, 0, copy, 0);
+  await act(async () => document.dispatchEvent(new Event("selectionchange")));
+
+  const quote = document.querySelector<HTMLButtonElement>('[aria-label="Quote selected text"]');
+  expect(quote).not.toBeNull();
+  await act(async () => quote!.click());
+  expect(onQuote).toHaveBeenCalledWith("Gamma delta");
+
+  selection.setBaseAndExtent(source.firstChild!, 0, copy.firstChild!, 1);
+  await act(async () => document.dispatchEvent(new Event("selectionchange")));
+  expect(document.querySelector('[aria-label="Quote selected text"]')).toBeNull();
+});
+
 it("does not offer Quote for short or cross-message selections", async () => {
   mount(<QuoteTestSurface onQuote={vi.fn()} />);
   const sources = document.querySelectorAll<HTMLElement>("[data-quote-source]");

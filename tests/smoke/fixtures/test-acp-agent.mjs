@@ -431,7 +431,7 @@ async function runPrompt(message) {
     textUpdate(
       sessionId,
       "agent_message_chunk",
-      "Start with [linked text](https://example.com) and `inline`.\n\n```ts\nconst selected = true;\nconst next = 2;\n```",
+      "Start with [linked text](https://example.com) and `inline`.\n\n```ts\nconst selected = true;\nconst next = 2;\n```\n\nFinal paragraph ends here",
       `agent-${promptNumber}`,
     );
     respond(message.id, { stopReason: "end_turn", userMessageId: message.params.messageId });
