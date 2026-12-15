@@ -616,6 +616,20 @@ function updates(initial: DesktopUpdateSnapshot) {
   return capability;
 }
 
+it("names a waiting update on the General row, and nothing once it is done", async () => {
+  const generalRow = () => document.getElementById("settings-section-general")!;
+  useShell({ desktopUpdates: updates({ revision: 2, installedVersion: "1.0.0", kind: "downloading", offer: { version: "1.1.0", notes: "", sizeBytes: 10 }, progress: { downloadedBytes: 1, totalBytes: 10 } }) });
+  await mountSettings({ state: { activeTab: "troubleshooting", loading: false } });
+
+  expect(generalRow().querySelector(".settings-nav-attention")?.textContent).toBe("Update available");
+  unmount();
+
+  useShell({ desktopUpdates: updates({ revision: 3, installedVersion: "1.1.0", kind: "idle" }) });
+  await mountSettings();
+
+  expect(generalRow().querySelector("small")).toBeNull();
+});
+
 it("downloads an available update and shows its release notes", async () => {
   const capability = updates({ revision: 2, installedVersion: "1.0.0", kind: "available", offer: { version: "1.1.0", notes: "## Faster startup", sizeBytes: 42 * 1024 * 1024 } });
   useShell({ desktopUpdates: capability });

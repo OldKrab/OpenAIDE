@@ -15,7 +15,7 @@ import { currentComputer } from "../../services/computers";
 import { settingsInfo } from "./settingsInfo";
 import { SettingsButton, SettingsChoice, SettingsInlineError, SettingsKeys, SettingsNotice, SettingsSelect, SettingsSwitch } from "./settingsKit";
 import type { SettingsGroup, SettingsRow, SettingsSection } from "./settingsModel";
-import { useUpdateGroup } from "./updateSettings";
+import { updateWaiting, updateWaitingLabel, useDesktopUpdateSnapshot, useUpdateGroup } from "./updateSettings";
 
 export type GeneralSectionProps = {
   appearance?: FrontendShellAppearance;
@@ -41,6 +41,7 @@ export function useGeneralSection({
   // While a paired computer is in use, its own runtime applies and this choice has no effect.
   const runtime = useRuntimeGroup(currentComputer(shell?.computers?.snapshot()) ? undefined : shell?.desktopRuntime);
   const updates = useUpdateGroup(shell?.desktopUpdates, replacementImpact);
+  const update = useDesktopUpdateSnapshot(shell?.desktopUpdates);
   const enterSends = preferences.composer_submit_shortcut === "enter";
   const everyday: SettingsRow[] = [];
   if (!usesMobileComposerBehavior()) {
@@ -92,7 +93,13 @@ export function useGeneralSection({
   const background = backgroundGroup(phone);
   if (background) groups.push(background);
   if (updates) groups.push(updates);
-  return { id: "general", label: "General", icon: SlidersHorizontal, groups };
+  return {
+    id: "general",
+    label: "General",
+    icon: SlidersHorizontal,
+    attention: updateWaiting(update) ? updateWaitingLabel : undefined,
+    groups,
+  };
 }
 
 function ThemePicker({ appearance }: { appearance: FrontendShellAppearance }) {

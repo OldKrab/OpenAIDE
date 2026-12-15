@@ -155,6 +155,13 @@
   white-space: nowrap;
 }
 
+/* A short notice such as "Update available" is read whole; the label gives way instead. */
+.settings-nav nav > button > small.settings-nav-attention {
+  max-width: none;
+  flex-shrink: 0;
+  color: var(--oa-focus);
+}
+
 .settings-nav nav > button > svg {
   flex-shrink: 0;
   color: var(--oa-muted);

@@ -1,10 +1,11 @@
 import { ListTodo, Menu, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AppSidebarFrame } from "./AppSidebarFrame";
 import { AppPrimaryTaskSurface, createAgentRecoveryActions, primaryTaskSurfaceModel } from "./AppPrimaryTaskSurface";
 import { DesktopTitleBar } from "./DesktopTitleBar";
 import { Sidebar } from "./Sidebar";
 import { SettingsView } from "./settings/SettingsView";
+import { updateWaiting, updateWaitingLabel, useDesktopUpdateSnapshot } from "./settings/updateSettings";
 import { MobileTaskMoreProvider } from "./MobileTaskMore";
 import { MobileWorkbenchBar } from "./MobileWorkbenchBar";
 import { taskStatusLabel } from "./TaskHeader";
@@ -19,7 +20,7 @@ import { updateTaskSurfaceTitle } from "../services/hostBridge";
 import { ProjectFolderDialog } from "./ProjectFolderDialog";
 import { ProjectRemoveDialog } from "./ProjectRemoveDialog";
 import { projectFilesRoute } from "./projectFilesRoute";
-import { currentFrontendShell, type DesktopUpdateCapability } from "../services/frontendShell";
+import { currentFrontendShell } from "../services/frontendShell";
 import { TerminalPageHost } from "./terminals/TerminalPageHost";
 import { TerminalSurfaceContext, useTerminalPage } from "./terminals/terminalSurface";
 import { computerLink } from "./computerPlaces";
@@ -52,9 +53,7 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
   const computerLinkState = computerLink(controller.backendConnectionState);
   const connectionComputer = connectionComputerFor(computers, settings.devices?.serverName);
   const [computerSwitcherRequest, setComputerSwitcherRequest] = useState(0);
-  const updateAvailable = desktopUpdate?.kind === "available"
-    || desktopUpdate?.kind === "downloading"
-    || desktopUpdate?.kind === "readyToUpdate";
+  const settingsStatus = updateWaiting(desktopUpdate) ? updateWaitingLabel : undefined;
   const forkableAgentIds = useMemo(
     () => new Set((controller.agents ?? [])
       .filter((agent) => agent.capabilities?.forkNativeSessions)
@@ -435,11 +434,12 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
           onSetNativeSessionTitle={callbacks.navigation.setNativeSessionTitle}
           onSearchChange={callbacks.navigation.changeSearch}
           onSearchNavigation={callbacks.navigation.searchNavigation}
-          onSettings={() => callbacks.navigation.openSettings(undefined, undefined, undefined, updateAvailable ? "general" : undefined)}
+          // Settings opens where it always does; the General row there names the waiting update.
+          onSettings={() => callbacks.navigation.openSettings()}
           onToggleArchived={callbacks.navigation.toggleArchived}
           projects={navigationProjects}
           searchQuery={navigation.searchQuery}
-          settingsStatus={updateAvailable ? "Update available" : undefined}
+          settingsStatus={settingsStatus}
           computerLink={computerLinkState}
           computers={computers}
           computerSwitcherRequest={switcherRequest}
@@ -595,11 +595,11 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
         onSetNativeSessionTitle={callbacks.navigation.setNativeSessionTitle}
         onSearchChange={callbacks.navigation.changeSearch}
           onSearchNavigation={callbacks.navigation.searchNavigation}
-        onSettings={closeAfter(() => callbacks.navigation.openSettings(undefined, undefined, undefined, updateAvailable ? "general" : undefined))}
+        onSettings={closeAfter(() => callbacks.navigation.openSettings())}
         onToggleArchived={callbacks.navigation.toggleArchived}
         projects={navigation.projects}
         searchQuery={navigation.searchQuery}
-        settingsStatus={updateAvailable ? "Update available" : undefined}
+        settingsStatus={settingsStatus}
         computerLink={computerLinkState}
         computers={computers}
         computerSwitcherRequest={switcherRequest}
@@ -751,18 +751,5 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
         workspaceRecovery={{ manageWorktrees, openProjectSettings: callbacks.navigation.openSettings, reconnectProject: callbacks.navigation.openNewTask }}
       />}
     </main>
-  );
-}
-
-const subscribeToNothing = () => () => undefined;
-const noDesktopUpdateSnapshot = () => undefined;
-
-function useDesktopUpdateSnapshot(
-  capability: DesktopUpdateCapability | undefined,
-) {
-  return useSyncExternalStore(
-    capability?.subscribe ?? subscribeToNothing,
-    capability?.snapshot ?? noDesktopUpdateSnapshot,
-    capability?.snapshot ?? noDesktopUpdateSnapshot,
   );
 }

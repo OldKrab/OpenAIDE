@@ -84,6 +84,11 @@ type SidebarProps = {
   onSettings: () => void;
   onToggleArchived: () => void;
   searchQuery: string;
+  /**
+   * Something waiting in Settings, such as an update. The gear shows a dot and screen readers
+   * hear these words after "Settings"; the words stay off screen because the computer switch
+   * shares the row and would cut them off.
+   */
   settingsStatus?: string;
   settingsActive?: boolean;
   /** The shell's computers; the switcher appears once one other than this device exists. */
@@ -441,10 +446,13 @@ export const Sidebar = memo(function Sidebar({
             type="button"
             onClick={onSettings}
           >
-            <Settings size={15} />
+            <span className="settings-button-icon">
+              <Settings aria-hidden="true" size={15} />
+              {settingsStatus ? <span aria-hidden="true" className="settings-status-dot" /> : null}
+            </span>
             <span className="settings-button-copy">
               <span>Settings</span>
-              {settingsStatus ? <small>{settingsStatus}</small> : null}
+              {settingsStatus ? <span className="visually-hidden">, {settingsStatus}</span> : null}
             </span>
           </button>
           {switchPlaces && computerSwitch && onUseAnotherComputer ? (phone ? (

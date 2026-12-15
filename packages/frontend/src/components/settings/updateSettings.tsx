@@ -13,6 +13,23 @@ import type { SettingsGroup, SettingsRow, SettingsTone } from "./settingsModel";
 const noSubscription = () => () => undefined;
 const noSnapshot = () => undefined;
 
+/** What the sidebar and the General section say while `updateWaiting` holds. */
+export const updateWaitingLabel = "Update available";
+
+/** The shell's updater state as it changes; undefined in a shell without an updater. */
+export function useDesktopUpdateSnapshot(capability: DesktopUpdateCapability | undefined) {
+  return useSyncExternalStore(
+    capability?.subscribe ?? noSubscription,
+    capability?.snapshot ?? noSnapshot,
+    capability?.snapshot ?? noSnapshot,
+  );
+}
+
+/** An update the user still has to act on: found, downloading, or downloaded and waiting for a restart. */
+export function updateWaiting(snapshot: DesktopUpdateSnapshot | undefined) {
+  return snapshot?.kind === "available" || snapshot?.kind === "downloading" || snapshot?.kind === "readyToUpdate";
+}
+
 /**
  * The installed version as one row whose status and action follow the native
  * updater's state. The shell owns the update lifecycle; this only renders it.
@@ -22,11 +39,7 @@ export function useUpdateGroup(
   /** Names what a forced update ends, such as open Terminals, which only App Server can count. */
   replacementImpact?: () => Promise<ClientReplacementImpactResult>,
 ): SettingsGroup | undefined {
-  const snapshot = useSyncExternalStore(
-    capability?.subscribe ?? noSubscription,
-    capability?.snapshot ?? noSnapshot,
-    capability?.snapshot ?? noSnapshot,
-  );
+  const snapshot = useDesktopUpdateSnapshot(capability);
   const [actionError, setActionError] = useState(false);
   const [deferred, setDeferred] = useState(false);
   const [restartBlocker, setRestartBlocker] = useState<Exclude<DesktopUpdateRestartResult, "started">>();
