@@ -1,0 +1,173 @@
+/* Copy and Wrap actions on Markdown code blocks and quotes in Chat and the file viewer. */
+.agent-markdown-copy-block {
+  max-width: 100%;
+  position: relative;
+}
+
+.agent-markdown-copy {
+  min-width: 22px;
+  min-height: 22px;
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+  border: 1px solid var(--oa-border-subtle);
+  border-radius: var(--oa-radius-sm);
+  background: color-mix(in oklch, var(--oa-panel) 94%, var(--oa-bg));
+  color: var(--oa-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  opacity: 0;
+  padding: 2px 5px;
+  transition: opacity 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
+}
+
+/* A code block's actions, Wrap and Copy, sit flush in its top-right corner on the block's color,
+   with a fade on their left, so a long first line slides under them instead of showing through.
+   Unwrapped code reserves their width at its end, so scrolling a line all the way brings its last
+   character clear. Wrapped code flows around a float instead, so only the lines beside the corner
+   get shorter. */
+.agent-markdown-code-block {
+  --agent-code-action-width: 30px;
+  --agent-code-action-height: 22px;
+  --agent-code-actions-width: calc(var(--agent-code-action-width) * 2);
+}
+
+.agent-markdown-code-actions {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  display: flex;
+  border-radius: 0 var(--oa-radius-sm) 0 0;
+  background: var(--agent-code-background);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.agent-markdown-code-actions::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 16px;
+  background: linear-gradient(to right, transparent, var(--agent-code-background));
+  pointer-events: none;
+}
+
+.agent-markdown-code-actions > :is(.agent-markdown-copy, .agent-markdown-wrap) {
+  min-width: var(--agent-code-action-width);
+  min-height: var(--agent-code-action-height);
+  position: static;
+  border: 0;
+  background: transparent;
+  opacity: 1;
+}
+
+.agent-markdown-wrap {
+  border-radius: var(--oa-radius-sm);
+  color: var(--oa-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+
+.agent-markdown-wrap:hover {
+  background: var(--oa-raised);
+  color: var(--oa-text);
+}
+
+.agent-markdown-wrap[aria-pressed="true"] {
+  color: var(--oa-focus);
+}
+
+.agent-markdown-wrap:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: -1px;
+}
+
+/* Wrapped blocks keep their actions shown, so the space the float leaves beside them stays explained. */
+.agent-markdown-code-block:hover > .agent-markdown-code-actions,
+.agent-markdown-code-actions:focus-within,
+.agent-markdown-code-block:is([data-copy-state="copied"], [data-copy-state="failed"], [data-wrap="true"]) > .agent-markdown-code-actions {
+  opacity: 1;
+}
+
+.agent-markdown-code-block > pre {
+  padding-right: calc(var(--agent-code-actions-width) + 4px);
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre {
+  /* Back to the pre's own inline padding: the float below clears the corner instead. */
+  padding-right: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre > code {
+  display: block;
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre > code::before {
+  content: "";
+  float: right;
+  /* The corner's reach into the pre's content box: actions width past the right padding, plus a gap,
+     and actions height below the top padding. */
+  width: calc(var(--agent-code-actions-width) - 9px + 4px);
+  height: calc(var(--agent-code-action-height) - 8px);
+}
+
+.agent-markdown-copy-block:hover .agent-markdown-copy,
+.agent-markdown-copy:focus-visible,
+.agent-markdown-copy-block[data-copy-state="copied"] .agent-markdown-copy,
+.agent-markdown-copy-block[data-copy-state="failed"] .agent-markdown-copy {
+  opacity: 1;
+}
+
+.agent-markdown-copy:hover {
+  background: var(--oa-raised);
+  color: var(--oa-text);
+}
+
+.agent-markdown-copy:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: 1px;
+}
+
+.agent-markdown-copy-block[data-copy-state="failed"] .agent-markdown-copy {
+  color: var(--oa-danger);
+}
+
+.agent-markdown-quote-block > blockquote {
+  padding-right: 30px;
+}
+
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .agent-markdown-copy {
+    min-width: 36px;
+    min-height: 36px;
+    opacity: 1;
+  }
+
+  .agent-markdown-code-block {
+    --agent-code-action-width: 40px;
+    --agent-code-action-height: 36px;
+  }
+
+  .agent-markdown-code-actions {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown-copy,
+  .agent-markdown-code-actions,
+  .agent-markdown-wrap {
+    transition-duration: 0.01ms;
+  }
+}
