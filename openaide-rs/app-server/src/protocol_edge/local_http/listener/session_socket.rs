@@ -23,7 +23,7 @@ use crate::logging;
 use crate::protocol_edge::local_http::session_link::{LinkClose, SessionLink};
 use crate::protocol_edge::local_http::{LocalHttpAppHandler, LocalHttpResponse};
 
-use super::http::write_http_response;
+use super::http::{connection_id_for_origin, write_http_response};
 use super::websocket::{
     write_close, write_handshake, write_pong, write_text, Incoming, MessageReader,
 };
@@ -206,7 +206,7 @@ pub(super) fn handle_session_socket(
     let stream: &TcpStream = stream;
     let mut reader = MessageReader::new(BufReader::new(stream), MAX_MESSAGE_BYTES);
 
-    let link = match open_link(&mut reader, handler, request.authorization.as_deref()) {
+    let link = match open_link(&mut reader, handler, &request) {
         Ok(link) => link,
         Err((reason, code)) => {
             logging::warn(
@@ -275,7 +275,7 @@ pub(super) fn handle_session_socket(
 fn open_link(
     reader: &mut MessageReader<BufReader<&TcpStream>>,
     handler: &LocalHttpAppHandler,
-    upgrade_authorization: Option<&str>,
+    request: &LocalHttpRequest,
 ) -> Result<(SessionLink, bool, u64), (&'static str, Option<u16>)> {
     let hello = match reader.read() {
         Ok(Incoming::Text(text)) => serde_json::from_str::<ClientMessage>(&text).ok(),
@@ -301,11 +301,17 @@ fn open_link(
     // A proxying shell authenticates the upgrade itself; a direct client has
     // no way to set headers on a browser WebSocket and sends the token here.
     let hello_authorization = auth_token.map(|token| format!("Bearer {token}"));
-    let authorization = upgrade_authorization.or(hello_authorization.as_deref());
+    let authorization = request
+        .authorization
+        .as_deref()
+        .or(hello_authorization.as_deref());
     let link = handler
         .open_session_link(
             authorization,
-            Some(&connection_id),
+            Some(&connection_id_for_origin(
+                &connection_id,
+                request.remote_device,
+            )),
             session_id.as_deref(),
             received_through,
         )

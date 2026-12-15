@@ -4,7 +4,17 @@ use std::time::Instant;
 
 use openaide_app_server_protocol::errors::ProtocolError;
 
-use crate::agent::AgentListSessionsRequest;
+use super::NativeCatalogRefreshRequester;
+use crate::agent::{AgentListSessionsRequest, AgentProcessRun};
+use crate::protocol::errors::RuntimeError;
+#[path = "discovery_wake.rs"]
+mod wake;
+
+#[derive(Clone, Copy)]
+struct ListingDemand {
+    target: usize,
+    wake: bool,
+}
 use crate::native_sessions::catalog::NativeSessionRef;
 use crate::projects::ProjectIdentity;
 
@@ -24,6 +34,7 @@ impl TaskProductApi {
     ) -> Result<(), ProtocolError> {
         self.refresh_native_session_project_trees_with_id(
             project_filter,
+            None,
             &uuid::Uuid::new_v4().to_string(),
         )
     }
@@ -116,6 +127,7 @@ impl TaskProductApi {
     pub(super) fn refresh_native_session_project_trees_with_id(
         &self,
         project_filter: Option<&str>,
+        requester: Option<NativeCatalogRefreshRequester>,
         refresh_id: &str,
     ) -> Result<(), ProtocolError> {
         let projects = self.configured_projects.projects();
@@ -160,6 +172,22 @@ impl TaskProductApi {
                 (project_id.clone(), target.unwrap_or_default())
             })
             .collect::<HashMap<_, _>>();
+        let enabled = agents.iter().map(|a| a.id.clone()).collect::<HashSet<_>>();
+        let wake = if targets.is_empty() {
+            HashSet::new()
+        } else {
+            self.discovery_wake_set(requester, &task_records, refresh_id)
+        };
+        // Avoid dispatching a page for every workspace of a sleeping Agent. The process
+        // pool checks again at dispatch to protect against concurrent idle expiry.
+        let agents = agents
+            .into_iter()
+            .filter_map(|agent| {
+                let stopped = self.agent_gateway.process_run(&agent.id) == AgentProcessRun::Stopped;
+                let may_wake = stopped && wake.contains(&agent.id);
+                (!stopped || may_wake).then_some((agent.id, may_wake))
+            })
+            .collect::<Vec<_>>();
         let mut outcomes = Vec::with_capacity(agents.len() * selected_workspaces.len());
         let mut first_error = None;
         let mut failed_projects = HashSet::<String>::new();
@@ -170,7 +198,7 @@ impl TaskProductApi {
             .flat_map(|(project_id, workspace_root)| {
                 agents
                     .iter()
-                    .map(move |agent| (&agent.id, project_id, workspace_root))
+                    .map(move |agent| (agent, project_id, workspace_root))
             })
             .collect::<Vec<_>>();
         let next_context = std::sync::atomic::AtomicUsize::new(0);
@@ -185,14 +213,17 @@ impl TaskProductApi {
                         let mut agent_outcomes = Vec::with_capacity(selected_workspaces.len());
                         let mut agent_error = None;
                         let mut failed_projects = Vec::new();
-                        while let Some((agent_id, project_id, workspace_root)) = contexts
+                        while let Some(((agent_id, wake), project_id, workspace_root)) = contexts
                             .get(next_context.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                         {
                             match self.refresh_native_session_context(
                                 agent_id,
                                 project_id,
                                 workspace_root,
-                                targets.get(*project_id).copied().unwrap_or_default(),
+                                ListingDemand {
+                                    target: targets.get(*project_id).copied().unwrap_or_default(),
+                                    wake: *wake,
+                                },
                                 &task_records,
                                 refresh_id,
                             ) {
@@ -238,26 +269,46 @@ impl TaskProductApi {
         if let Some(error) = first_error {
             return Err(error);
         }
-        self.native_catalog_refresh.record_listed_depths(targets);
-
+        let mut listed = HashMap::<String, HashSet<String>>::new();
+        let mut more = HashMap::<String, HashSet<String>>::new();
+        let mut skipped = HashSet::new();
         let mut discovered_counts = HashMap::<String, usize>::new();
-        let mut projects_with_more = HashSet::<String>::new();
         for outcome in outcomes {
-            discovered_counts
-                .entry(outcome.project_id.clone())
-                .and_modify(|count| *count = count.saturating_add(outcome.discovered_count))
-                .or_insert(outcome.discovered_count);
-            if outcome.has_more {
-                projects_with_more.insert(outcome.project_id);
+            let project = outcome.project_id;
+            if outcome.skipped {
+                skipped.insert((project.clone(), outcome.agent_id.clone()));
+            } else {
+                listed
+                    .entry(project.clone())
+                    .or_default()
+                    .insert(outcome.agent_id.clone());
             }
+            if outcome.has_more {
+                more.entry(project.clone())
+                    .or_default()
+                    .insert(outcome.agent_id);
+            }
+            *discovered_counts.entry(project).or_default() += outcome.discovered_count;
         }
-        self.native_catalog_refresh.mark_projects_exhausted(
-            selected_project_ids
-                .iter()
-                .filter(|project_id| !projects_with_more.contains(*project_id)),
-        );
-        for project_id in selected_project_ids {
-            let has_more = projects_with_more.contains(&project_id);
+        // No stopped Agent supplies evidence of exhaustion. Keep any pending pages
+        // until the corresponding Agent answers a later listing.
+        for (project_id, target) in targets {
+            let mut answered = listed.remove(&project_id).unwrap_or_default();
+            answered.retain(|id| !skipped.contains(&(project_id.clone(), id.clone())));
+            let has_more = self.native_catalog_refresh.update_pending_history(
+                &project_id,
+                &enabled,
+                &answered,
+                more.remove(&project_id).unwrap_or_default(),
+            );
+            if answered.len() == enabled.len() {
+                self.native_catalog_refresh
+                    .record_listed_depths([(project_id.clone(), target)]);
+                if !has_more {
+                    self.native_catalog_refresh
+                        .mark_projects_exhausted([&project_id]);
+                }
+            }
             self.native_catalog
                 .discovery()
                 .set_undiscovered(&project_id, has_more);
@@ -265,6 +316,7 @@ impl TaskProductApi {
                 "native_session_project_tree_refreshed",
                 serde_json::json!({
                     "project_id": project_id,
+                    "refresh_id": refresh_id, "listed_agents": answered.len(), "skipped_agents": enabled.len() - answered.len(),
                     "discovered_count": discovered_counts.get(&project_id).copied().unwrap_or(0),
                 }),
             );
@@ -277,11 +329,12 @@ impl TaskProductApi {
         agent_id: &str,
         project_id: &str,
         workspace_root: &str,
-        target_row_count: usize,
+        demand: ListingDemand,
         task_records: &[crate::storage::records::TaskRecord],
         refresh_id: &str,
     ) -> Result<NativeSessionContextRefresh, ProtocolError> {
         let started_at = Instant::now();
+        let target_row_count = demand.target;
         let context_id = uuid::Uuid::new_v4().to_string();
         crate::logging::info(
             "native_session_context_refresh_started",
@@ -309,6 +362,7 @@ impl TaskProductApi {
         let mut page_count = 0_usize;
         let mut has_more = false;
         let mut complete = false;
+        let mut skipped = false;
         let mut stop_reason = "error";
         let outcome = (|| {
             loop {
@@ -316,19 +370,24 @@ impl TaskProductApi {
                 // listing logs each page's boundary crossing under this operation id.
                 let page_id = uuid::Uuid::new_v4().to_string();
                 let page_started = Instant::now();
+                let listed = self.native_catalog_refresh.list_sessions(
+                    &self.agent_gateway,
+                    AgentListSessionsRequest {
+                        wakes_agent: demand.wake && page_count == 0,
+                        operation_id: page_id.clone(),
+                        agent_id: agent_id.to_string(),
+                        cwd: Some(workspace_root.to_string()),
+                        cursor: cursor.current(),
+                    },
+                );
+                if matches!(listed, Err(RuntimeError::AgentStopped(_))) {
+                    skipped = true;
+                    has_more = page_count > 0;
+                    stop_reason = "agent_stopped";
+                    break;
+                }
                 let page_outcome: Result<_, ProtocolError> = (|| {
-                    let result = self
-                        .native_catalog_refresh
-                        .list_sessions(
-                            &self.agent_gateway,
-                            AgentListSessionsRequest {
-                                operation_id: page_id.clone(),
-                                agent_id: agent_id.to_string(),
-                                cwd: Some(workspace_root.to_string()),
-                                cursor: cursor.current(),
-                            },
-                        )
-                        .map_err(protocol_error_from_runtime)?;
+                    let result = listed.map_err(protocol_error_from_runtime)?;
                     page_count = page_count.saturating_add(1);
                     let mut new_identity_count = 0_usize;
                     for session in &result.sessions {
@@ -402,6 +461,8 @@ impl TaskProductApi {
                 )?;
             }
             Ok(NativeSessionContextRefresh {
+                agent_id: agent_id.to_string(),
+                skipped,
                 project_id: project_id.to_string(),
                 discovered_count: seen_session_ids.len(),
                 has_more,
@@ -410,7 +471,7 @@ impl TaskProductApi {
         let fields = serde_json::json!({
             "operation": "agent/list_sessions/context",
             "operation_id": context_id, "refresh_id": refresh_id, "attempt": 1,
-            "outcome": if outcome.is_ok() { "completed" } else { "failed" },
+            "outcome": if skipped { "skipped" } else if outcome.is_ok() { "completed" } else { "failed" },
             "error_kind": outcome.as_ref().err().map(|error: &ProtocolError| &error.code),
             "stop_reason": stop_reason,
             "agent_id": agent_id,
@@ -432,6 +493,8 @@ impl TaskProductApi {
 }
 
 struct NativeSessionContextRefresh {
+    agent_id: String,
+    skipped: bool,
     project_id: String,
     discovered_count: usize,
     has_more: bool,

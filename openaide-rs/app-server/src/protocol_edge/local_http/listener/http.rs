@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
+use crate::client_lifecycle::REMOTE_DEVICE_CONNECTION_PREFIX;
 use crate::protocol_edge::local_http::LocalHttpResponse;
+use crate::remote_devices::bridge::REMOTE_DEVICE_HEADER;
 
 use super::LocalHttpProbeListenerError;
 
@@ -13,6 +15,8 @@ pub(super) struct HttpRequest {
     pub target: String,
     pub authorization: Option<String>,
     pub connection_id: Option<String>,
+    /// Set by the Remote Device bridge, whose requests otherwise look same-computer.
+    pub remote_device: bool,
     pub client_instance_id: Option<String>,
     pub task_id: Option<String>,
     pub file_name: Option<String>,
@@ -32,6 +36,15 @@ pub(super) struct HttpRequest {
     pub body: String,
 }
 
+/// The id the protocol layer knows a connection by, which carries where it came from.
+pub(super) fn connection_id_for_origin(id: &str, remote_device: bool) -> String {
+    if remote_device {
+        format!("{REMOTE_DEVICE_CONNECTION_PREFIX}{id}")
+    } else {
+        id.to_string()
+    }
+}
+
 pub(super) fn read_http_request(
     stream: &mut TcpStream,
 ) -> Result<HttpRequest, LocalHttpProbeListenerError> {
@@ -43,7 +56,9 @@ pub(super) fn read_http_request(
     let method = request_method(&headers)?;
     let target = request_target(&headers)?;
     let authorization = header_value(&headers, "authorization").map(str::to_string);
-    let connection_id = header_value(&headers, "x-openaide-connection-id").map(str::to_string);
+    let remote_device = header_value(&headers, REMOTE_DEVICE_HEADER).is_some();
+    let connection_id = header_value(&headers, "x-openaide-connection-id")
+        .map(|id| connection_id_for_origin(id, remote_device));
     let client_instance_id =
         header_value(&headers, "x-openaide-client-instance-id").map(str::to_string);
     let task_id = header_value(&headers, "x-openaide-task-id").map(str::to_string);
@@ -98,6 +113,7 @@ pub(super) fn read_http_request(
         target,
         authorization,
         connection_id,
+        remote_device,
         client_instance_id,
         task_id,
         file_name,

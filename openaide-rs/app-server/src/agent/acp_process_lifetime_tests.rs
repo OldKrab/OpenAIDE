@@ -35,17 +35,15 @@ fn notification(method: &str) -> RawJsonRpcMessage {
 /// Time is paused, so the elapsed virtual time is exactly the deadline that fired.
 async fn expires_after(lifetime: &AcpProcessLifetime) -> Duration {
     let started = tokio::time::Instant::now();
-    lifetime.expired().await;
+    lifetime.expired(|| false).await;
     started.elapsed()
 }
 
-/// The periodic Native Session catalog refresh runs every five minutes. List-only
-/// retention must outlast it, or every refresh cold-starts each Agent process.
 #[test]
-fn list_only_retention_outlasts_the_catalog_refresh_interval() {
+fn listing_alone_keeps_a_process_one_minute_and_session_work_thirty() {
     let timeouts = ProcessIdleTimeouts::default();
-    assert!(timeouts.short > Duration::from_secs(5 * 60));
-    assert!(timeouts.long > timeouts.short);
+    assert_eq!(timeouts.short, Duration::from_secs(60));
+    assert_eq!(timeouts.long, Duration::from_secs(30 * 60));
 }
 
 #[tokio::test(start_paused = true)]
@@ -57,12 +55,12 @@ async fn untouched_process_expires_after_short_retention() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn read_only_requests_keep_short_retention() {
+async fn requests_outside_session_work_keep_short_retention() {
     for method in [
         "initialize",
         "session/list",
-        "session/resume",
-        "session/load",
+        "session/close",
+        "_claude/accountLimits/read",
     ] {
         let lifetime = lifetime();
         lifetime.observe(&request(1, method), true);
@@ -81,6 +79,10 @@ async fn session_work_promotes_to_long_retention() {
         "session/set_mode",
         "session/set_model",
         "session/delete",
+        "session/resume",
+        "session/load",
+        "_session/steering",
+        "_session/async_task/stop",
     ] {
         let lifetime = lifetime();
         lifetime.observe(&request(1, method), true);
@@ -89,38 +91,83 @@ async fn session_work_promotes_to_long_retention() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn agent_requests_for_session_work_do_not_promote() {
+async fn session_work_is_measured_from_its_answer() {
     let lifetime = lifetime();
-    lifetime.observe(&request(1, "session/prompt"), false);
-    lifetime.observe(&response(1), true);
-    assert_eq!(expires_after(&lifetime).await, SHORT);
+    let operation = lifetime.acquire().expect("live process admits work");
+    lifetime.observe(&request(1, "session/prompt"), true);
+    tokio::time::advance(LONG * 2).await;
+    lifetime.observe(&response(1), false);
+    drop(operation);
+    assert_eq!(expires_after(&lifetime).await, LONG);
 }
 
 #[tokio::test(start_paused = true)]
-async fn traffic_in_either_direction_renews_retention_without_promoting() {
-    for from_client in [true, false] {
+async fn the_agents_own_session_activity_is_session_work() {
+    for method in ["session/update", "_session/state_changed"] {
         let lifetime = lifetime();
-        // Each gap stays inside the short period; together they exceed it.
-        for _ in 0..5 {
-            tokio::time::advance(SHORT / 2).await;
-            lifetime.observe(&notification("session/cancel"), from_client);
-        }
-        assert_eq!(expires_after(&lifetime).await, SHORT, "{from_client}");
+        lifetime.observe(&request(1, "session/new"), true);
+        tokio::time::advance(LONG / 2).await;
+        lifetime.observe(&notification(method), false);
+        assert_eq!(expires_after(&lifetime).await, LONG, "{method}");
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn read_only_traffic_renews_a_promoted_process_without_downgrading() {
+async fn answering_an_agent_request_is_session_work() {
+    let lifetime = lifetime();
+    lifetime.observe(&request(1, "session/request_permission"), false);
+    tokio::time::advance(LONG * 2).await;
+    lifetime.observe(&response(1), true);
+    assert_eq!(expires_after(&lifetime).await, LONG);
+}
+
+#[tokio::test(start_paused = true)]
+async fn listing_does_not_renew_a_process_that_did_no_session_work() {
+    let lifetime = lifetime();
+    tokio::time::advance(SHORT / 2).await;
+    lifetime.observe(&request(1, "session/list"), true);
+    lifetime.observe(&response(1), false);
+    assert_eq!(expires_after(&lifetime).await, SHORT / 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_notifications_outside_sessions_renew_nothing() {
+    let lifetime = lifetime();
+    tokio::time::advance(SHORT / 2).await;
+    lifetime.observe(&notification("_auth/status_update"), false);
+    assert_eq!(expires_after(&lifetime).await, SHORT / 2);
+}
+
+/// Listing at any cadence never postpones the end of a process whose sessions are idle.
+#[tokio::test(start_paused = true)]
+async fn listing_does_not_renew_a_process_after_session_work() {
     let lifetime = lifetime();
     lifetime.observe(&request(1, "session/new"), true);
     lifetime.observe(&response(1), false);
-    // Each gap exceeds the short period.
     for id in 2..5 {
         tokio::time::advance(SHORT * 2).await;
         lifetime.observe(&request(id, "session/list"), true);
         lifetime.observe(&response(id), false);
     }
-    assert_eq!(expires_after(&lifetime).await, LONG);
+    assert_eq!(expires_after(&lifetime).await, LONG - SHORT * 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retention_reports_what_kept_the_process() {
+    let lifetime = lifetime();
+    lifetime.observe(&request(1, "session/prompt"), true);
+    lifetime.observe(&response(1), false);
+    tokio::time::advance(SHORT).await;
+    lifetime.observe(&request(2, "session/list"), true);
+    lifetime.observe(&notification("_auth/status_update"), false);
+
+    let report = lifetime.retention_report();
+
+    assert_eq!(report["last_session_work"], "session/prompt");
+    assert_eq!(report["last_session_work_age_ms"], 10_000);
+    assert_eq!(report["session_work_count"], 2);
+    assert_eq!(report["other_client_message_count"], 1);
+    assert_eq!(report["other_agent_message_count"], 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -129,7 +176,7 @@ async fn admitted_operation_suspends_expiration_until_released() {
     let operation = lifetime.acquire().expect("live process admits work");
     let expiry = tokio::spawn({
         let lifetime = lifetime.clone();
-        async move { lifetime.expired().await }
+        async move { lifetime.expired(|| false).await }
     });
     tokio::time::advance(LONG * 10).await;
     assert!(!expiry.is_finished());
@@ -137,6 +184,15 @@ async fn admitted_operation_suspends_expiration_until_released() {
 
     drop(operation);
     assert_eq!(expiry.await.unwrap(), SHORT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn background_work_postpones_expiration_by_a_full_period() {
+    let lifetime = lifetime();
+    lifetime.observe(&request(1, "session/prompt"), true);
+    let started = tokio::time::Instant::now();
+    lifetime.expired(|| started.elapsed() < LONG * 2).await;
+    assert_eq!(started.elapsed(), LONG * 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -149,11 +205,11 @@ async fn pending_agent_request_suspends_expiration_until_the_client_responds() {
     lifetime.observe(&response(7), false);
     let expiry = tokio::spawn({
         let lifetime = lifetime.clone();
-        async move { lifetime.expired().await }
+        async move { lifetime.expired(|| false).await }
     });
     tokio::time::advance(LONG * 10).await;
     assert!(!expiry.is_finished());
 
     lifetime.observe(&response(7), true);
-    assert_eq!(expiry.await.unwrap(), SHORT);
+    assert_eq!(expiry.await.unwrap(), LONG);
 }

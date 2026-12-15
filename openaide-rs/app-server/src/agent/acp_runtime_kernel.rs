@@ -10,9 +10,9 @@ use crate::agent::managed_acp_provisioner::ManagedAcpProvisioner;
 use crate::agent::registry_handle::AgentRegistryHandle;
 use crate::agent::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentProbeRequest, AgentPrompt, AgentSession, AgentSessionDelete,
-    AgentSessionEventSink, AgentSessionFork, AgentSessionKey, AgentSessionLoad, AgentSessionResume,
-    AgentSessionSetConfigOptionRequest, AgentSessionStart,
+    AgentLoadedSession, AgentProbeRequest, AgentProcessRun, AgentPrompt, AgentSession,
+    AgentSessionDelete, AgentSessionEventSink, AgentSessionFork, AgentSessionHold, AgentSessionKey,
+    AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::host::HostBridge;
@@ -63,9 +63,11 @@ impl AcpRuntimeKernel {
     pub(super) fn probe(
         &self,
         request: AgentProbeRequest,
+        wakes_agent: bool,
     ) -> Result<AgentProbeResult, RuntimeError> {
         self.with_agent_process_operation(&request.agent_id, || {
-            self.active_sessions.probe(&request.agent_id, PROBE_TIMEOUT)
+            self.active_sessions
+                .probe(&request.agent_id, PROBE_TIMEOUT, wakes_agent)
         })
     }
 
@@ -115,6 +117,10 @@ impl AcpRuntimeKernel {
         })
     }
 
+    pub(super) fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.active_sessions.process_run(agent_id)
+    }
+
     pub(super) fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -144,9 +150,7 @@ impl AcpRuntimeKernel {
                     "reason": "managed_runtime_not_installed",
                 }),
             );
-            return Err(RuntimeError::NotReady(
-                "Agent runtime is installed on first use".to_string(),
-            ));
+            return Err(RuntimeError::AgentStopped(request.agent_id));
         }
 
         let operation = self.agent_process_operation(&request.agent_id)?;
@@ -196,6 +200,10 @@ impl AcpRuntimeKernel {
         self.with_agent_process_operation(&request.agent_id.clone(), || {
             self.active_sessions.resume_session(request)
         })
+    }
+
+    pub(super) fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.active_sessions.hold_session(session)
     }
 
     pub(super) fn attach_session_event_sink(
@@ -279,7 +287,7 @@ impl AcpRuntimeKernel {
         timeout: Duration,
     ) -> Result<AgentProbeResult, RuntimeError> {
         self.with_agent_process_operation(&request.agent_id, || {
-            self.active_sessions.probe(&request.agent_id, timeout)
+            self.active_sessions.probe(&request.agent_id, timeout, true)
         })
     }
 

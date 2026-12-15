@@ -75,6 +75,8 @@ mod compaction;
 #[cfg(unix)]
 mod process_idle_runtime;
 mod replayed_user_media;
+#[cfg(unix)]
+mod session_release_runtime;
 mod steering_runtime;
 mod subagent_delegation_replay;
 mod task_chat_runtime;

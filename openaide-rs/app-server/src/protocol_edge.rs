@@ -372,7 +372,10 @@ impl RpcGateway {
                 );
             }
         }
-        if let InitializeAdmission::Rejected(error) = self.lifecycle.admit_initialize(now) {
+        if let InitializeAdmission::Rejected(error) = self
+            .lifecycle
+            .admit_initialize(now, self.client_hub.may_hold_server(&connection_id))
+        {
             return self.error(connection_id, id, meta, error);
         }
         let projects_changed = self.project_roots.replace_client_workspace_roots(

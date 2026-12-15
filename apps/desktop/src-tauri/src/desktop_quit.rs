@@ -1,20 +1,27 @@
-//! Native Quit: the open-Terminal warning and the fallback that guarantees exit.
+//! Native Quit: the warning about what it stops, and the fallback that guarantees exit.
 //!
 //! The WebView owns the graceful path (detach, close the session, end the App Server hold);
-//! the fallback ends the process natively when that path cannot finish in time. Quitting a
-//! Desktop that owns its App Server stops it, which closes every Terminal (ADR-0071), so a
-//! Quit with Terminals open asks first. The question comes before the fallback starts, so
-//! the user's answer never spends the exit budget. The count is pushed by the WebView as its
-//! Terminal list changes, so asking needs no request to anything that might be hung.
+//! the fallback ends the process natively when that path cannot finish in time. Quitting the
+//! Desktop that keeps its App Server running stops it, with every running Task and Terminal
+//! (ADR-0071), so such a Quit asks first. The question comes before the fallback starts, so
+//! the user's answer never spends the exit budget. The App Server is asked, with a bound,
+//! because a Task may have been started by a client this window never sees.
+// TODO: offer "Keep running in background" beside "Quit and stop" once Desktop has the
+// background mode ADR-0032 describes; until then Cancel is the only way to keep work running.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{Emitter, Manager};
 
+use crate::desktop_quit_warning::{QuitImpact, QuitWarning};
+
 /// The WebView's graceful Quit is bounded by 3 s to detach plus 2 s to close its session.
 const QUIT_FALLBACK: Duration = Duration::from_secs(5);
+/// Loopback answers at once; the wait only delays quitting beside a hung App Server.
+const QUIT_IMPACT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct DesktopQuitState {
@@ -37,20 +44,6 @@ pub(crate) fn desktop_set_open_terminals(state: tauri::State<'_, DesktopQuitStat
     state.open_terminals.store(count, Ordering::Release);
 }
 
-/// The question to ask before Quit, if quitting would close Terminals.
-pub(crate) fn quit_warning(open_terminals: u32, owns_app_server: bool) -> Option<String> {
-    // A paired or SSH Computer's App Server outlives this Desktop, and its Terminals with it.
-    // TODO(terminals): a Remote Device still connected also keeps this App Server running, so
-    // the warning overstates; App Server would have to report whether this is its last client.
-    if !owns_app_server || open_terminals == 0 {
-        return None;
-    }
-    Some(match open_terminals {
-        1 => "1 terminal will close.".to_string(),
-        count => format!("{count} terminals will close."),
-    })
-}
-
 /// Quit from the native menu, or the window's close on Windows.
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     let state = app.state::<DesktopQuitState>();
@@ -59,39 +52,93 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
         let _ = app.emit("desktop-command", "quit");
         return;
     }
-    let warning = quit_warning(
-        state.open_terminals.load(Ordering::Acquire),
-        // This computer's App Server is in use unless the window moved to another.
-        !matches!(
-            app.state::<crate::desktop_connection::DesktopConnections>()
-                .computer_in_use(),
-            Some(Some(_))
-        ),
-    );
-    let Some(warning) = warning else {
-        start_quit(app);
-        return;
-    };
     if state.confirming.swap(true, Ordering::AcqRel) {
         return;
     }
-    let count = state.open_terminals.load(Ordering::Acquire);
-    desktop_log!("desktop_quit_confirm_shown open_terminals={count}");
+    let app = app.clone();
+    // Asking the App Server must not block the native event loop.
+    thread::spawn(move || {
+        let impact = quit_impact(&app);
+        match impact.warning() {
+            Some(warning) => confirm_quit(&app, impact, warning),
+            None => {
+                start_quit(&app);
+                app.state::<DesktopQuitState>()
+                    .confirming
+                    .store(false, Ordering::Release);
+            }
+        }
+    });
+}
+
+/// What quitting stops, from the App Server this Desktop keeps running. That one stops even
+/// while the window uses another Computer. Without an answer in time, the Terminal count the
+/// WebView last pushed decides, so a hung App Server delays Quit but never prevents it.
+fn quit_impact(app: &tauri::AppHandle) -> QuitImpact {
+    use crate::desktop_app_server_hold::{AppServerHold, HoldError};
+    let started_at = Instant::now();
+    desktop_log!("desktop_quit_impact_started");
+    let hold = app.state::<AppServerHold>().inner().clone();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(hold.call("client/replacementImpact", serde_json::json!({})));
+    });
+    let answer = receiver
+        .recv_timeout(QUIT_IMPACT_TIMEOUT)
+        .unwrap_or(Err(HoldError::Unreachable));
+    let outcome = match &answer {
+        Ok(_) => "success",
+        Err(error) => error.class(),
+    };
+    let impact = match answer {
+        Ok(answer) => QuitImpact::from_answer(&answer),
+        Err(_) => QuitImpact {
+            running_tasks: 0,
+            open_terminals: reported_terminals(app),
+        },
+    };
+    desktop_log!(
+        "desktop_quit_impact_completed outcome={outcome} running_tasks={} open_terminals={} duration_ms={}",
+        impact.running_tasks,
+        impact.open_terminals,
+        started_at.elapsed().as_millis()
+    );
+    impact
+}
+
+/// Terminals of this computer's App Server as last pushed; another Computer's outlive Quit.
+fn reported_terminals(app: &tauri::AppHandle) -> u64 {
+    let uses_other_computer = matches!(
+        app.state::<crate::desktop_connection::DesktopConnections>()
+            .computer_in_use(),
+        Some(Some(_))
+    );
+    if uses_other_computer {
+        return 0;
+    }
+    app.state::<DesktopQuitState>()
+        .open_terminals
+        .load(Ordering::Acquire)
+        .into()
+}
+
+fn confirm_quit(app: &tauri::AppHandle, impact: QuitImpact, warning: QuitWarning) {
+    desktop_log!(
+        "desktop_quit_confirm_shown running_tasks={} open_terminals={}",
+        impact.running_tasks,
+        impact.open_terminals
+    );
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let handle = app.clone();
     app.dialog()
-        .message(warning)
+        .message(warning.message)
         .title("Quit OpenAIDE?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quit".to_string(),
+            warning.confirm_label.to_string(),
             "Cancel".to_string(),
         ))
         .show(move |quit| {
-            handle
-                .state::<DesktopQuitState>()
-                .confirming
-                .store(false, Ordering::Release);
             desktop_log!(
                 "desktop_quit_confirm_answered outcome={}",
                 if quit { "quit" } else { "cancelled" }
@@ -99,6 +146,10 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
             if quit {
                 start_quit(&handle);
             }
+            handle
+                .state::<DesktopQuitState>()
+                .confirming
+                .store(false, Ordering::Release);
         });
 }
 
@@ -127,7 +178,3 @@ fn start_quit(app: &tauri::AppHandle) {
         }
     });
 }
-
-#[cfg(test)]
-#[path = "desktop_quit_tests.rs"]
-mod tests;

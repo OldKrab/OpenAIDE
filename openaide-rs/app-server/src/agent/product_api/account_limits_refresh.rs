@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::agent::gateway::AgentGateway;
 use crate::agent::registry::{CLAUDE_CODE_AGENT_ID, CODEX_AGENT_ID};
 use crate::agent::status_cache::AgentStatusCache;
+use crate::agent::AgentProcessRun;
 use crate::logging;
 use crate::protocol::errors::RuntimeError;
 
@@ -22,8 +23,9 @@ pub(super) const MIN_READ_INTERVAL: Duration = Duration::from_secs(120);
 mod tests;
 
 /// Starts one background read unless a recent reading, a running read, or the Agent's state
-/// makes it pointless. The read may launch the Agent process, so it never runs on the
-/// caller's thread; its result is published through the status cache.
+/// makes it pointless. A read takes seconds, so it never runs on the caller's thread; its
+/// result is published through the status cache. Looking at limits never starts a stopped
+/// Agent: the last reading stays until the Agent runs for another reason.
 pub(super) fn start(
     gateway: &AgentGateway,
     statuses: &AgentStatusCache,
@@ -35,7 +37,7 @@ pub(super) fn start(
     if !matches!(agent_id, CLAUDE_CODE_AGENT_ID | CODEX_AGENT_ID) {
         return None;
     }
-    // Launching a process for an Agent that cannot answer would only disturb its setup.
+    // An Agent that cannot answer would only be disturbed in its setup.
     if matches!(
         statuses.snapshot(agent_id).status,
         AgentStatus::Installing
@@ -44,6 +46,9 @@ pub(super) fn start(
             | AgentStatus::Authenticating
             | AgentStatus::Unsupported
     ) {
+        return None;
+    }
+    if gateway.process_run(agent_id) == AgentProcessRun::Stopped {
         return None;
     }
     if !statuses.claim_account_limits_read(agent_id, min_interval) {
@@ -62,6 +67,7 @@ pub(super) fn start(
         let outcome = match &result {
             Ok(Some(_)) => "read",
             Ok(None) => "unavailable",
+            Err(RuntimeError::AgentStopped(_)) => "stopped",
             Err(RuntimeError::MethodNotFound(_) | RuntimeError::CapabilityMissing(_)) => {
                 "unsupported"
             }

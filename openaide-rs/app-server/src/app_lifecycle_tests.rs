@@ -7,7 +7,7 @@ fn initialize_during_draining_aborts_draining() {
     lifecycle.begin_draining();
 
     assert_eq!(
-        lifecycle.admit_initialize(AppServerTime(1)),
+        lifecycle.admit_initialize(AppServerTime(1), true),
         InitializeAdmission::AcceptedAndAbortedDraining
     );
     assert_eq!(lifecycle.state(), LifecycleState::Running);
@@ -19,7 +19,7 @@ fn initialize_during_stopping_is_rejected() {
     lifecycle.begin_stopping();
 
     assert!(matches!(
-        lifecycle.admit_initialize(AppServerTime(1)),
+        lifecycle.admit_initialize(AppServerTime(1), true),
         InitializeAdmission::Rejected(_)
     ));
 }

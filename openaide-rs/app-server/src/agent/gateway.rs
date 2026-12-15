@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::agent::{
     AgentAuthenticateRequest, AgentForkedSession, AgentListSessionsRequest, AgentLoadedSession,
-    AgentProbeRequest, AgentRuntime, AgentSession, AgentSessionDelete, AgentSessionFork,
-    AgentSessionKey, AgentSessionLoad, AgentSessionResume, AgentSessionSetConfigOptionRequest,
-    AgentSessionStart,
+    AgentProbeRequest, AgentProcessRun, AgentRuntime, AgentSession, AgentSessionDelete,
+    AgentSessionFork, AgentSessionHold, AgentSessionKey, AgentSessionLoad, AgentSessionResume,
+    AgentSessionSetConfigOptionRequest, AgentSessionStart,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{
@@ -55,6 +55,10 @@ impl AgentGateway {
         self.agent.shutdown_agent(agent_id)
     }
 
+    pub(crate) fn process_run(&self, agent_id: &str) -> AgentProcessRun {
+        self.agent.process_run(agent_id)
+    }
+
     pub(crate) fn list_sessions(
         &self,
         request: AgentListSessionsRequest,
@@ -96,6 +100,10 @@ impl AgentGateway {
         native_session_id: &str,
     ) -> Result<(), RuntimeError> {
         self.agent.stop_subagent(session, native_session_id)
+    }
+
+    pub(crate) fn hold_session(&self, session: &AgentSessionKey) -> Option<AgentSessionHold> {
+        self.agent.hold_session(session)
     }
 
     pub(crate) fn close_session(&self, session: &AgentSessionKey) -> Result<(), RuntimeError> {

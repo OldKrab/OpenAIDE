@@ -10,6 +10,17 @@ impl TaskConfigMutationToken {
     pub(crate) fn is_current_for(&self, task: &TaskRecord) -> bool {
         task.config_mutation.pending.as_ref() == Some(&self.0)
     }
+
+    /// Records the same client intent again, as the newest one.
+    pub(crate) fn begin_again(self, task: &mut TaskRecord) -> Result<Self, RuntimeError> {
+        let Self(pending) = self;
+        begin_task_config_mutation(
+            task,
+            pending.client_mutation_id,
+            pending.config_id,
+            pending.requested_value,
+        )
+    }
 }
 
 /// Records the latest client intent before Agent I/O begins.

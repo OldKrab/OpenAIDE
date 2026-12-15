@@ -12,21 +12,26 @@ use crate::agent::acp_trace::AcpTraceSession;
 use crate::agent::acp_update_projection::LivePromptProjection;
 use crate::agent::{
     AgentEventSink, AgentLoadedSession, AgentPrompt, AgentPromptOutcome, AgentSession,
-    AgentSessionEventSink, AgentSessionLoad,
+    AgentSessionEventSink, AgentSessionHold, AgentSessionLoad,
 };
 use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{ConfigOptionCurrentValue, ConfigOptionsCatalog};
 
 mod commands;
+mod history;
 mod idle_policy;
 mod prompt_lifecycle;
+mod release;
 mod runtime;
 mod snapshot;
 
 pub(super) use commands::{AcpSessionCommand, AcpSessionConfigCommand};
+pub(super) use history::SessionHistory;
 pub(super) use idle_policy::SessionIdleTimeouts;
 use prompt_lifecycle::PromptLifecycle;
 pub(super) use prompt_lifecycle::PromptRequestGuard;
+use release::SessionHold;
+pub(super) use release::SessionRelease;
 pub(super) use snapshot::{
     session_snapshot_channel, SessionSnapshotPublisher, SessionSnapshotReader,
 };
@@ -53,6 +58,7 @@ pub(super) struct AttachedNativeSessionRunInput {
     pub(super) session_idle: tokio::sync::watch::Receiver<SessionIdleTimeouts>,
     pub(super) process_lifetime: AcpProcessLifetime,
     pub(super) snapshot: SessionSnapshotPublisher,
+    pub(super) release: SessionRelease,
 }
 
 /// Process-local handle to one live Native Session attachment.
@@ -71,6 +77,7 @@ pub(super) struct AttachedNativeSession {
     terminal_owner: AcpTerminalOwner,
     process_lifetime: AcpProcessLifetime,
     prompt_lifecycle: Arc<PromptLifecycle>,
+    release: SessionRelease,
 }
 
 /// The handle's ends of the channels its event loop reads from or publishes to.
@@ -80,6 +87,7 @@ pub(super) struct AttachedNativeSessionChannels {
     pub(super) cancel_tx: tokio_mpsc::UnboundedSender<()>,
     pub(super) close_tx: tokio_mpsc::UnboundedSender<mpsc::Sender<Result<(), RuntimeError>>>,
     pub(super) snapshot: SessionSnapshotReader,
+    pub(super) release: SessionRelease,
 }
 
 impl AttachedNativeSession {
@@ -95,6 +103,7 @@ impl AttachedNativeSession {
             cancel_tx,
             close_tx,
             snapshot,
+            release,
         } = channels;
         Self {
             command_tx,
@@ -106,6 +115,7 @@ impl AttachedNativeSession {
             terminal_owner,
             process_lifetime,
             prompt_lifecycle: Arc::default(),
+            release,
         }
     }
 
@@ -149,6 +159,7 @@ impl AttachedNativeSession {
         request: AgentSessionLoad,
     ) -> Result<AgentLoadedSession, RuntimeError> {
         let _process_operation = self.acquire_process()?;
+        let _hold = self.hold_release()?;
         if request.cancellation.is_cancelled() {
             return Err(RuntimeError::InvalidParams("session cancelled".to_string()));
         }
@@ -185,6 +196,7 @@ impl AttachedNativeSession {
         sink: Arc<dyn AgentEventSink>,
     ) -> Result<AgentPromptOutcome, RuntimeError> {
         let process_operation = self.acquire_process()?;
+        let _hold = self.hold_release()?;
         let cancellation = prompt.cancellation.clone();
         let task_id = prompt.task_id.clone();
         let session_id = prompt.session_id.clone();
@@ -427,6 +439,7 @@ impl AttachedNativeSession {
             return Err(self.attachment_stopped_error());
         }
         let operation = self.acquire_process()?;
+        let _hold = self.hold_release()?;
         let request_guard = self
             .prompt_lifecycle
             .register_steering_request()?
@@ -448,6 +461,7 @@ impl AttachedNativeSession {
         operation_id: String,
     ) -> Result<ConfigOptionsCatalog, RuntimeError> {
         let _process_operation = self.acquire_process()?;
+        let _hold = self.hold_release()?;
         let started_at = Instant::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         let queued_at = Instant::now();
@@ -502,6 +516,7 @@ impl AttachedNativeSession {
 
     /// Waits for the Agent's answer: the worker bounds the request itself.
     pub(super) fn stop_background_command(&self, command_id: String) -> Result<(), RuntimeError> {
+        let _hold = self.hold_release()?;
         let (reply_tx, reply_rx) = mpsc::channel();
         self.command_tx
             .send(AcpSessionCommand::StopBackgroundCommand {
@@ -521,6 +536,7 @@ impl AttachedNativeSession {
     /// The worker only hands the notification to the connection, so the wait
     /// is short; a timeout means the worker itself is stuck.
     pub(super) fn stop_subagent(&self, native_session_id: String) -> Result<(), RuntimeError> {
+        let _hold = self.hold_release()?;
         let (reply_tx, reply_rx) = mpsc::channel();
         self.command_tx
             .send(AcpSessionCommand::StopSubagent {
@@ -559,6 +575,7 @@ impl AttachedNativeSession {
 
     pub(super) fn delete(&self, operation_id: String) -> Result<(), RuntimeError> {
         let _process_operation = self.acquire_process()?;
+        let _hold = self.hold_release()?;
         let (reply_tx, reply_rx) = mpsc::channel();
         self.command_tx
             .send(AcpSessionCommand::Delete {
@@ -591,6 +608,20 @@ impl AttachedNativeSession {
             .ok_or_else(|| self.attachment_stopped_error())
     }
 
+    /// Keeps the session and its process from retiring while a caller is about to use them.
+    /// `None` when the attachment already ended or began to.
+    pub(super) fn hold(&self) -> Option<AgentSessionHold> {
+        let hold = (self.process_lifetime.acquire()?, self.release.hold()?);
+        self.is_running()
+            .then(|| Box::new(hold) as AgentSessionHold)
+    }
+
+    fn hold_release(&self) -> Result<SessionHold, RuntimeError> {
+        self.release
+            .hold()
+            .ok_or_else(|| self.attachment_stopped_error())
+    }
+
     fn attachment_stopped_error(&self) -> RuntimeError {
         attachment_stopped_error(&self.terminal_error)
     }
@@ -603,6 +634,18 @@ impl AttachedNativeSession {
         !self.process_lifetime.is_stopping()
             && !self.has_terminal_error()
             && !self.command_tx.is_closed()
+            && !self.release.has_begun()
+    }
+
+    pub(super) fn is_being_released(&self) -> bool {
+        self.release.is_in_progress()
+    }
+
+    /// Waits for a release the attachment began on its own; returns at once otherwise.
+    pub(super) fn wait_until_released(&self) {
+        if self.is_being_released() {
+            self.release.wait_until_ended();
+        }
     }
 
     fn has_terminal_error(&self) -> bool {

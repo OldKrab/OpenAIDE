@@ -18,7 +18,20 @@ impl ConnectionId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether the connection arrived through the Remote Device bridge. Everything else
+    /// authenticated with the endpoint record and so runs on this computer.
+    pub fn is_remote_device(&self) -> bool {
+        self.0.starts_with(&format!(
+            "{LOCAL_HTTP_CONNECTION_PREFIX}{REMOTE_DEVICE_CONNECTION_PREFIX}"
+        ))
+    }
 }
+
+pub(crate) const LOCAL_HTTP_CONNECTION_PREFIX: &str = "local-http:";
+/// The listener puts this before the id of every connection the bridge marked, so a Remote
+/// Device can neither pass for a same-computer client nor reach one's connection.
+pub(crate) const REMOTE_DEVICE_CONNECTION_PREFIX: &str = "remote-device:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppServerTime(pub u64);
@@ -62,6 +75,7 @@ pub enum TransportClosedOutcome {
 pub enum ClientExpiryOutcome {
     Expired {
         client_instance_id: ClientInstanceId,
+        /// No remaining client keeps the App Server running; Remote Devices may remain.
         last_client: bool,
     },
     StillInGrace {
@@ -91,6 +105,7 @@ pub enum CapabilityChangeOutcome {
 pub enum DetachOutcome {
     Detached {
         client_instance_id: ClientInstanceId,
+        /// No remaining client keeps the App Server running; Remote Devices may remain.
         last_client: bool,
     },
     UnknownClient,
@@ -142,6 +157,16 @@ pub struct ClientHub {
     clients: HashMap<ClientInstanceId, ClientRecord>,
     connections: HashMap<ConnectionId, ClientInstanceId>,
     has_ever_initialized: bool,
+    /// Whether a same-computer client ever joined. Ownership of the App Server starts with it
+    /// and passes among same-computer clients; a Remote Device never holds it (ADR-0062).
+    owned: bool,
+}
+
+/// How many clients of each origin an App Server has; for diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientCounts {
+    pub same_computer: usize,
+    pub remote_device: usize,
 }
 
 impl ClientHub {
@@ -151,6 +176,7 @@ impl ClientHub {
             clients: HashMap::new(),
             connections: HashMap::new(),
             has_ever_initialized: false,
+            owned: false,
         }
     }
 
@@ -161,6 +187,7 @@ impl ClientHub {
         now: AppServerTime,
     ) -> InitializeClientOutcome {
         self.has_ever_initialized = true;
+        self.owned |= !connection_id.is_remote_device();
         let protocol_version = params.protocol_version;
         let context = ClientContext {
             client_instance_id: params.client_instance_id,
@@ -259,7 +286,7 @@ impl ClientHub {
             .retain(|_, value| value != &client_instance_id);
         ClientExpiryOutcome::Expired {
             client_instance_id,
-            last_client: self.clients.is_empty(),
+            last_client: !self.keeps_server_running(),
         }
     }
 
@@ -309,7 +336,7 @@ impl ClientHub {
                 .into_iter()
                 .map(|client_instance_id| (client_instance_id, grace_expires_at))
                 .collect(),
-            last_client_expired: !expired.is_empty() && self.clients.is_empty(),
+            last_client_expired: !expired.is_empty() && !self.keeps_server_running(),
             expired,
             expired_connections,
         }
@@ -323,7 +350,31 @@ impl ClientHub {
             .retain(|_, value| value != client_instance_id);
         DetachOutcome::Detached {
             client_instance_id: client_instance_id.clone(),
-            last_client: self.clients.is_empty(),
+            last_client: !self.keeps_server_running(),
+        }
+    }
+
+    /// An owned App Server runs while any same-computer client is present, reconnecting ones
+    /// included. One nobody on this computer joined runs until its last client leaves.
+    pub fn keeps_server_running(&self) -> bool {
+        let counts = self.client_counts();
+        counts.same_computer > 0 || (!self.owned && counts.remote_device > 0)
+    }
+
+    /// Whether a client from `connection_id` may keep a draining App Server from stopping.
+    pub fn may_hold_server(&self, connection_id: &ConnectionId) -> bool {
+        !self.owned || !connection_id.is_remote_device()
+    }
+
+    pub fn client_counts(&self) -> ClientCounts {
+        let remote_device = self
+            .clients
+            .values()
+            .filter(|record| record.context.connection_id.is_remote_device())
+            .count();
+        ClientCounts {
+            same_computer: self.clients.len() - remote_device,
+            remote_device,
         }
     }
 

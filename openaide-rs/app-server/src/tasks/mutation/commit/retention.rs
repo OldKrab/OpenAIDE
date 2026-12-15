@@ -19,14 +19,11 @@ pub(in crate::tasks::mutation) fn purge_task_if_retention_expired(
         purge_files(target, task_id)?;
         return Ok(true);
     }
-    let marker = target.store.task_journal().task_last_used_millis(task_id)?;
+    let marker = target
+        .store
+        .task_journal()
+        .retention_marker_or_start_grace(task_id, now_millis)?;
     if marker.is_none() {
-        // Older stores could not record client opens. Start a measured grace
-        // period instead of destructively guessing at legacy read recency.
-        target
-            .store
-            .task_journal()
-            .mark_task_used(task_id, now_millis)?;
         return Ok(false);
     }
     let is_expired = |task: &crate::storage::records::TaskRecord| {

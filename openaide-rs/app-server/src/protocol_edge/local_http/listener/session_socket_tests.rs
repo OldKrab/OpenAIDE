@@ -442,3 +442,42 @@ fn a_slow_read_does_not_hold_up_later_requests_on_the_link() {
     // Frames keep one gapless sequence even though the replies left request order.
     assert_eq!(slow["sequence"], 4);
 }
+
+#[test]
+fn a_remote_device_linked_by_socket_does_not_keep_the_app_server_running() {
+    let server = Server::start();
+    let link = |authorization: &str, client: &str| {
+        let mut socket = server.connect(Some(authorization));
+        socket.send(&json!({
+            "type": "hello", "transportVersion": 1, "connectionId": client
+        }));
+        assert_eq!(socket.receive()["type"], "ready");
+        socket.send(&json!({
+            "type": "frame", "sequence": 1, "message": {
+                "jsonrpc": "2.0", "id": "initialize", "method": "client/initialize",
+                "params": {
+                    "clientInstanceId": client,
+                    "shell": { "kind": "desktop", "name": "OpenAIDE" },
+                    "requestedSurface": { "kind": "home" },
+                    "workspaceRoots": []
+                }
+            }
+        }));
+        // The reply proves the client is initialized before the next one starts.
+        while socket.receive_type("frame")["message"]["id"] != "initialize" {}
+        socket
+    };
+    let mut owner = link("Bearer token", "owner");
+    let _phone = link("Bearer token\r\nX-OpenAIDE-Remote-Device: 1", "phone");
+
+    owner.send(&json!({
+        "type": "frame", "sequence": 2, "message": {
+            "jsonrpc": "2.0", "id": "detach", "method": "client/detach", "params": {}
+        }
+    }));
+
+    assert_eq!(
+        server._shutdown.recv_timeout(crate::test_sync::WATCHDOG),
+        Ok(crate::app_lifecycle::ShutdownCause::LastClientDetached)
+    );
+}

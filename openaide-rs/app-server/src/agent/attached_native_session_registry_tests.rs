@@ -19,6 +19,7 @@ fn stopped_attachment() -> AttachedNativeSession {
 
     AttachedNativeSession::new(
         AttachedNativeSessionChannels {
+            release: Default::default(),
             command_tx,
             config_tx,
             cancel_tx,
@@ -44,6 +45,7 @@ fn disconnected_attachment() -> AttachedNativeSession {
 
     AttachedNativeSession::new(
         AttachedNativeSessionChannels {
+            release: Default::default(),
             command_tx,
             config_tx,
             cancel_tx,

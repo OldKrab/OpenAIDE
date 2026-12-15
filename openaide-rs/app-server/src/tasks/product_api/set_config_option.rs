@@ -4,6 +4,7 @@ use openaide_app_server_protocol::task::TaskSetConfigOptionParams;
 use std::time::Instant;
 
 use crate::agent::{AgentSessionKey, AgentSessionSetConfigOptionRequest};
+use crate::protocol::errors::RuntimeError;
 use crate::protocol::model::{ConfigOptionCurrentValue, ConfigOptionKind};
 use crate::storage::records::{TaskLifecycle, TaskPreparationRecord, TaskRecord};
 use crate::tasks::config_options::{
@@ -107,11 +108,9 @@ impl TaskProductApi {
         let client_mutation_id = params.client_mutation_id.into_string();
         let mut expected_session_id = task.agent_session_id.clone();
         let Some(session_id) = expected_session_id.clone() else {
-            return Err(protocol_error_from_runtime(
-                crate::protocol::errors::RuntimeError::NotReady(
-                    "Task Native Session is not ready".to_string(),
-                ),
-            ));
+            return Err(protocol_error_from_runtime(RuntimeError::NotReady(
+                "Task Native Session is not ready".to_string(),
+            )));
         };
         let Some(mut mutation) = self.begin_live_config_mutation(
             task_id,
@@ -159,15 +158,12 @@ impl TaskProductApi {
                 recovery_attempted = true;
                 let session = self.recover_config_session(&task);
                 session.and_then(|session| {
-                    let recovered_task = self.store.read_task(task_id)?;
-                    if !mutation.token.is_current_for(&recovered_task) {
-                        return Err(crate::protocol::errors::RuntimeError::NotReady(
-                            "Configuration Option changed during Native Session recovery"
-                                .to_string(),
-                        ));
-                    }
-                    mutation.rebase(&recovered_task);
                     expected_session_id = Some(session.session_id().to_string());
+                    mutation = self.readmit_after_recovery(
+                        task_id,
+                        expected_session_id.as_deref(),
+                        mutation.token.clone(),
+                    )?;
                     self.agent_gateway.set_session_config_option(
                         AgentSessionSetConfigOptionRequest {
                             agent_id: session.agent_id().to_string(),
@@ -242,10 +238,7 @@ impl TaskProductApi {
 
     /// A leased Prepared Task may replace a confirmed-missing empty Native Session only through
     /// preparation. Re-enter that lifecycle so the binding invariant stays strict everywhere else.
-    fn recover_config_session(
-        &self,
-        task: &TaskRecord,
-    ) -> Result<AgentSessionKey, crate::protocol::errors::RuntimeError> {
+    fn recover_config_session(&self, task: &TaskRecord) -> Result<AgentSessionKey, RuntimeError> {
         if !matches!(task.lifecycle, TaskLifecycle::Prepared { .. }) {
             return self.native_sessions.ensure_active_for_interaction(task);
         }
@@ -273,7 +266,7 @@ impl TaskProductApi {
             transition.outcome,
             crate::tasks::mutation::TaskCommitOutcome::Committed(_)
         ) {
-            return Err(crate::protocol::errors::RuntimeError::NotReady(
+            return Err(RuntimeError::NotReady(
                 "Prepared Task changed during Native Session recovery".to_string(),
             ));
         }
@@ -296,14 +289,12 @@ impl TaskProductApi {
         if recovered.lifecycle != task.lifecycle
             || !matches!(recovered.preparation, TaskPreparationRecord::Ready)
         {
-            return Err(crate::protocol::errors::RuntimeError::NotReady(
+            return Err(RuntimeError::NotReady(
                 "Prepared Task changed during Native Session recovery".to_string(),
             ));
         }
         let session_id = recovered.agent_session_id.ok_or_else(|| {
-            crate::protocol::errors::RuntimeError::NotReady(
-                "Prepared Task has no Native Session after recovery".to_string(),
-            )
+            RuntimeError::NotReady("Prepared Task has no Native Session after recovery".to_string())
         })?;
         Ok(AgentSessionKey::new(recovered.agent_id, session_id))
     }
@@ -386,6 +377,47 @@ impl TaskProductApi {
         }
     }
 
+    /// Puts the user's change back on top after recovery. Restoring the session applies
+    /// remembered or chosen values through the same pending slot, and the per-Task
+    /// serialization admits no newer user change meanwhile.
+    fn readmit_after_recovery(
+        &self,
+        task_id: &str,
+        expected_session_id: Option<&str>,
+        token: TaskConfigMutationToken,
+    ) -> Result<LiveConfigMutation, RuntimeError> {
+        let mut readmitted = None;
+        self.mutations.commit_existing_task(
+            task_id,
+            crate::tasks::mutation::TaskCommitOptions::metadata(),
+            |ctx| {
+                if !live_config_target_is_current(ctx.task(), expected_session_id) {
+                    return Ok(TaskMutationResult::Rejected);
+                }
+                // Recovery can also refresh the catalog: it is the retry's baseline.
+                let admitted_catalog = ctx.task().config_options_catalog.clone();
+                let superseded = !token.is_current_for(ctx.task());
+                let token = if superseded {
+                    token.begin_again(ctx.task_mut())?
+                } else {
+                    token
+                };
+                readmitted = Some(LiveConfigMutation {
+                    token,
+                    admitted_catalog,
+                });
+                Ok(if superseded {
+                    TaskMutationResult::Changed
+                } else {
+                    TaskMutationResult::Unchanged
+                })
+            },
+        )?;
+        readmitted.ok_or_else(|| {
+            RuntimeError::NotReady("Task changed during Native Session recovery".to_string())
+        })
+    }
+
     fn clear_failed_live_config_mutation(
         &self,
         task_id: &str,
@@ -454,10 +486,10 @@ impl TaskProductApi {
     }
 }
 
-fn inactive_session_can_recover(error: &crate::protocol::errors::RuntimeError) -> bool {
+fn inactive_session_can_recover(error: &RuntimeError) -> bool {
     matches!(
         error,
-        crate::protocol::errors::RuntimeError::NotReady(message)
+        RuntimeError::NotReady(message)
             if message == "ACP session is not active"
                 || message == "Native Session attachment stopped"
     )
@@ -480,14 +512,6 @@ struct LiveConfigMutation {
     admitted_catalog: Option<crate::protocol::model::ConfigOptionsCatalog>,
 }
 
-impl LiveConfigMutation {
-    /// Recovery can refresh the Agent-owned catalog before the original request is retried.
-    /// Treat that refresh as the retry baseline while preserving later update ordering.
-    fn rebase(&mut self, task: &crate::storage::records::TaskRecord) {
-        self.admitted_catalog = task.config_options_catalog.clone();
-    }
-}
-
 fn config_value_from_protocol(
     value: openaide_app_server_protocol::snapshot::AgentConfigOptionCurrentValue,
 ) -> ConfigOptionCurrentValue {
@@ -507,7 +531,7 @@ fn validate_requested_value(
     value: &ConfigOptionCurrentValue,
 ) -> Result<(), ProtocolError> {
     let catalog = task.config_options_catalog.as_ref().ok_or_else(|| {
-        protocol_error_from_runtime(crate::protocol::errors::RuntimeError::NotReady(
+        protocol_error_from_runtime(RuntimeError::NotReady(
             "Agent configuration options are not loaded".to_string(),
         ))
     })?;

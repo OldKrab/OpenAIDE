@@ -61,7 +61,9 @@ impl RpcGateway {
         );
         // The baseline is immediate; discovery then deepens it asynchronously and each
         // change arrives as a frame. Re-subscribing an existing view does not restart it.
-        if newly_subscribed {
+        if newly_subscribed
+            && section == openaide_app_server_protocol::task::TaskNavigationSection::Tasks
+        {
             self.agent_list_sessions
                 .request_native_session_catalog_refresh(
                     crate::tasks::product_api::NativeCatalogRefreshRequester::NavigationSubscribed,

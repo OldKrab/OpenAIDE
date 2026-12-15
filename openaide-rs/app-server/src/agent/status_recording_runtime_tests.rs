@@ -37,6 +37,7 @@ fn catalog_list_finishing_after_sign_in_starts_preserves_the_running_flow() {
         );
         let listing = std::thread::spawn(move || {
             runtime.list_sessions(AgentListSessionsRequest {
+                wakes_agent: true,
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 agent_id: "codex".to_string(),
                 cwd: Some("/fixture-workspace".to_string()),
@@ -164,6 +165,7 @@ fn list_sessions_auth_required_leaves_launching_and_keeps_advertised_methods() {
 
     let error = runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some("/tmp".to_string()),
@@ -289,6 +291,7 @@ fn history_listing_failure_keeps_started_agent_connected_in_settings() {
         .unwrap();
     let error = runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: uuid::Uuid::new_v4().to_string(),
             agent_id: "codex".to_string(),
             cwd: Some("/fixture-workspace".to_string()),
@@ -340,6 +343,58 @@ impl AgentRuntime for UnavailableHistoryRuntime {
         sink: Arc<dyn AgentEventSink>,
     ) -> Result<crate::agent::AgentPromptOutcome, RuntimeError> {
         MockAgent.prompt(prompt, sink)
+    }
+}
+
+/// Discovery skipped a stopped Agent; learning its sign-in choices must not start it.
+#[test]
+fn a_listing_that_found_the_agent_stopped_does_not_probe_it() {
+    let statuses = AgentStatusCache::default();
+    let runtime = AgentStatusRecordingRuntime::wrap(Arc::new(StoppedRuntime), statuses.clone());
+    let before = statuses.snapshot("codex");
+
+    let error = runtime
+        .list_sessions(AgentListSessionsRequest {
+            wakes_agent: false,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            agent_id: "codex".to_string(),
+            cwd: Some("/fixture-workspace".to_string()),
+            cursor: None,
+        })
+        .unwrap_err();
+
+    assert!(matches!(error, RuntimeError::AgentStopped(_)));
+    assert_eq!(statuses.snapshot("codex"), before);
+}
+
+struct StoppedRuntime;
+
+impl AgentRuntime for StoppedRuntime {
+    fn probe(&self, _request: AgentProbeRequest) -> Result<AgentProbeResult, RuntimeError> {
+        unreachable!("a probe would start the stopped Agent")
+    }
+
+    fn process_run(&self, _agent_id: &str) -> crate::agent::AgentProcessRun {
+        crate::agent::AgentProcessRun::Stopped
+    }
+
+    fn list_sessions(
+        &self,
+        request: AgentListSessionsRequest,
+    ) -> Result<crate::protocol::model::AgentListSessionsResult, RuntimeError> {
+        Err(RuntimeError::AgentStopped(request.agent_id))
+    }
+
+    fn start_session(&self, _request: AgentSessionStart) -> Result<AgentSession, RuntimeError> {
+        unreachable!("catalog listing must not start sessions")
+    }
+
+    fn prompt(
+        &self,
+        _prompt: AgentPrompt,
+        _sink: Arc<dyn AgentEventSink>,
+    ) -> Result<crate::agent::AgentPromptOutcome, RuntimeError> {
+        unreachable!("catalog listing must not prompt")
     }
 }
 
@@ -466,6 +521,7 @@ fn skipped_listing_of_an_uninstalled_managed_runtime_keeps_agent_status() {
 
     let error = runtime
         .list_sessions(AgentListSessionsRequest {
+            wakes_agent: true,
             operation_id: "list-1".to_string(),
             agent_id: "claude-code".to_string(),
             cwd: None,
@@ -474,7 +530,7 @@ fn skipped_listing_of_an_uninstalled_managed_runtime_keeps_agent_status() {
         .unwrap_err();
 
     // The first real use installs the runtime, so the skip is not a setup problem.
-    assert!(matches!(error, RuntimeError::NotReady(_)));
+    assert!(matches!(error, RuntimeError::AgentStopped(_)));
     assert_eq!(
         statuses.snapshot("claude-code").status,
         AgentStatus::Connected

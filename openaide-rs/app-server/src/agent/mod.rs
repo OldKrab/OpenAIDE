@@ -90,9 +90,9 @@ mod tool_details_sanitizer;
 pub use acp_trace::{AcpTraceStatus, RuntimeDeveloperSettings, RuntimeSettings};
 pub use runtime::{
     AgentAuthenticateRequest, AgentEventSink, AgentForkedSession, AgentListSessionsRequest,
-    AgentLoadedSession, AgentMetadataField, AgentProbeRequest, AgentPrompt,
+    AgentLoadedSession, AgentMetadataField, AgentProbeRequest, AgentProcessRun, AgentPrompt,
     AgentPromptCapabilities, AgentPromptOutcome, AgentReplayPlanState, AgentRuntime,
     AgentSecretResolver, AgentSession, AgentSessionDelete, AgentSessionEventSink, AgentSessionFork,
-    AgentSessionKey, AgentSessionLoad, AgentSessionMetadataUpdate, AgentSessionResume,
-    AgentSessionSetConfigOptionRequest, AgentSessionStart, TurnCancellation,
+    AgentSessionHold, AgentSessionKey, AgentSessionLoad, AgentSessionMetadataUpdate,
+    AgentSessionResume, AgentSessionSetConfigOptionRequest, AgentSessionStart, TurnCancellation,
 };

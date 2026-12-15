@@ -10,16 +10,6 @@ fn expires_unless_promoted(temp: &tempfile::TempDir, mode: &str) -> AcpAgentRunt
     fixture_with_host(temp, mode, HostBridge::disabled()).with_process_idle_timeouts(EXPIRES, NEVER)
 }
 
-// Fixture traffic renews this retention, so it sits two orders of magnitude
-// above the traffic cadence instead of racing it.
-// timing: contract — renewal by traffic is an elapsed-time behavior.
-const RENEWED: Duration = Duration::from_secs(1);
-
-/// Short retention that fixture traffic keeps renewing until the fixture goes quiet.
-fn renewed_unless_promoted(temp: &tempfile::TempDir, mode: &str) -> AcpAgentRuntime {
-    fixture_with_host(temp, mode, HostBridge::disabled()).with_process_idle_timeouts(RENEWED, NEVER)
-}
-
 /// The process exits only after session work promoted it to long retention.
 fn expires_once_promoted(temp: &tempfile::TempDir, mode: &str) -> AcpAgentRuntime {
     fixture_with_host(temp, mode, HostBridge::disabled()).with_process_idle_timeouts(NEVER, EXPIRES)
@@ -66,12 +56,9 @@ fn outlast_retention() {
     crate::test_sync::outlast(EXPIRES);
 }
 
-fn outlast_renewed_retention() {
-    crate::test_sync::outlast(RENEWED);
-}
-
 fn list(runtime: &AcpAgentRuntime, cwd: &Path) -> Result<AgentListSessionsResult, RuntimeError> {
     runtime.list_sessions(AgentListSessionsRequest {
+        wakes_agent: true,
         operation_id: uuid::Uuid::new_v4().to_string(),
         agent_id: "codex".into(),
         cwd: Some(cwd.to_string_lossy().into_owned()),
@@ -158,6 +145,44 @@ fn listing_only_process_expires_and_restarts_on_demand() {
 }
 
 #[test]
+fn a_listing_that_may_not_wake_the_agent_uses_only_a_running_process() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = expires_unless_promoted(&temp, "normal");
+    let passive_list = || {
+        runtime.list_sessions(AgentListSessionsRequest {
+            wakes_agent: false,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            agent_id: "codex".into(),
+            cwd: Some(temp.path().to_string_lossy().into_owned()),
+            cursor: None,
+        })
+    };
+    assert!(matches!(passive_list(), Err(RuntimeError::AgentStopped(_))));
+    assert_eq!(
+        runtime.process_run("codex"),
+        crate::agent::AgentProcessRun::Stopped
+    );
+
+    runtime.set_process_idle_timeouts(NEVER, NEVER);
+    let pid = list_pid(&runtime, temp.path());
+    assert_eq!(passive_list().unwrap().sessions[0].session_id, pid);
+}
+
+#[test]
+fn reading_account_limits_never_starts_the_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = expires_unless_promoted(&temp, "normal");
+    assert!(matches!(
+        runtime.read_account_limits("codex"),
+        Err(RuntimeError::AgentStopped(_))
+    ));
+    assert_eq!(
+        runtime.process_run("codex"),
+        crate::agent::AgentProcessRun::Stopped
+    );
+}
+
+#[test]
 fn unanswered_listing_expires_after_its_request_deadline() {
     let temp = tempfile::tempdir().unwrap();
     // The Agent never answers, so the request deadline always fires.
@@ -166,6 +191,7 @@ fn unanswered_listing_expires_after_its_request_deadline() {
     // Only the unanswered request runs under the deadline that expires.
     let runtime = runtime.with_list_timeout(EXPIRES);
     let result = runtime.list_sessions(AgentListSessionsRequest {
+        wakes_agent: true,
         operation_id: uuid::Uuid::new_v4().to_string(),
         agent_id: "codex".into(),
         cwd: Some(temp.path().to_string_lossy().into_owned()),
@@ -288,7 +314,7 @@ fn idle_session_close_retains_process_until_its_response() {
     // from there only the close operation retains the process.
     // timing: expiry — the session idles out at once; the fixture holds its close.
     let idle = Duration::from_millis(1);
-    let runtime = expires_unless_promoted(&temp, "held_close")
+    let runtime = expires_once_promoted(&temp, "held_close")
         .with_list_timeout(NEVER)
         .with_session_idle_timeout(idle)
         .with_session_idle_close_timeout(NEVER);
@@ -311,23 +337,24 @@ fn idle_session_close_retains_process_until_its_response() {
 }
 
 #[test]
-fn merely_resuming_a_session_keeps_short_retention_and_recovers_on_demand() {
+fn resuming_a_session_promotes_retention_and_recovers_on_demand() {
     let temp = tempfile::tempdir().unwrap();
-    let runtime = expires_unless_promoted(&temp, "normal");
-    let original = resume(&runtime, temp.path());
+    let runtime = expires_once_promoted(&temp, "normal");
     let pid = list_pid(&runtime, temp.path());
+    let original = resume(&runtime, temp.path());
     wait_for_exit(&pid);
-    let restored = resume(&runtime, temp.path());
-    assert_eq!(restored.session_id, original.session_id);
     let replacement_pid = list_pid(&runtime, temp.path());
     assert_ne!(replacement_pid, pid);
+    let restored = resume(&runtime, temp.path());
+    assert_eq!(restored.session_id, original.session_id);
     wait_for_exit(&replacement_pid);
 }
 
 #[test]
-fn loading_history_without_resume_support_keeps_short_retention() {
+fn loading_history_promotes_retention() {
     let temp = tempfile::tempdir().unwrap();
-    let runtime = expires_unless_promoted(&temp, "load_only");
+    let runtime = expires_once_promoted(&temp, "load_only");
+    let pid = list_pid(&runtime, temp.path());
     let loaded = runtime
         .load_session(crate::agent::AgentSessionLoad {
             agent_id: "codex".into(),
@@ -340,29 +367,32 @@ fn loading_history_without_resume_support_keeps_short_retention() {
         })
         .unwrap();
     assert_eq!(loaded.session.session_id, "existing-session");
-    let pid = list_pid(&runtime, temp.path());
     wait_for_exit(&pid);
 }
 
 #[test]
-fn failed_prompt_promotes_and_releases_in_flight_retention() {
+fn failed_prompt_releases_in_flight_retention() {
     let temp = tempfile::tempdir().unwrap();
+    // Opening the session already promotes, so nothing may expire before the prompt.
     let runtime = expires_once_promoted(&temp, "prompt_error");
+    runtime.set_process_idle_timeouts(NEVER, NEVER);
     let session = resume(&runtime, temp.path());
     let pid = list_pid(&runtime, temp.path());
     assert!(prompt(&runtime, session).is_err());
-    // Attempted work promotes retention, and the failed request no longer holds it.
+    runtime.set_process_idle_timeouts(NEVER, EXPIRES);
     wait_for_exit(&pid);
 }
 
 #[test]
-fn prompting_an_existing_session_promotes_and_suspends_expiration_until_response() {
+fn prompting_an_existing_session_suspends_expiration_until_response() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = expires_once_promoted(&temp, "held_prompt");
+    runtime.set_process_idle_timeouts(NEVER, NEVER);
     let session = resume(&runtime, temp.path());
     thread::scope(|scope| {
         let prompting = scope.spawn(|| prompt(&runtime, session));
         let pid = wait_until_held(&temp);
+        runtime.set_process_idle_timeouts(NEVER, EXPIRES);
         outlast_retention();
         assert!(process_exists(&pid), "an unanswered prompt is in flight");
         release(&temp);
@@ -375,17 +405,11 @@ fn prompting_an_existing_session_promotes_and_suspends_expiration_until_response
 }
 
 #[test]
-fn agent_notifications_extend_short_retention_without_promoting_it() {
+fn agent_notifications_outside_sessions_do_not_keep_a_process() {
     let temp = tempfile::tempdir().unwrap();
-    let runtime = renewed_unless_promoted(&temp, "notifications");
+    // The fixture keeps notifying for as long as it lives.
+    let runtime = expires_unless_promoted(&temp, "notifications");
     let pid = list_pid(&runtime, temp.path());
-    outlast_renewed_retention();
-    assert!(
-        process_exists(&pid),
-        "unsolicited notifications must renew retention"
-    );
-    // The fixture stops its traffic; the process exits only if it was not promoted.
-    release(&temp);
     wait_for_exit(&pid);
 }
 
@@ -452,7 +476,7 @@ fn pending_agent_request_suspends_expiration_until_client_response() {
     assert_eq!(request.method, "fs/read_text_file");
     // The fixture sends its request after the listing response, so retention
     // starts expiring only once the request is pending.
-    runtime.set_process_idle_timeouts(EXPIRES, NEVER);
+    runtime.set_process_idle_timeouts(EXPIRES, EXPIRES);
     outlast_retention();
     assert!(
         process_exists(&pid),
@@ -560,7 +584,7 @@ def hold():
 
 def send_activity():
     while not released():
-        time.sleep(0.01)  # timing: contract — traffic cadence inside the retention it renews
+        time.sleep(0.01)  # timing: data — traffic pacing; no outcome waits on it
         emit({'jsonrpc': '2.0', 'method': '_fixture/keepalive', 'params': {}})
 
 def send_stderr():

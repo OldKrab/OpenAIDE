@@ -20,6 +20,7 @@ mod desktop_connection;
 mod desktop_keyring;
 mod desktop_local_attention;
 mod desktop_quit;
+mod desktop_quit_warning;
 mod desktop_remote;
 mod desktop_renderer_protocol;
 mod desktop_runtime;
