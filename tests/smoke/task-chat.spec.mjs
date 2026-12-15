@@ -1051,6 +1051,29 @@ test("keeps a wide box diagram's lines and columns intact on a phone", async ({ 
   expect(layout.pageOverflows).toBe(false);
   // Letters, arrows, and box-drawing glyphs share one cell width, so every column lines up.
   expect(layout.columnDrift).toBeLessThanOrEqual(0.5);
+
+  // On touch the Copy button always shows over the first line, so code must never peek out
+  // beside it, and scrolling to the end must bring that line's last character clear of it.
+  const copyClearance = await block.evaluate((element) => {
+    const pre = element.querySelector("pre");
+    const button = element.querySelector("button");
+    const text = pre?.querySelector("code")?.firstChild;
+    if (!pre || !button || !text) throw new Error("Code block structure is incomplete.");
+    const firstLineLength = text.data.indexOf("\n");
+    const range = document.createRange();
+    range.setStart(text, firstLineLength - 1);
+    range.setEnd(text, firstLineLength);
+    const visibleRight = pre.getBoundingClientRect().left + pre.clientLeft + pre.clientWidth;
+    const buttonAtStart = button.getBoundingClientRect();
+    pre.scrollLeft = pre.scrollWidth;
+    const lastCharacterAtEnd = range.getBoundingClientRect();
+    return {
+      gapRightOfButton: visibleRight - buttonAtStart.right,
+      lastCharacterClearance: button.getBoundingClientRect().left - lastCharacterAtEnd.right,
+    };
+  });
+  expect(copyClearance.gapRightOfButton).toBeLessThanOrEqual(0.5);
+  expect(copyClearance.lastCharacterClearance).toBeGreaterThanOrEqual(0);
 });
 
 test("flashes copied inline code only at the click and leaves the bubble to confirm", async ({ context, page }) => {
