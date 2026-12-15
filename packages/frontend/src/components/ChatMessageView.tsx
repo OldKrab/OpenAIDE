@@ -114,6 +114,7 @@ export const ChatRow = memo(function ChatRow({
         body={body}
         hurryLiveText={hurryLiveText}
         liveTextEventToken={liveTextEventToken}
+        messageId={message.message_id}
         onCloseImage={() => setOpenImage(undefined)}
         onOpenImage={setOpenImage}
         openImage={openImage}
@@ -195,6 +196,7 @@ function AgentMessageRow({
   body,
   hurryLiveText,
   liveTextEventToken,
+  messageId,
   onCloseImage,
   onOpenImage,
   openImage,
@@ -204,6 +206,7 @@ function AgentMessageRow({
   body: Extract<ChatMessage["message"], { kind: "agent_message" }>;
   hurryLiveText: boolean;
   liveTextEventToken?: string;
+  messageId: string;
   onCloseImage: () => void;
   onOpenImage: (image: AttachmentImagePreviewSource) => void;
   openImage?: AttachmentImagePreviewSource;
@@ -213,6 +216,7 @@ function AgentMessageRow({
   const presentation = useLiveMessagePresentation({
     enabled: presentLiveText,
     eventToken: liveTextEventToken,
+    messageId,
     parts: body.parts,
     urgent: hurryLiveText,
   });

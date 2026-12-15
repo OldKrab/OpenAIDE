@@ -6,11 +6,16 @@ import { useLiveMessagePresentation } from "./useLiveMessagePresentation";
 
 const PARAGRAPH = "streamed words arrive together ".repeat(50).trim();
 
+// The hook remembers presented text per message across mounts, so each test uses its own id.
+let messageId = "";
+let nextMessage = 0;
+
 function Row(props: { cursor?: string; text: string; urgent?: boolean }) {
   const parts: AgentMessagePart[] = [{ kind: "text", text: props.text }];
   const presentation = useLiveMessagePresentation({
     enabled: true,
     eventToken: props.cursor,
+    messageId,
     parts,
     urgent: props.urgent,
   });
@@ -22,6 +27,8 @@ describe("useLiveMessagePresentation", () => {
   let tree: ReactTestRenderer;
 
   beforeEach(() => {
+    nextMessage += 1;
+    messageId = `message-${nextMessage}`;
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     vi.stubGlobal("window", {
@@ -156,5 +163,25 @@ describe("useLiveMessagePresentation", () => {
     render({ cursor: "c1", text: `Start. ${PARAGRAPH}` });
 
     expect(visible()).toBe(`Start. ${PARAGRAPH}`);
+  });
+
+  it("does not type out again a message whose row mounts again", async () => {
+    const text = `Start. ${PARAGRAPH}`;
+    tree = undefined as unknown as ReactTestRenderer;
+    render({ cursor: "c1", text });
+    await advance(1_200);
+    expect(visible()).toBe(text);
+
+    // The virtualized Chat drops the row off screen and mounts it again on scroll back.
+    act(() => tree.unmount());
+    tree = undefined as unknown as ReactTestRenderer;
+    render({ cursor: "c1", text });
+    expect(visible()).toBe(text);
+
+    const more = `${text} One more sentence arrived later.`;
+    render({ cursor: "c2", text: more });
+    expect(visible().length).toBeGreaterThanOrEqual(text.length);
+    await advance(160);
+    expect(visible()).toBe(more);
   });
 });
