@@ -98,7 +98,11 @@ async function checkSubagents(adapter, enabled) {
       subagents: {}, _meta: { openaide: { nativeSubagentSessions: true } },
     } : {};
     const initialized = await request("initialize", { protocolVersion: 1, clientCapabilities });
-    assert.deepEqual(initialized.agentCapabilities.sessionCapabilities.subagents, {});
+    assert.equal(initialized.protocolVersion, 1);
+    // Standard ACP v1 negotiates subagents through the client. Older adapters also
+    // advertised them on the agent. The live and replay checks below prove support.
+    const { subagents } = initialized.agentCapabilities.sessionCapabilities;
+    if (subagents !== undefined) assert.deepEqual(subagents, {});
     await request("session/load", { sessionId: "native-session", cwd: root, mcpServers: [] });
     updates.length = 0;
     await request("session/prompt", { sessionId: "native-session", prompt: [{ type: "text", text: "Subagent fixture" }] });
