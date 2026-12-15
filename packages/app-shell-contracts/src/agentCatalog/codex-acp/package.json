@@ -5,11 +5,11 @@
   "openaideAdapter": {
     "name": "@openaide/codex-acp",
     "version": "2.2.4",
-    "commit": "e3a79e243404b5c8b5e6668d7b8378208c42e80b"
+    "commit": "31fa8de09fe31aef6fe86c8d6a8988917daef78c"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "~2.4.0",
-    "@openai/codex": "^0.177.1",
+    "@agentclientprotocol/sdk": "~2.14.0",
+    "@openai/codex": "^0.177.4",
     "cross-spawn": "^7.0.6",
     "diff": "^9.0.0",
     "open": "^11.0.1",
