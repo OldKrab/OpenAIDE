@@ -273,62 +273,76 @@
 }
 
 .question-card-resolved.resolved {
-  width: min(100%, 64ch);
+  width: min(100%, 80ch);
   align-self: flex-start;
 }
 
 .question-answer-preview {
   min-width: 0;
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  margin-inline-start: 32px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .question-answer-preview dl {
-  width: 100%;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: fit-content(14rem) minmax(0, 1fr);
-  column-gap: 14px;
-  row-gap: 7px;
   margin: 0;
 }
 
 .question-answer-preview dt {
-  min-width: 0;
+  font-weight: 600;
+}
+
+.question-answer-preview dd + dt:not(.question-note-label) {
+  margin-top: 12px;
+  border-top: 1px solid var(--oa-border);
+  padding-top: 12px;
+}
+
+.question-answer-preview dt span,
+.question-answer-preview .question-note-label {
+  display: block;
+  margin-top: 4px;
   color: var(--oa-muted);
-  font-size: 11px;
-  overflow-wrap: anywhere;
+  font-weight: 400;
 }
 
 .question-answer-preview dd {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
+  position: relative;
+  margin: 6px 0 0;
+  padding-inline-start: 24px;
+  font-weight: 600;
+}
+
+.question-answer-preview dd svg {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 2px;
+  color: var(--oa-success);
+}
+
+.question-answer-preview .question-note-label {
+  margin: 8px 0 0;
+  padding-inline-start: 24px;
   font-size: 12px;
-  font-weight: 500;
+}
+
+.question-note-label + dd {
+  margin-top: 2px;
+  font-weight: 400;
 }
 
 .question-answer-preview > button {
-  min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
   padding-inline: 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 
-@media (max-width: 520px) {
-  .question-answer-preview {
-    margin-inline-start: 25px;
-  }
-
-  .question-answer-preview dl {
-    grid-template-columns: 1fr;
-    gap: 2px;
-  }
-
-  .question-answer-preview dd + dt {
-    margin-top: 7px;
-  }
+.question-answer-preview > button[aria-expanded="true"] svg {
+  rotate: 180deg;
 }
 
 @media (max-width: 470px) {
