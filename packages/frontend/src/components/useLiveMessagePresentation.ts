@@ -25,6 +25,30 @@ const ARRIVAL_GAP_DECAY = 0.85;
 const ARRIVAL_GAP_LIMIT_MS = 1_500;
 // How far a frame may run ahead to end on a whole word.
 const WORD_BOUNDARY_REACH = 24;
+// Only the latest message of a running turn streams, so a few entries cover every open Chat.
+const PRESENTED_MEMORY_LIMIT = 64;
+
+/**
+ * What each message row has already presented: the last stream signal it consumed and the
+ * text it reached. The virtualized Chat unmounts a row that scrolls out of view, and leaving
+ * a Task unmounts all of them, while the stream signal stays set until the turn ends. A row
+ * that mounts again starts from this record, so it does not type out text it already showed.
+ */
+const presentedByMessage = new Map<string, { eventToken?: string; text: string }>();
+
+/** Forgets every presented message; tests that reuse message ids call it between cases. */
+export function forgetPresentedMessages() {
+  presentedByMessage.clear();
+}
+
+function rememberPresented(messageId: string, eventToken: string | undefined, text: string) {
+  presentedByMessage.delete(messageId);
+  presentedByMessage.set(messageId, { eventToken, text });
+  if (presentedByMessage.size > PRESENTED_MEMORY_LIMIT) {
+    const oldest = presentedByMessage.keys().next().value;
+    if (oldest !== undefined) presentedByMessage.delete(oldest);
+  }
+}
 
 /**
  * Keeps ephemeral streaming animation local to the one Chat row it can change.
@@ -34,21 +58,25 @@ const WORD_BOUNDARY_REACH = 24;
 export function useLiveMessagePresentation({
   enabled,
   eventToken,
+  messageId,
   parts,
   urgent = false,
 }: {
   enabled: boolean;
   eventToken?: string;
+  messageId: string;
   parts: AgentMessagePart[];
   urgent?: boolean;
 }) {
   const animationAllowed = useLiveTextAnimationAllowed();
   const shouldAnimate = enabled && animationAllowed;
   const authoritativeText = textOf(parts);
-  const consumedToken = useRef<string | undefined>(undefined);
+  const [mountRecord] = useState(() => presentedByMessage.get(messageId));
+  const consumedToken = useRef<string | undefined>(mountRecord?.eventToken);
   // A stream signal can arrive before the durable row is mounted. In that case
   // the row has no earlier text baseline, so reveal the new text from its start.
-  const previousText = useRef(shouldAnimate && eventToken ? "" : authoritativeText);
+  // A row mounting again continues from what it presented before.
+  const previousText = useRef(mountRecord?.text ?? (shouldAnimate && eventToken ? "" : authoritativeText));
   const [reveal, setReveal] = useState<Reveal | undefined>();
   const revealRef = useRef<Reveal | undefined>(undefined);
   const arrivals = useRef<{ lastAt?: number; expectedGapMs: number }>({ expectedGapMs: 0 });
@@ -109,6 +137,11 @@ export function useLiveMessagePresentation({
     setReveal(next);
     previousText.current = authoritativeText;
   }, [authoritativeText, eventToken, shouldAnimate, urgent]);
+
+  // Declared after the effect above so it records what that effect just consumed.
+  useLayoutEffect(() => {
+    if (eventToken) rememberPresented(messageId, consumedToken.current, previousText.current);
+  }, [authoritativeText, eventToken, messageId, shouldAnimate]);
 
   useLayoutEffect(() => {
     const current = revealRef.current;

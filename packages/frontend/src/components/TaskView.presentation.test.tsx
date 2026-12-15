@@ -2,9 +2,12 @@ import { act, create } from "react-test-renderer";
 import type { ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackgroundCommand, ChatMessage, TaskSnapshot } from "@openaide/app-shell-contracts";
+import { forgetPresentedMessages } from "./useLiveMessagePresentation";
 
 describe("TaskView timeline presentation", () => {
   beforeEach(() => {
+    // Cases reuse message ids and stream tokens, which never repeat in the app.
+    forgetPresentedMessages();
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     vi.stubGlobal("window", {
