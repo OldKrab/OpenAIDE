@@ -472,11 +472,16 @@
 }
 
 /* Code keeps its source lines and scrolls sideways: wrapping scrambles column-aligned diagrams. */
+:is(.chat-agent, .file-viewer-markdown) {
+  /* Shared by a code block and its Copy button, which covers the code in the block's own color. */
+  --agent-code-background: color-mix(in oklch, var(--oa-panel) 82%, var(--oa-bg));
+}
+
 :is(.chat-agent, .file-viewer-markdown) pre {
   max-width: 100%;
   overflow: auto;
   border-radius: var(--oa-radius-sm);
-  background: color-mix(in oklch, var(--oa-panel) 82%, var(--oa-bg));
+  background: var(--agent-code-background);
   padding: 8px 9px;
   white-space: pre;
 }
@@ -509,6 +514,37 @@
   opacity: 0;
   padding: 2px 5px;
   transition: opacity 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
+}
+
+/* A code block's Copy button sits flush in the top-right corner on the block's color, with a fade
+   on its left, so a long first line slides under it instead of showing through. The code reserves
+   the button's width at its end, so scrolling a line all the way brings its last character clear. */
+.agent-markdown-code-block {
+  --agent-code-copy-width: 30px;
+}
+
+.agent-markdown-code-block > .agent-markdown-copy {
+  top: 0;
+  right: 0;
+  min-width: var(--agent-code-copy-width);
+  border: 0;
+  border-radius: 0 var(--oa-radius-sm) 0 0;
+  background: var(--agent-code-background);
+}
+
+.agent-markdown-code-block > .agent-markdown-copy::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 16px;
+  background: linear-gradient(to right, transparent, var(--agent-code-background));
+  pointer-events: none;
+}
+
+.agent-markdown-code-block > pre {
+  padding-right: calc(var(--agent-code-copy-width) + 4px);
 }
 
 .agent-markdown-copy-block:hover .agent-markdown-copy,
@@ -754,6 +790,10 @@
     min-width: 36px;
     min-height: 36px;
     opacity: 1;
+  }
+
+  .agent-markdown-code-block {
+    --agent-code-copy-width: 40px;
   }
 
   .agent-mermaid-toolbar {
