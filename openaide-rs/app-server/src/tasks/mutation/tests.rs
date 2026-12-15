@@ -455,6 +455,7 @@ fn rejected_commit_rolls_back_context_message_side_effects() {
             TaskCommitOptions::metadata(),
             |ctx| {
                 ctx.append_message(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "message_2".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -490,6 +491,7 @@ fn rejected_commit_rolls_back_durable_agent_text_chunk() {
         .append_message(
             "task_reject_agent_chunk",
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent-message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {
@@ -506,6 +508,7 @@ fn rejected_commit_rolls_back_durable_agent_text_chunk() {
             TaskCommitOptions::metadata(),
             |ctx| {
                 ctx.append_agent_message_part(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-message".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -550,6 +553,7 @@ fn streamed_agent_text_materializes_large_history_only_once() {
         })
         .collect::<Vec<_>>();
     history.push(NormalizedMessage::AgentMessage {
+        phase: None,
         id: "agent-message".to_string(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Text {
@@ -575,6 +579,7 @@ fn streamed_agent_text_materializes_large_history_only_once() {
                 },
                 |ctx| {
                     ctx.append_agent_message_part(NormalizedMessage::AgentMessage {
+                        phase: None,
                         id: "agent-message".to_string(),
                         role: AgentMessageRole::Agent,
                         parts: vec![AgentMessagePart::Text {
@@ -606,6 +611,7 @@ fn streamed_agent_text_materializes_large_history_only_once() {
             },
             |ctx| {
                 ctx.append_agent_message_part(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-message".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -639,6 +645,7 @@ fn one_transaction_persists_every_text_chunk_exactly_once() {
     mutations
         .commit_existing_task("task_multi_chunk", TaskCommitOptions::metadata(), |ctx| {
             ctx.append_message(NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent-message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {
@@ -654,6 +661,7 @@ fn one_transaction_persists_every_text_chunk_exactly_once() {
         .commit_existing_task("task_multi_chunk", TaskCommitOptions::metadata(), |ctx| {
             for text in [" one", " two"] {
                 ctx.append_agent_message_part(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-message".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -691,6 +699,7 @@ fn invariant_failure_rolls_back_context_message_side_effects() {
             TaskCommitOptions::metadata(),
             |ctx| {
                 ctx.append_message(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "message_1".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {

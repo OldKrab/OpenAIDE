@@ -204,6 +204,7 @@ fn open_projects_durable_chat_without_raw_attachment_paths() {
         .append_message(
             "task-1",
             chat_message(NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent-1".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

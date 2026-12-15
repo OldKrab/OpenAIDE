@@ -77,6 +77,20 @@ fn live_acp_message_ids_create_separate_chat_messages() {
             ),
         ]
     );
+    use openaide_app_server_protocol::snapshot::AgentMessagePhase;
+    assert_eq!(
+        completed
+            .chat
+            .items
+            .iter()
+            .filter(|item| item.role == ChatRole::Agent)
+            .map(|item| item.phase)
+            .collect::<Vec<_>>(),
+        [
+            Some(AgentMessagePhase::Commentary),
+            Some(AgentMessagePhase::CompletedAnswer)
+        ]
+    );
     api.shutdown().expect("shutdown task runtime");
 }
 
@@ -1691,13 +1705,15 @@ def update_raw(update):
         "params": {"sessionId": session_id, "update": update},
     })
 
-def update_chunk(kind, text, message_id):
+def update_chunk(kind, text, message_id, phase=None):
     payload = {
         "sessionUpdate": kind,
         "content": {"type": "text", "text": text},
     }
     if message_id is not None:
         payload["messageId"] = message_id
+    if phase is not None:
+        payload["_meta"] = {"codex": {"phase": phase}}
     write({
         "jsonrpc": "2.0",
         "method": "session/update",
@@ -1952,10 +1968,10 @@ for line in sys.stdin:
             pending_prompt_id = message.get("id")
             continue
         else:
-            update_chunk("agent_message_chunk", "Commentary ", "11111111-1111-4111-8111-111111111111")
-            update_chunk("agent_message_chunk", "message", "11111111-1111-4111-8111-111111111111")
-            update_chunk("agent_message_chunk", "Final ", "22222222-2222-4222-8222-222222222222")
-            update_chunk("agent_message_chunk", "message", "22222222-2222-4222-8222-222222222222")
+            update_chunk("agent_message_chunk", "Commentary ", "11111111-1111-4111-8111-111111111111", "commentary")
+            update_chunk("agent_message_chunk", "message", "11111111-1111-4111-8111-111111111111", "commentary")
+            update_chunk("agent_message_chunk", "Final ", "22222222-2222-4222-8222-222222222222", "final_answer")
+            update_chunk("agent_message_chunk", "message", "22222222-2222-4222-8222-222222222222", "final_answer")
         if mode == "usage":
             update_usage()
             respond(message, {

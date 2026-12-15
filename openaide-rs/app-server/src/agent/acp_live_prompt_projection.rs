@@ -15,7 +15,7 @@ use crate::agent::acp_compaction_projection::{
     project_compaction_summary_chunk, project_compaction_update,
 };
 use crate::agent::acp_config_projection::normalize_config_options;
-use crate::agent::acp_content_projection::project_content_block;
+use crate::agent::acp_content_projection::{message_phase, project_content_block};
 use crate::agent::acp_native_subagents_delegation::is_delegation_row;
 use crate::agent::acp_terminal_output_adapter::terminal_append;
 #[cfg(test)]
@@ -273,6 +273,7 @@ impl LivePromptProjection {
             SessionUpdate::AgentMessageChunk(chunk) => {
                 self.sink.emit(AgentEvent::MessageChunk {
                     role: AgentMessageRole::Agent,
+                    phase: message_phase(&chunk),
                     part: project_content_block(chunk.content, AgentMessageRole::Agent),
                     source_message_id: chunk.message_id.map(|id| id.to_string()),
                 })?
@@ -280,6 +281,7 @@ impl LivePromptProjection {
             SessionUpdate::AgentThoughtChunk(chunk) => {
                 self.sink.emit(AgentEvent::MessageChunk {
                     role: AgentMessageRole::Thought,
+                    phase: None,
                     part: project_content_block(chunk.content, AgentMessageRole::Thought),
                     source_message_id: chunk.message_id.map(|id| id.to_string()),
                 })?

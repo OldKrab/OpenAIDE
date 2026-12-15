@@ -42,6 +42,7 @@ fn user(id: &str, created_at: &str) -> NormalizedMessage {
 
 fn answer(id: &str, created_at: &str) -> NormalizedMessage {
     NormalizedMessage::AgentMessage {
+        phase: None,
         id: id.to_string(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Text {
@@ -219,7 +220,8 @@ fn a_finished_turn_is_timed_on_its_own_final_answer() {
     });
 
     commit(&mutations, |ctx| {
-        ctx.close_turn_on_final_answer("260").unwrap();
+        ctx.close_turn_on_final_answer("260", &crate::agent::AgentPromptOutcome::EndTurn)
+            .unwrap();
     });
 
     assert_eq!(
@@ -245,7 +247,8 @@ fn a_turn_without_an_answer_times_no_earlier_row() {
     });
 
     commit(&mutations, |ctx| {
-        ctx.close_turn_on_final_answer("260").unwrap();
+        ctx.close_turn_on_final_answer("260", &crate::agent::AgentPromptOutcome::EndTurn)
+            .unwrap();
     });
 
     assert_eq!(timing_of(&store, "a1").closed_turn, None);
@@ -304,4 +307,43 @@ fn reloaded_native_history_is_untimed_except_for_rows_already_observed() {
     assert_eq!(timing_of(&store, "u1").sent_at.as_deref(), Some("40"));
     assert_eq!(timing_of(&store, "replayed"), ChatTiming::default());
     assert_eq!(timing_of(&store, "u2"), ChatTiming::default());
+}
+
+#[test]
+fn only_a_successful_final_answer_is_confirmed_and_survives_native_reload() {
+    use crate::agent::AgentPromptOutcome::*;
+    use crate::protocol::model::AgentMessagePhase::*;
+
+    for (outcome, phase, expected) in [
+        (EndTurn, FinalAnswer, CompletedAnswer),
+        (EndTurn, Commentary, Commentary),
+        (Cancelled, FinalAnswer, FinalAnswer),
+        (Refusal, FinalAnswer, FinalAnswer),
+        (MaxTokens, FinalAnswer, FinalAnswer),
+        (MaxTurnRequests, FinalAnswer, FinalAnswer),
+    ] {
+        let (_dir, store, mutations, _notifications) = test_mutations(0);
+        store.write_task(&task_record(TASK)).unwrap();
+        let mut row = answer("reply", "21");
+        if let NormalizedMessage::AgentMessage { phase: field, .. } = &mut row {
+            *field = Some(phase);
+        }
+        commit(&mutations, |ctx| {
+            ctx.task_mut().active_turn_started_at = Some("20".to_string());
+            ctx.append_message(row.clone()).unwrap();
+            ctx.close_turn_on_final_answer("25", &outcome).unwrap();
+        });
+        let stored_phase = || {
+            store.read_messages(TASK).unwrap()[0]
+                .chat
+                .message
+                .agent_phase()
+        };
+        assert_eq!(stored_phase(), Some(expected));
+        commit(&mutations, |ctx| {
+            ctx.replace_messages_from_native_session(vec![row], 30)
+                .unwrap();
+        });
+        assert_eq!(stored_phase(), Some(expected));
+    }
 }

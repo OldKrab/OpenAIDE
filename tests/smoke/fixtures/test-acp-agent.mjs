@@ -9,6 +9,7 @@ const history = new Map();
 const pendingClientRequests = new Map();
 const supportsNativeSubagents = process.argv.includes("--native-subagents");
 let nativeSubagentsNegotiated = false;
+let messagePhasesRequested = false;
 /** Released-form child session id to its parent session id. */
 const releasedChildren = new Map();
 const nativeSessionScenario = process.argv.includes("--active-writer") ? "active-writer" : undefined;
@@ -44,6 +45,7 @@ async function handleRequestOrNotification(message) {
   const params = message.params ?? {};
   switch (message.method) {
     case "initialize":
+      messagePhasesRequested = params.clientCapabilities?._meta?.openaide?.messagePhase === true;
       nativeSubagentsNegotiated = supportsNativeSubagents
         && params.clientCapabilities?.subagents !== undefined;
       respond(message.id, {
@@ -165,6 +167,30 @@ async function runPrompt(message) {
   const text = promptText(message.params.prompt);
   const prompt = { id: message.id, cancelled: false };
   session.activePrompts.set(String(message.id), prompt);
+
+  if (text.includes("smoke:message-phase")) {
+    const report = (id, phase, value) => update(sessionId, {
+      sessionUpdate: "agent_message_chunk", messageId: `${id}-${promptNumber}`,
+      content: { type: "text", text: value },
+      ...(messagePhasesRequested ? { _meta: { codex: { phase } } } : {}),
+    });
+    report("before", "commentary", "Checking the project.");
+    toolUpdate(sessionId, {
+      sessionUpdate: "tool_call", toolCallId: `phase-read-${promptNumber}`,
+      title: "Read README.md", kind: "read", status: "completed", rawInput: { path: "README.md" },
+    });
+    report("after", "commentary", "Found the documentation.");
+    // Holds the notes on screen, as they look while the Agent works, until the answer starts.
+    await released("message-phase-answer");
+    if (prompt.cancelled) return;
+    report("answer", "final_answer", "The guide is ready.");
+    await released("message-phase");
+    if (prompt.cancelled) return;
+    session.activePrompts.delete(String(message.id));
+    if (text.includes("fail")) respondError(message.id, -32603, "Test failure");
+    else respond(message.id, { stopReason: "end_turn", userMessageId: message.params.messageId });
+    return;
+  }
 
   if (text.includes("smoke:native-subagents")) {
     if (!nativeSubagentsNegotiated) {

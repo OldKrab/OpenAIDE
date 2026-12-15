@@ -144,9 +144,9 @@ impl TaskTransitions {
                         active_work_ended = true;
                         return Ok(TaskMutationResult::Changed);
                     }
-                    if result.is_ok() {
+                    if let Ok(outcome) = &result {
                         // Before a queued successor can replace the turn fields.
-                        ctx.close_turn_on_final_answer(&now)?;
+                        ctx.close_turn_on_final_answer(&now, outcome)?;
                     }
                     match &result {
                         Ok(AgentPromptOutcome::EndTurn) => {

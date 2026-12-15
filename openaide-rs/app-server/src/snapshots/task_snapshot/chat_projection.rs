@@ -28,6 +28,7 @@ pub(crate) fn project_chat_item(message: &ChatMessage) -> ChatItem {
         message_id: MessageId::from(message.message_id.clone()),
         turn_id: None,
         role,
+        phase: message.message.agent_phase(),
         status,
         parts,
         timing: project_timing(&message.timing),

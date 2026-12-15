@@ -77,6 +77,7 @@ export function activityStepWithTitle<T extends ActivityStep>(step: T, title: st
 }
 
 export function activityStepLabel(step: ActivityStep) {
+  if (step.kind === "commentary") return "Progress update";
   if (step.kind === "thought") return "Thought";
   if (step.kind === "command") return step.command_label;
   if (step.kind === "text") return step.text;
@@ -149,6 +150,7 @@ function semanticTitle(actions: ActivityStepSemanticAction[]): ActivityStepSeman
 
 /** Describes the concrete action currently in flight, using the activity title when ACP normalized the tool name. */
 export function activityStepProgressLabel(step: ActivityStep, activityTitle?: string) {
+  if (step.kind === "commentary") return "Working";
   if (step.kind === "thought") return "Thinking";
   if (step.kind === "command") return `Running ${step.command_label}`;
   if (step.kind === "text") return step.text;
@@ -197,6 +199,7 @@ export function activityStepProgressLabel(step: ActivityStep, activityTitle?: st
 
 /** Describes the newest finished action for the live footer without repeating its activity-group title. */
 export function activityStepCompletedLabel(step: ActivityStep) {
+  if (step.kind === "commentary") return "Progress update";
   if (step.kind === "thought") return "Thought";
   if (step.kind === "command") {
     if (step.status === "interrupted") return `Command interrupted: ${step.command_label}`;
@@ -266,7 +269,7 @@ export function activityStepContext(step: ActivityStep) {
 }
 
 export function activityStepStatus(step: ActivityStep) {
-  if (step.kind === "text" || step.kind === "thought") return undefined;
+  if (step.kind === "text" || step.kind === "commentary" || step.kind === "thought") return undefined;
   if (step.kind === "command" && step.exit_code !== undefined) return `exit ${step.exit_code}`;
   if (step.status === "running") return step.kind === "tool" && step.pending ? undefined : "Running";
   if (step.status === "interrupted") return "Interrupted";
@@ -281,7 +284,7 @@ export function activityStepStatus(step: ActivityStep) {
 }
 
 export function activityStepPreview(step: ActivityStep) {
-  if (step.kind === "text" || step.kind === "thought" || step.kind === "subagent" || documentTool(step)) return undefined;
+  if (step.kind === "text" || step.kind === "commentary" || step.kind === "thought" || step.kind === "subagent" || documentTool(step)) return undefined;
   return step.output_preview;
 }
 
@@ -291,6 +294,7 @@ function documentTool(step: ActivityStep) {
 }
 
 type ActivitySummaryKind =
+  | "commentary"
   | "thought"
   | "skill"
   | "read"
@@ -310,11 +314,13 @@ const ACTIVITY_SUMMARY_ORDER: readonly ActivitySummaryKind[] = [
   "subagentInteraction",
   "search",
   "read",
+  "commentary",
   "thought",
   "other",
 ];
 
 function classifyStep(step: ActivityStep, legacyToolName?: string): ActivitySummaryKind {
+  if (step.kind === "commentary") return "commentary";
   if (step.kind === "thought") return "thought";
   if (step.kind === "command") return "run";
   if (step.kind === "text") return classifyTextStep(step.text);
@@ -412,6 +418,7 @@ function stepSearchText(step: Extract<ActivityStep, { kind: "tool" }>) {
 
 function countLabel(kind: ActivitySummaryKind, count: number, sentenceStart: boolean) {
   if (count === 0) return undefined;
+  if (kind === "commentary") return count === 1 ? "1 progress update" : `${count} progress updates`;
   if (kind === "subagentInteraction") {
     const phrase = count === 1 ? "interacted with subagent" : `${count} subagent interactions`;
     return sentenceStart ? capitalize(phrase) : phrase;
@@ -429,7 +436,7 @@ function countLabel(kind: ActivitySummaryKind, count: number, sentenceStart: boo
     run: { style: "quantity", verb: "ran", single: "command", plural: "commands" },
     search: { style: "quantity", verb: "ran", single: "search", plural: "searches" },
     other: { style: "frequency", verb: "called", subject: "tool" },
-  } as const satisfies Record<Exclude<ActivitySummaryKind, "thought" | "subagentInteraction">, {
+  } as const satisfies Record<Exclude<ActivitySummaryKind, "commentary" | "thought" | "subagentInteraction">, {
     style: "frequency" | "quantity";
     verb: string;
     subject?: string;

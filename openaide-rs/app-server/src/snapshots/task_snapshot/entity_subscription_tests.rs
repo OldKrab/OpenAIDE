@@ -206,6 +206,7 @@ fn subagent_says(store: &Store, id: &str, text: &str) {
             TASK,
             "child",
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: id.to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {
@@ -323,6 +324,7 @@ fn streamed_text_after_a_known_version_replays_as_an_append_text() {
             TASK,
             "child",
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "m1".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

@@ -3917,6 +3917,7 @@ fn newer_catalog_activity_marks_reload_available_without_loading_the_live_attach
                 message_type: "agent_message".to_string(),
                 message_id: "cached-message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:current".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -3987,6 +3988,7 @@ fn catalog_activity_is_external_only_beyond_the_last_own_session_operation() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached-message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:current".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4121,6 +4123,7 @@ fn explicit_reload_replaces_history_and_clears_the_captured_requirement() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached-message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:stale".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4147,6 +4150,7 @@ fn explicit_reload_replaces_history_and_clears_the_captured_requirement() {
             updated_at: Some(native_updated_at.to_string()),
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -4212,6 +4216,7 @@ fn open_with_a_deferred_requirement_loads_once_without_resuming_first() {
     store.write_task(&task).unwrap();
     let agent = Arc::new(RecordingAgent {
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -4267,6 +4272,7 @@ fn open_loads_once_when_resume_is_unsupported() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:stale".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4284,6 +4290,7 @@ fn open_loads_once_when_resume_is_unsupported() {
     let agent = Arc::new(RecordingAgent {
         resume_after_restart_unavailable: true,
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -4401,6 +4408,7 @@ fn catalog_refresh_marks_newer_history_for_explicit_reload() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:stale".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4425,6 +4433,7 @@ fn catalog_refresh_marks_newer_history_for_explicit_reload() {
         config_catalog: Some(config_catalog("gpt-5.5")),
         resume_config_catalog: Some(config_catalog("gpt-5")),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -4504,6 +4513,7 @@ fn catalog_refresh_defers_session_replacement_when_an_option_change_started_firs
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:current".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4590,6 +4600,7 @@ fn catalog_refresh_does_not_block_a_later_option_change() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:current".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4682,6 +4693,7 @@ fn open_known_session_does_not_wait_for_catalog_listing() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:stale".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -4711,6 +4723,7 @@ fn open_known_session_does_not_wait_for_catalog_listing() {
             updated_at: Some(native_updated_at.to_string()),
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -5041,6 +5054,7 @@ fn send_does_not_wait_for_or_apply_a_blocked_history_listing() {
             updated_at: Some("2026-01-02T00:00:00.000Z".to_string()),
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native-history".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -5159,6 +5173,7 @@ fn deferred_open_load_failure_preserves_the_explicit_reload_requirement() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:stale".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -5189,6 +5204,7 @@ fn deferred_open_load_failure_preserves_the_explicit_reload_requirement() {
             updated_at: Some(native_updated_at.to_string()),
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:fresh".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -5286,6 +5302,7 @@ fn open_resumes_native_session_when_cached_history_is_fresh() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached_message".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:current".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -5311,6 +5328,7 @@ fn open_resumes_native_session_when_cached_history_is_fresh() {
             updated_at: Some("2026-01-01T00:00:00.000Z".to_string()),
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:older".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -5391,6 +5409,7 @@ fn open_loads_native_session_when_history_is_unordered_and_resume_is_unsupported
             updated_at: None,
         }]),
         replayed_messages: Mutex::new(vec![NormalizedMessage::AgentMessage {
+            phase: None,
             id: "native:unordered".to_string(),
             role: AgentMessageRole::Agent,
             parts: vec![AgentMessagePart::Text {
@@ -7874,6 +7893,7 @@ fn cancel_stays_stopping_until_the_agent_prompt_settles() {
                     steps: Vec::new(),
                 })?;
                 ctx.append_message(NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "agent-stream".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -8724,6 +8744,7 @@ fn task_open_republishes_controls_from_recovered_native_session() {
                 message_type: "agent_message".to_string(),
                 message_id: "cached-controls".to_string(),
                 message: NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "cached:controls".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {

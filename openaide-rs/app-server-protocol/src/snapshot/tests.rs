@@ -65,6 +65,7 @@ fn client_snapshot_carries_the_global_state_and_omits_an_absent_active_task() {
 #[test]
 fn chat_is_part_based() {
     let item = ChatItem {
+        phase: None,
         message_id: "message-1".into(),
         turn_id: Some("turn-1".into()),
         role: ChatRole::User,

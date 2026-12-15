@@ -1987,6 +1987,7 @@ fn tool_detail_subscription_receives_only_changes_for_its_artifact() {
         2,
         vec![CommittedChatChange::Upsert {
             item: ChatItem {
+                phase: None,
                 message_id: MessageId::from("tool-1"),
                 turn_id: None,
                 role: ChatRole::System,
@@ -2555,6 +2556,7 @@ fn committed_agent_text_deltas_publish_append_and_chunk_in_order() {
         AppServerTime(2),
     );
     let item = ChatItem {
+        phase: None,
         message_id: MessageId::from("message-1"),
         turn_id: None,
         role: ChatRole::Agent,
@@ -4427,6 +4429,7 @@ impl TaskHistoryWorkflow for FixedTaskHistory {
             task_id: "task-1".into(),
             subagent_id: None,
             items: vec![openaide_app_server_protocol::snapshot::ChatItem {
+                phase: None,
                 message_id: "msg-1".into(),
                 turn_id: None,
                 role: openaide_app_server_protocol::snapshot::ChatRole::Agent,

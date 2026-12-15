@@ -1,45 +1,56 @@
-import type { ChatMessage } from "@openaide/app-shell-contracts";
+import type { ActivityStep, ChatMessage } from "@openaide/app-shell-contracts";
 import { activityStepWithTitle } from "./activityLabels";
 
 type ActivityChatMessage = ChatMessage & { message: Extract<ChatMessage["message"], { kind: "activity" }> };
-type ThoughtChatMessage = ChatMessage & {
-  message: Extract<ChatMessage["message"], { kind: "agent_message" }> & { role: "thought" };
+type ActivityTextMessage = ChatMessage & {
+  message: Extract<ChatMessage["message"], { kind: "agent_message" }>;
 };
-type ActivityRunMessage = ActivityChatMessage | ThoughtChatMessage;
+type ActivityRunMessage = ActivityChatMessage | ActivityTextMessage;
 type ActivityRunProjection = { run: ActivityRunMessage[]; message: ChatMessage };
 
 // Protocol projection preserves source-row identity. Keying the derived group by
 // its first row lets React retain completed tool groups while only the live tail changes.
 const activityRunProjections = new WeakMap<ActivityRunMessage, ActivityRunProjection>();
 
-/** Presents each uninterrupted multi-row Thought/Tool run as one ordered disclosure group. */
+/**
+ * A message the Agent marked as its final answer folds the progress before it from its first
+ * chunk, streaming or confirmed, so the answer is never written below a column of notes. Walk
+ * the merged window backwards so history paging and live updates agree. A new prompt, an
+ * unmarked reply or an interruption always starts a separate exchange.
+ */
 export function coalesceAdjacentActivities(items: ChatMessage[]) {
   const merged: ChatMessage[] = [];
-  let index = 0;
-  while (index < items.length) {
+  let foldProgress = false;
+  let index = items.length - 1;
+  while (index >= 0) {
     const item = items[index];
-    if (!isActivityRunItem(item)) {
+    if (!isActivityRunItem(item, foldProgress)) {
+      const message = item.message;
+      if (message.kind === "user" || message.kind === "interruption") {
+        foldProgress = false;
+      } else if (message.kind === "agent_message" && message.role === "agent" && message.phase !== "commentary") {
+        foldProgress = message.phase === "finalAnswer" || message.phase === "completedAnswer";
+      }
       merged.push(item);
-      index += 1;
+      index -= 1;
       continue;
     }
 
     const collectedRun: ActivityRunMessage[] = [];
-    while (items[index] && isActivityRunItem(items[index])) {
+    while (index >= 0 && isActivityRunItem(items[index], foldProgress)) {
       collectedRun.push(items[index] as ActivityRunMessage);
-      index += 1;
+      index -= 1;
     }
-    const run = withoutContainedReplayThoughtCopies(collectedRun);
-
-    // A single Thought keeps its lightweight Thinking disclosure. Every larger
-    // run becomes one activity group; a single Tool is already an activity row.
-    if (run.length > 1) {
+    const run = withoutContainedReplayThoughtCopies(collectedRun.reverse());
+    const first = run[0].message;
+    // A single Tool or Thought already has a disclosure. A lone comment needs one.
+    if (run.length > 1 || (first.kind === "agent_message" && first.phase === "commentary")) {
       merged.push(stableActivityRun(run));
     } else {
       merged.push(...run);
     }
   }
-  return merged;
+  return merged.reverse();
 }
 
 /** Hides malformed Codex load replays persisted before duplicate-stream normalization. */
@@ -47,14 +58,14 @@ function withoutContainedReplayThoughtCopies(run: ActivityRunMessage[]) {
   const sourcedThoughts = run.flatMap((item) => {
     if (item.message.kind !== "agent_message" || item.message.role !== "thought") return [];
     const sessionPrefix = sourcedThoughtSessionPrefix(item.message.id);
-    return sessionPrefix ? [{ sessionPrefix, text: thoughtText(item.message) }] : [];
+    return sessionPrefix ? [{ sessionPrefix, text: messageText(item.message) }] : [];
   });
   if (sourcedThoughts.length === 0) return run;
   return run.filter((item) => {
     if (item.message.kind !== "agent_message" || item.message.role !== "thought") return true;
     const sessionPrefix = replayThoughtSessionPrefix(item.message.id);
     if (!sessionPrefix) return true;
-    const replayText = thoughtText(item.message);
+    const replayText = messageText(item.message);
     return !sourcedThoughts.some(
       (source) => source.sessionPrefix === sessionPrefix && source.text.includes(replayText),
     );
@@ -87,10 +98,13 @@ function coalesceActivityRun(run: ActivityRunMessage[]): ChatMessage {
   const first = run[0];
   const last = run.at(-1) ?? first;
   const activities = run.flatMap((item) => (item.message.kind === "activity" ? [item.message] : []));
-  const steps = run.flatMap((item) => {
+  const steps = run.flatMap<ActivityStep>((item) => {
     const message = item.message;
     if (message.kind === "agent_message") {
-      return [{ kind: "thought" as const, message_id: message.id, text: thoughtText(message), streaming: false }];
+      const text = messageText(message);
+      return message.role === "agent"
+        ? [{ kind: "commentary", message_id: message.id, text }]
+        : [{ kind: "thought", message_id: message.id, text, streaming: false }];
     }
     const title = message.steps.length === 1 ? message.title : undefined;
     return message.steps.map((step) => activityStepWithTitle(step, title));
@@ -113,7 +127,8 @@ function coalesceActivityRun(run: ActivityRunMessage[]): ChatMessage {
       }),
       title: activityRunTitle(activities),
       status,
-      collapsed: activities.length > 0 && activities.every((activity) => activity.collapsed),
+      collapsed: steps.some((step) => step.kind === "commentary")
+        || (activities.length > 0 && activities.every((activity) => activity.collapsed)),
       steps,
     },
   };
@@ -126,9 +141,10 @@ function activityRunTitle(activities: Extract<ChatMessage["message"], { kind: "a
   return "Tool activity";
 }
 
-function isActivityRunItem(item: ChatMessage): item is ActivityRunMessage {
+function isActivityRunItem(item: ChatMessage, foldProgress: boolean): item is ActivityRunMessage {
   if (item.message.kind === "agent_message") {
-    return item.message.role === "thought" && item.message.parts.every((part) => part.kind === "text");
+    return (item.message.role === "thought" || (foldProgress && item.message.phase === "commentary"))
+      && item.message.parts.every((part) => part.kind === "text");
   }
   if (item.message.kind !== "activity") return false;
   // Text-only outcome Activities describe the prompt itself, not a Tool. Keeping
@@ -138,7 +154,7 @@ function isActivityRunItem(item: ChatMessage): item is ActivityRunMessage {
     || isTerminalInputActivity(item.message);
 }
 
-function thoughtText(message: ThoughtChatMessage["message"]) {
+function messageText(message: ActivityTextMessage["message"]) {
   return message.parts.map((part) => part.kind === "text" ? part.text : "").join("");
 }
 

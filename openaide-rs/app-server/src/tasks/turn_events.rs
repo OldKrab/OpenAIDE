@@ -272,6 +272,7 @@ impl TaskSessionEventSink {
         }
         if let AgentEvent::MessageChunk {
             role,
+            phase,
             part,
             source_message_id,
         } = event
@@ -293,7 +294,7 @@ impl TaskSessionEventSink {
             let message_id = self.with_text_routes(scope, |routes| {
                 routes.message_id(channel, source_message_id)
             });
-            let result = self.write_agent_message_part(scope, role, message_id, part, &now);
+            let result = self.write_agent_message_part(scope, role, phase, message_id, part, &now);
             if anonymous_non_text {
                 self.with_text_routes(scope, |routes| routes.finish_anonymous(channel));
             }
@@ -442,6 +443,7 @@ impl TaskSessionEventSink {
     fn commit_agent_message_part(
         &self,
         role: crate::protocol::model::AgentMessageRole,
+        phase: Option<crate::protocol::model::AgentMessagePhase>,
         message_id: String,
         part: crate::protocol::model::AgentMessagePart,
         now: &str,
@@ -469,6 +471,7 @@ impl TaskSessionEventSink {
         let message = NormalizedMessage::AgentMessage {
             id: message_id,
             role,
+            phase,
             parts: vec![part],
             created_at: now.to_string(),
         };

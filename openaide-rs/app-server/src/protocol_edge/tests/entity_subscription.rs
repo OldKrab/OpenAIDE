@@ -122,6 +122,7 @@ fn history_changed(subagent: &SubagentId, revision: u64) -> TaskUpdate {
             subagent_id: subagent.clone(),
             chat: vec![TaskChatChange::Append {
                 item: ChatItem {
+                    phase: None,
                     message_id: MessageId::from("m1"),
                     turn_id: None,
                     role: ChatRole::Agent,
@@ -357,6 +358,7 @@ fn a_known_subagent_history_version_resumes_over_the_gateway() {
             TASK,
             "child",
             NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "m1".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

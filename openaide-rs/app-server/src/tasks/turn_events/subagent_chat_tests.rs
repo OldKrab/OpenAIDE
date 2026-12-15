@@ -250,6 +250,7 @@ fn subagent_text_around_a_tool_is_two_runs() {
 
     let (_dir, store, sink, subagent_id) = spawned();
     let text = |text: &str| AgentEvent::MessageChunk {
+        phase: None,
         role: AgentMessageRole::Agent,
         part: AgentMessagePart::Text {
             text: text.to_string(),

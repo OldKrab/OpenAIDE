@@ -4,6 +4,21 @@ use crate::logging;
 use crate::protocol::model::{AgentMessagePart, AgentMessageRole};
 use serde_json::json;
 
+/// Only classified Codex messages with a stable id can participate in folding.
+/// A phase never certifies the outcome of a prompt.
+pub(super) fn message_phase(
+    chunk: &crate::agent::acp_schema::ContentChunk,
+) -> Option<crate::protocol::model::AgentMessagePhase> {
+    use crate::protocol::model::AgentMessagePhase;
+
+    chunk.message_id.as_ref()?;
+    match chunk.meta.as_ref()?.get("codex")?.get("phase")?.as_str()? {
+        "commentary" => Some(AgentMessagePhase::Commentary),
+        "final_answer" => Some(AgentMessagePhase::FinalAnswer),
+        _ => None,
+    }
+}
+
 /// Normalizes one ACP content block without leaking raw protocol objects into product state.
 pub(super) fn project_content_block(
     content: ContentBlock,

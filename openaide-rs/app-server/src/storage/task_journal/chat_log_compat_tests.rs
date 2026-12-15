@@ -122,6 +122,7 @@ fn created_task(root: &Path) -> PathBuf {
             message_type: "agent_message".to_string(),
             message_id: "agent_message".to_string(),
             message: NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent_message".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

@@ -54,12 +54,13 @@ impl TaskSessionEventSink {
         &self,
         scope: &ChatScope,
         role: AgentMessageRole,
+        phase: Option<crate::protocol::model::AgentMessagePhase>,
         message_id: String,
         part: AgentMessagePart,
         now: &str,
     ) -> Result<(), RuntimeError> {
         match scope {
-            ChatScope::Main => self.commit_agent_message_part(role, message_id, part, now),
+            ChatScope::Main => self.commit_agent_message_part(role, phase, message_id, part, now),
             ChatScope::Subagent {
                 native_session_id, ..
             } => self
@@ -71,6 +72,7 @@ impl TaskSessionEventSink {
                     NormalizedMessage::AgentMessage {
                         id: message_id,
                         role,
+                        phase,
                         parts: vec![part],
                         created_at: now.to_string(),
                     },

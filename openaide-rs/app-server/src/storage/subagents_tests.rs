@@ -355,6 +355,7 @@ fn journal_len(dir: &std::path::Path) -> u64 {
 
 fn child_text(text: &str) -> NormalizedMessage {
     NormalizedMessage::AgentMessage {
+        phase: None,
         id: "message-1".to_string(),
         role: AgentMessageRole::Agent,
         parts: vec![AgentMessagePart::Text {
@@ -449,6 +450,7 @@ fn nested_catalog_and_independent_history_survive_reopen() {
                 "task_1",
                 "child-session",
                 NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: "message-1".to_string(),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {
@@ -644,6 +646,7 @@ fn subagent_history_pages_before_the_selected_cursor() {
                 "task_1",
                 "child-session",
                 NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: format!("message-{index}"),
                     role: AgentMessageRole::Agent,
                     parts: vec![AgentMessagePart::Text {

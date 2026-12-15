@@ -55,6 +55,12 @@ describe("tool detail rendering helpers", () => {
 describe("task working status label", () => {
   it("describes the latest concrete activity with state-aware wording", () => {
     expect(taskWorkingStatusLabel([], "active", false)).toBe("Starting");
+    const progress = agentMessage("progress", "Checking");
+    if (progress.message.kind !== "agent_message") throw new Error("Expected an Agent message");
+    progress.message.phase = "commentary";
+    expect(taskWorkingStatusLabel([progress], "active", false)).toBe("Working");
+    progress.message.phase = "finalAnswer";
+    expect(taskWorkingStatusLabel([progress], "active", false)).toBe("Writing response");
     expect(taskWorkingStatusLabel([runningToolActivity("m1", "npm test")], "active", false)).toBe("Running npm test");
     expect(taskWorkingStatusLabel([
       runningToolActivity("m2", "rg streaming packages/frontend", "npm test --workspace openaide-frontend"),

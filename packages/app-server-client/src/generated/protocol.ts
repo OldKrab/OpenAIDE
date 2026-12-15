@@ -1934,7 +1934,13 @@ export type TaskSendBlockerKind = "taskPreparing" | "taskRunning" | "agentConfig
 
 export type ChatSnapshot = { items: Array<ChatItem>, hasMoreBefore?: boolean, hasMessages: boolean, startCursor?: MessageId | null, endCursor?: MessageId | null, };
 
-export type ChatItem = { messageId: MessageId, turnId?: TurnId | null, role: ChatRole, status: ChatItemStatus, parts: Array<MessagePart>,
+export type AgentMessagePhase = "commentary" | "finalAnswer" | "completedAnswer";
+
+export type ChatItem = { messageId: MessageId, turnId?: TurnId | null, role: ChatRole,
+/**
+ * Absent for unclassified messages and agents that do not report phases.
+ */
+phase?: AgentMessagePhase | null, status: ChatItemStatus, parts: Array<MessagePart>,
 /**
  * Times the App Server observed for this row while it was live. Absent for
  * history it did not witness, such as a reloaded native session.

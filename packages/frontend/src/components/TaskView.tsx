@@ -58,6 +58,7 @@ import { AgentPlanView } from "./AgentPlan";
 import { usePlanDrawerAnnouncement } from "./usePlanDrawerAnnouncement";
 import { TaskMessageQueueView } from "./TaskMessageQueue";
 import { buildTaskChatTimelineRows, TaskChatTimeline } from "./TaskChatTimeline";
+import { useChatFoldTransition } from "./chatFoldTransition";
 import { useChatMessageReveal } from "./useChatMessageReveal";
 import { useCurrentCallback } from "./useCurrentCallback";
 import { installTaskQueueOverlayClearance } from "./taskQueueOverlayClearance";
@@ -390,7 +391,7 @@ export function TaskView({
   const workingStartedAt = subagents.selected ? subagents.selected.runningSince ?? undefined : snapshot.active_turn_started_at;
   const backgroundWork = taskBackgroundWork(snapshot, Boolean(subagents.selected) || archived);
   const showBackgroundWork = backgroundWork.shown;
-  const timelineRows = useMemo(
+  const builtTimelineRows = useMemo(
     () => buildTaskChatTimelineRows({
       archived,
       chat,
@@ -400,6 +401,11 @@ export function TaskView({
     }),
     [archived, chat, chatItems, showBackgroundWork, timelineStatusLabel],
   );
+  const scrollTaskId = subagents.selected
+    ? `${snapshot.task.task_id}:${subagents.selected.subagentId}`
+    : snapshot.task.task_id;
+  // Rows a final answer folds stay for one exit, so the Chat closes them instead of dropping them.
+  const timelineRows = useChatFoldTransition(builtTimelineRows, scrollTaskId);
   const timelineRowKeys = useMemo(() => timelineRows.map((row) => row.key), [timelineRows]);
   const userMessageAnchors = useMemo(() => (
     subagents.selected
@@ -433,9 +439,6 @@ export function TaskView({
     ),
     [loadChatPage, openSubagentId],
   );
-  const scrollTaskId = subagents.selected
-    ? `${snapshot.task.task_id}:${subagents.selected.subagentId}`
-    : snapshot.task.task_id;
   const chatScroll = useTaskChatScroll({
     beforeCursor: chat.beforeCursor,
     hasEarlier: chat.hasBefore,

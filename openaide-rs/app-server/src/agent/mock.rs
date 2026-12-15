@@ -79,6 +79,7 @@ impl AgentRuntime for MockAgent {
         Ok(AgentLoadedSession {
             session: AgentSession::new(request.agent_id, request.session_id),
             replayed_messages: vec![NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "mock-loaded-agent-message".to_string(),
                 role: crate::protocol::model::AgentMessageRole::Agent,
                 parts: vec![crate::protocol::model::AgentMessagePart::Text {
@@ -145,6 +146,7 @@ impl AgentRuntime for MockAgent {
         }
         let summary = first_words(&prompt.text, 9);
         sink.emit(AgentEvent::MessageChunk {
+            phase: None,
             role: crate::protocol::model::AgentMessageRole::Agent,
             part: crate::protocol::model::AgentMessagePart::Text {
                 text: format!("I will work on: {summary}."),

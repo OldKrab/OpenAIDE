@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use openaide_app_server_protocol::server_requests::{QuestionField, QuestionValue};
 
-use super::{ActivityStatus, ActivityStep, AgentPlanEntry};
+use super::{ActivityStatus, ActivityStep, AgentMessagePhase, AgentPlanEntry};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MessagePage {
@@ -78,6 +78,8 @@ pub enum NormalizedMessage {
     AgentMessage {
         id: String,
         role: AgentMessageRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<AgentMessagePhase>,
         parts: Vec<AgentMessagePart>,
         created_at: String,
     },
@@ -150,6 +152,25 @@ pub enum CompactionStatus {
 }
 
 impl NormalizedMessage {
+    pub(crate) fn agent_phase(&self) -> Option<AgentMessagePhase> {
+        match self {
+            Self::AgentMessage { phase, .. } => *phase,
+            _ => None,
+        }
+    }
+
+    /// Only a native final answer can close a successful exchange. An
+    /// unclassified message keeps its original presentation even if last.
+    pub(crate) fn confirm_final_answer(&mut self) {
+        if let Self::AgentMessage {
+            phase: Some(phase @ AgentMessagePhase::FinalAnswer),
+            ..
+        } = self
+        {
+            *phase = AgentMessagePhase::CompletedAnswer;
+        }
+    }
+
     pub fn message_type(&self) -> &'static str {
         match self {
             NormalizedMessage::User { .. } => "user",

@@ -37,6 +37,7 @@ fn main() {
                 attachments: vec![attachment()],
             }),
             chat_message(NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "msg_agent".to_string(),
                 role: AgentMessageRole::Agent,
                 parts: vec![AgentMessagePart::Text {

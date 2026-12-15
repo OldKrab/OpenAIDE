@@ -246,6 +246,7 @@ fn streamed_chat_does_not_duplicate_unchanged_queued_content_in_its_recovery_rec
             identity: "agent_1".to_string(),
             message_type: "agent_message".to_string(),
             message: NormalizedMessage::AgentMessage {
+                phase: None,
                 id: "agent_1".to_string(),
                 role: crate::protocol::model::AgentMessageRole::Agent,
                 parts: vec![crate::protocol::model::AgentMessagePart::Text {

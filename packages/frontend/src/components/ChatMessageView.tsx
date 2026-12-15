@@ -251,10 +251,15 @@ function AgentMessageRow({
   }
   return (
     <>
-      <div className="chat-agent-block" aria-busy={streaming || undefined}>
+      <div className="chat-agent-block" data-phase={body.phase} aria-busy={streaming || undefined}>
         {content}
-        {text || closedTurn ? (
-          <MessageCopyAction leading={<TurnDuration turn={closedTurn} />} text={text || undefined} />
+        {/* A progress note is a step of the work, not an answer to copy; a turn stopped on one still
+            shows how long it ran. */}
+        {(text && body.phase !== "commentary") || closedTurn ? (
+          <MessageCopyAction
+            leading={<TurnDuration turn={closedTurn} />}
+            text={body.phase === "commentary" ? undefined : text || undefined}
+          />
         ) : null}
       </div>
       {openImage ? <AttachmentImagePreviewLightbox image={openImage} onClose={onCloseImage} /> : null}

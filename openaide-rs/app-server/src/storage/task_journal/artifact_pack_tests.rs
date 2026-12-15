@@ -427,6 +427,7 @@ fn measure_creating_commit_with_551_artifacts() {
                 message_type: "agent_message".to_string(),
                 message_id: format!("message_{sequence}"),
                 message: crate::protocol::model::NormalizedMessage::AgentMessage {
+                    phase: None,
                     id: format!("message_{sequence}"),
                     role: crate::protocol::model::AgentMessageRole::Agent,
                     parts: vec![crate::protocol::model::AgentMessagePart::Text {
