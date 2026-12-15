@@ -1054,26 +1054,63 @@ test("keeps a wide box diagram's lines and columns intact on a phone", async ({ 
 
   // On touch the Copy button always shows over the first line, so code must never peek out
   // beside it, and scrolling to the end must bring that line's last character clear of it.
+  // The corner is the box around the block's action buttons, Wrap and Copy.
   const copyClearance = await block.evaluate((element) => {
+    const corner = (host) => {
+      const rects = [...host.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+      return { left: Math.min(...rects.map((rect) => rect.left)), right: Math.max(...rects.map((rect) => rect.right)) };
+    };
     const pre = element.querySelector("pre");
-    const button = element.querySelector("button");
     const text = pre?.querySelector("code")?.firstChild;
-    if (!pre || !button || !text) throw new Error("Code block structure is incomplete.");
+    if (!pre || !text) throw new Error("Code block structure is incomplete.");
     const firstLineLength = text.data.indexOf("\n");
     const range = document.createRange();
     range.setStart(text, firstLineLength - 1);
     range.setEnd(text, firstLineLength);
     const visibleRight = pre.getBoundingClientRect().left + pre.clientLeft + pre.clientWidth;
-    const buttonAtStart = button.getBoundingClientRect();
+    const cornerAtStart = corner(element);
     pre.scrollLeft = pre.scrollWidth;
     const lastCharacterAtEnd = range.getBoundingClientRect();
+    const cornerAtEnd = corner(element);
+    pre.scrollLeft = 0;
     return {
-      gapRightOfButton: visibleRight - buttonAtStart.right,
-      lastCharacterClearance: button.getBoundingClientRect().left - lastCharacterAtEnd.right,
+      gapRightOfCorner: visibleRight - cornerAtStart.right,
+      lastCharacterClearance: cornerAtEnd.left - lastCharacterAtEnd.right,
     };
   });
-  expect(copyClearance.gapRightOfButton).toBeLessThanOrEqual(0.5);
+  expect(copyClearance.gapRightOfCorner).toBeLessThanOrEqual(0.5);
   expect(copyClearance.lastCharacterClearance).toBeGreaterThanOrEqual(0);
+
+  // Wrapping is the reader's choice for this one block: it folds to the screen, keeps every
+  // character clear of the corner, and goes back to the source lines when switched off.
+  const wrapButton = block.getByRole("button", { name: "Wrap lines" });
+  await wrapButton.click();
+  await expect(wrapButton).toHaveAttribute("aria-pressed", "true");
+  const wrappedLayout = await block.evaluate((element) => {
+    const rects = [...element.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+    const corner = { bottom: Math.max(...rects.map((rect) => rect.bottom)), left: Math.min(...rects.map((rect) => rect.left)) };
+    const pre = element.querySelector("pre");
+    const text = pre?.querySelector("code")?.firstChild;
+    if (!pre || !text) throw new Error("Code block structure is incomplete.");
+    const range = document.createRange();
+    let charactersUnderCorner = 0;
+    for (let offset = 0; offset < text.data.length; offset += 1) {
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      const bounds = range.getBoundingClientRect();
+      if (bounds.width > 0 && bounds.top < corner.bottom && bounds.right > corner.left) charactersUnderCorner += 1;
+    }
+    return { charactersUnderCorner, preScrolls: pre.scrollWidth > pre.clientWidth };
+  });
+  expect(wrappedLayout.preScrolls).toBe(false);
+  expect(wrappedLayout.charactersUnderCorner).toBe(0);
+
+  await wrapButton.click();
+  await expect(wrapButton).toHaveAttribute("aria-pressed", "false");
+  expect(await block.evaluate((element) => {
+    const pre = element.querySelector("pre");
+    return pre ? pre.scrollWidth > pre.clientWidth : false;
+  })).toBe(true);
 });
 
 test("flashes copied inline code only at the click and leaves the bubble to confirm", async ({ context, page }) => {

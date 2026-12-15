@@ -310,6 +310,26 @@ describe("AgentMarkdown", () => {
     expect(tree!.root.findByProps({ "aria-label": "Code copied" }).props.title).toBe("Copied");
   });
 
+  it("keeps code lines as written until the reader wraps that one block", () => {
+    let tree: ReturnType<typeof create>;
+    act(() => {
+      tree = create(<AgentMarkdown text={"```\n┌──┐\n└──┘\n```\n\n```\ntext to paste\n```\n\n> quoted"} />);
+    });
+    const blocks = () => tree!.root.findAll((node) =>
+      node.type === "div" && String(node.props.className).includes("agent-markdown-code-block"));
+    const wrapButtons = tree!.root.findAllByProps({ "aria-label": "Wrap lines" });
+
+    expect(wrapButtons).toHaveLength(2);
+    expect(blocks().map((block) => block.props["data-wrap"])).toEqual(["false", "false"]);
+
+    act(() => wrapButtons[1]!.props.onClick());
+    expect(blocks().map((block) => block.props["data-wrap"])).toEqual(["false", "true"]);
+    expect(tree!.root.findAllByProps({ "aria-label": "Wrap lines" })[1]!.props["aria-pressed"]).toBe(true);
+
+    act(() => tree!.root.findAllByProps({ "aria-label": "Wrap lines" })[1]!.props.onClick());
+    expect(blocks().map((block) => block.props["data-wrap"])).toEqual(["false", "false"]);
+  });
+
   it("copies each quote independently while preserving its inner Markdown", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });

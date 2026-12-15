@@ -516,23 +516,30 @@
   transition: opacity 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
 }
 
-/* A code block's Copy button sits flush in the top-right corner on the block's color, with a fade
-   on its left, so a long first line slides under it instead of showing through. The code reserves
-   the button's width at its end, so scrolling a line all the way brings its last character clear. */
+/* A code block's actions, Wrap and Copy, sit flush in its top-right corner on the block's color,
+   with a fade on their left, so a long first line slides under them instead of showing through.
+   Unwrapped code reserves their width at its end, so scrolling a line all the way brings its last
+   character clear. Wrapped code flows around a float instead, so only the lines beside the corner
+   get shorter. */
 .agent-markdown-code-block {
-  --agent-code-copy-width: 30px;
+  --agent-code-action-width: 30px;
+  --agent-code-action-height: 22px;
+  --agent-code-actions-width: calc(var(--agent-code-action-width) * 2);
 }
 
-.agent-markdown-code-block > .agent-markdown-copy {
+.agent-markdown-code-actions {
+  position: absolute;
+  z-index: 1;
   top: 0;
   right: 0;
-  min-width: var(--agent-code-copy-width);
-  border: 0;
+  display: flex;
   border-radius: 0 var(--oa-radius-sm) 0 0;
   background: var(--agent-code-background);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
 }
 
-.agent-markdown-code-block > .agent-markdown-copy::before {
+.agent-markdown-code-actions::before {
   content: "";
   position: absolute;
   top: 0;
@@ -543,8 +550,68 @@
   pointer-events: none;
 }
 
+.agent-markdown-code-actions > :is(.agent-markdown-copy, .agent-markdown-wrap) {
+  min-width: var(--agent-code-action-width);
+  min-height: var(--agent-code-action-height);
+  position: static;
+  border: 0;
+  background: transparent;
+  opacity: 1;
+}
+
+.agent-markdown-wrap {
+  border-radius: var(--oa-radius-sm);
+  color: var(--oa-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+
+.agent-markdown-wrap:hover {
+  background: var(--oa-raised);
+  color: var(--oa-text);
+}
+
+.agent-markdown-wrap[aria-pressed="true"] {
+  color: var(--oa-focus);
+}
+
+.agent-markdown-wrap:focus-visible {
+  outline: 1px solid var(--oa-focus);
+  outline-offset: -1px;
+}
+
+/* Wrapped blocks keep their actions shown, so the space the float leaves beside them stays explained. */
+.agent-markdown-code-block:hover > .agent-markdown-code-actions,
+.agent-markdown-code-actions:focus-within,
+.agent-markdown-code-block:is([data-copy-state="copied"], [data-copy-state="failed"], [data-wrap="true"]) > .agent-markdown-code-actions {
+  opacity: 1;
+}
+
 .agent-markdown-code-block > pre {
-  padding-right: calc(var(--agent-code-copy-width) + 4px);
+  padding-right: calc(var(--agent-code-actions-width) + 4px);
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre {
+  /* Back to the pre's own inline padding: the float below clears the corner instead. */
+  padding-right: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre > code {
+  display: block;
+}
+
+.agent-markdown-code-block[data-wrap="true"] > pre > code::before {
+  content: "";
+  float: right;
+  /* The corner's reach into the pre's content box: actions width past the right padding, plus a gap,
+     and actions height below the top padding. */
+  width: calc(var(--agent-code-actions-width) - 9px + 4px);
+  height: calc(var(--agent-code-action-height) - 8px);
 }
 
 .agent-markdown-copy-block:hover .agent-markdown-copy,
@@ -793,7 +860,12 @@
   }
 
   .agent-markdown-code-block {
-    --agent-code-copy-width: 40px;
+    --agent-code-action-width: 40px;
+    --agent-code-action-height: 36px;
+  }
+
+  .agent-markdown-code-actions {
+    opacity: 1;
   }
 
   .agent-mermaid-toolbar {
@@ -813,7 +885,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-markdown-copy {
+  .agent-markdown-copy,
+  .agent-markdown-code-actions,
+  .agent-markdown-wrap {
     transition-duration: 0.01ms;
   }
 
