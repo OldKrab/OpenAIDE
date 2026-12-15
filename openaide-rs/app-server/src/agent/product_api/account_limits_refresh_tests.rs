@@ -73,20 +73,26 @@ const INTERVAL: Duration = Duration::from_secs(60);
 
 #[test]
 fn a_refresh_reads_in_the_background_and_publishes_the_reading() {
+    for agent in [CLAUDE, "codex"] {
+        check_refresh(agent);
+    }
+}
+
+fn check_refresh(agent: &str) {
     let (gateway, reads) = gateway(Ok(Some(five_hour(39))));
     let (statuses, updates) = AgentStatusCache::channel();
 
-    let read = start(&gateway, &statuses, CLAUDE, INTERVAL).expect("a read starts");
+    let read = start(&gateway, &statuses, agent, INTERVAL).expect("a read starts");
     read.join().expect("read thread");
 
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     assert_eq!(
-        statuses.account_limits(CLAUDE).expect("limits").windows[0].used_percent,
+        statuses.account_limits(agent).expect("limits").windows[0].used_percent,
         39
     );
     assert!(updates.try_recv().is_ok(), "clients learn the new reading");
     assert!(
-        start(&gateway, &statuses, CLAUDE, INTERVAL).is_none(),
+        start(&gateway, &statuses, agent, INTERVAL).is_none(),
         "a fresh reading answers the next request without a read"
     );
     assert_eq!(reads.load(Ordering::SeqCst), 1);
@@ -138,7 +144,7 @@ fn an_agent_without_the_read_is_asked_only_once() {
 fn no_read_starts_for_another_agent_or_one_that_is_not_signed_in() {
     let (gateway, reads) = gateway(Ok(Some(five_hour(39))));
     let statuses = AgentStatusCache::default();
-    assert!(start(&gateway, &statuses, "codex", Duration::ZERO).is_none());
+    assert!(start(&gateway, &statuses, "other", Duration::ZERO).is_none());
 
     statuses.record_session_error(
         CLAUDE,

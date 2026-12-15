@@ -34,7 +34,7 @@ fn native_subagent_rollback_omits_both_wire_capabilities() {
         assert!(value["clientCapabilities"].get("subagents").is_none());
         assert_eq!(
             value["clientCapabilities"]["_meta"]["openaide"],
-            serde_json::json!({ "modelInputModalities": true })
+            serde_json::json!({ "modelInputModalities": true, "accountLimits": true })
         );
     }
 }

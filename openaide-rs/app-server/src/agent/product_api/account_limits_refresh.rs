@@ -8,7 +8,7 @@ use openaide_app_server_protocol::snapshot::AgentStatus;
 use serde_json::json;
 
 use crate::agent::gateway::AgentGateway;
-use crate::agent::registry::CLAUDE_CODE_AGENT_ID;
+use crate::agent::registry::{CLAUDE_CODE_AGENT_ID, CODEX_AGENT_ID};
 use crate::agent::status_cache::AgentStatusCache;
 use crate::logging;
 use crate::protocol::errors::RuntimeError;
@@ -32,7 +32,7 @@ pub(super) fn start(
 ) -> Option<JoinHandle<()>> {
     // TODO: replace this identity check with a capability the Agent advertises at
     // initialize, so a custom Agent built on the same adapter gets its limits refreshed too.
-    if agent_id != CLAUDE_CODE_AGENT_ID {
+    if !matches!(agent_id, CLAUDE_CODE_AGENT_ID | CODEX_AGENT_ID) {
         return None;
     }
     // Launching a process for an Agent that cannot answer would only disturb its setup.
@@ -56,7 +56,7 @@ pub(super) fn start(
         let started_at = Instant::now();
         logging::info(
             "agent_account_limits_refresh_started",
-            json!({ "agent_id": agent_id }),
+            json!({ "agent_id": agent_id, "attempt": 1 }),
         );
         let result = gateway.read_account_limits(&agent_id);
         let outcome = match &result {
@@ -78,6 +78,7 @@ pub(super) fn start(
                     "agent_account_limits_refresh_failed",
                     json!({
                         "agent_id": agent_id,
+                        "attempt": 1,
                         "outcome": outcome,
                         "duration_ms": started_at.elapsed().as_millis(),
                         "error_kind": error.reason(),
@@ -90,6 +91,7 @@ pub(super) fn start(
             "agent_account_limits_refresh_completed",
             json!({
                 "agent_id": agent_id,
+                "attempt": 1,
                 "outcome": outcome,
                 "duration_ms": started_at.elapsed().as_millis(),
             }),

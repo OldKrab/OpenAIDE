@@ -5,7 +5,7 @@
   "openaideAdapter": {
     "name": "@openaide/claude-agent-acp",
     "version": "1.11.0",
-    "commit": "f1f33439922a83fb8d4e75ccc49d8ba2786b7173"
+    "commit": "9541dfb6113ebe32d45e7e1911a1afe99f363b43"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.8.0",

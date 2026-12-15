@@ -670,11 +670,14 @@ for line in sys.stdin:
         respond(message, {})
     elif method == "logout":
         respond(message, {})
-    elif method == "_claude/accountLimits/read" and session_id == "limits-session":
+    elif method == "_openaide/accountLimits/read" and session_id == "limits-session":
         # The push and the answer differ so a test can tell which one it observed.
-        notify("_claude/accountLimits", {"accountLimits": {
+        notify("_openaide/accountLimits", {"accountLimits": {
             "subscriptionType": "pro",
-            "windows": [{"type": "five_hour", "utilization": 40, "resetsAt": None}],
+            "windows": [
+                {"type": "five_hour", "utilization": 40, "resetsAt": None},
+                {"type": "seven_day", "utilization": 75, "resetsAt": "2027-01-15T08:00:00.000Z"},
+            ],
         }})
         respond(message, {"accountLimits": {
             "subscriptionType": "pro",
@@ -1606,17 +1609,14 @@ fn account_limits_are_read_without_a_session_and_pushed_ones_are_recorded() {
     };
     assert_eq!(windows[0].used_percent, 41);
     // The notification precedes the response on the wire, so it is recorded by now.
-    assert_eq!(
-        statuses
-            .account_limits("codex")
-            .expect("pushed limits")
-            .windows[0]
-            .used_percent,
-        40
-    );
+    let pushed = statuses.account_limits("codex").expect("pushed limits");
+    assert_eq!(pushed.windows.len(), 2);
+    assert_eq!(pushed.windows[0].used_percent, 40);
+    assert_eq!(pushed.windows[1].used_percent, 75);
+    assert_eq!(pushed.windows[1].resets_at_ms, Some(1_800_000_000_000));
     assert_eq!(
         read_fixture_methods(&log_path),
-        ["initialize", "_claude/accountLimits/read"]
+        ["initialize", "_openaide/accountLimits/read"]
     );
 }
 
