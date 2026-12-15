@@ -5,7 +5,7 @@
   "openaideAdapter": {
     "name": "@openaide/codex-acp",
     "version": "2.2.4",
-    "commit": "79d8c24f9e3af63723e2cf03dd9094c701d2008a"
+    "commit": "b770ac367ae9e6d159a4421d3df1d71a5afdb089"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~2.4.0",
