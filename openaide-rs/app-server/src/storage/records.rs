@@ -443,6 +443,9 @@ pub enum TaskAttentionReason {
 /// Durable identity lets App Shells deduplicate an attention event across reconnects.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct TaskAttentionEvent {
+    /// Only this client may alert. Absent when nobody was active at the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_client_id: Option<String>,
     pub event_id: String,
     pub reason: TaskAttentionReason,
     pub occurred_at: String,
@@ -455,6 +458,7 @@ impl TaskAttentionEvent {
         occurred_at: impl Into<String>,
     ) -> Self {
         Self {
+            notification_client_id: None,
             event_id: event_id.into(),
             reason,
             occurred_at: occurred_at.into(),

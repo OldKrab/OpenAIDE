@@ -405,6 +405,41 @@ fn a_sidebar_opened_twice_gets_only_the_changes_its_last_baseline_lacks() {
 }
 
 #[test]
+fn overlapping_requests_keep_their_own_notification_destination() {
+    let dispatcher = connected(&["one", "two"]);
+    let task = TASK.into();
+    let request = |id: &str, kind| PendingRequestSnapshot {
+        request_id: id.into(),
+        scope: PendingRequestScope::Task {
+            task_id: TASK.into(),
+        },
+        kind,
+        title: String::new(),
+        created_at: None,
+        permission: None,
+        question: None,
+    };
+    let question = request("request-1", PendingRequestKind::Question);
+    let permission = request("request-2", PendingRequestKind::Permission);
+    let target = |id: &str| {
+        dispatcher.notification_client(
+            &task,
+            &crate::tasks::attention::request_attention_event_id(id),
+            AppServerTime::now(),
+        )
+    };
+    dispatcher.user_activity(&client("one"), "a".into(), AppServerTime::now());
+    dispatcher.task_requests(&task, vec![question.clone()]);
+    dispatcher.user_activity(&client("two"), "b".into(), AppServerTime::now());
+    dispatcher.task_requests(&task, vec![question.clone(), permission]);
+    assert_eq!(target("request-2").as_deref(), Some("b"));
+    dispatcher.task_requests(&task, vec![question]);
+    assert_eq!(target("request-1").as_deref(), Some("a"));
+    dispatcher.task_requests(&task, vec![]);
+    assert_eq!(target("request-1").as_deref(), Some("b"));
+}
+
+#[test]
 fn an_unchanged_request_set_is_not_sent_again() {
     let dispatcher = connected(&["one"]);
     watch(&dispatcher, "one");

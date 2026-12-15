@@ -11,10 +11,12 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { CLIENT_DETACH, type AppServerSession } from "@openaide/app-server-client";
-import type { HostToWebviewMessage, SettingsIntent, SettingsTabId, TaskSummary } from "@openaide/app-shell-contracts";
+import { mapProtocolTaskSummary } from "../../../packages/frontend/src/state/appServerProtocolMapping";
+import { CLIENT_DETACH, type AppServerSession, type TaskSummary } from "@openaide/app-server-client";
+import type { HostToWebviewMessage, SettingsIntent, SettingsTabId } from "@openaide/app-shell-contracts";
 import type { FrontendShell } from "../../../packages/frontend/src/services/frontendShell";
 import { computerSwitch } from "../../../packages/frontend/src/services/computerSwitch";
+import { reportUserActivity } from "../../../packages/frontend/src/services/clientActivity";
 import { createShellAppearance } from "../../../packages/frontend/src/services/shellAppearance";
 import type { PostHostMessage } from "../../../packages/frontend/src/state/postHostMessage";
 import type { WebviewBootstrap } from "../../../packages/frontend/src/state/surfaceTypes";
@@ -287,8 +289,11 @@ export function createDesktopShell(
       }),
       storage: window.localStorage,
       session: window.sessionStorage,
-      snapshot: () => invoke<TaskSummary[] | null>(THIS_COMPUTER_ATTENTION_SNAPSHOT),
-      listen: (handler) => listen<{ tasks: TaskSummary[] }>(THIS_COMPUTER_ATTENTION_EVENT, ({ payload }) => handler(payload.tasks)),
+      snapshot: async () => (await invoke<TaskSummary[] | null>(THIS_COMPUTER_ATTENTION_SNAPSHOT))
+        ?.map(task => mapProtocolTaskSummary(task)) ?? null,
+      listen: (handler) => listen<{ tasks: TaskSummary[] }>(THIS_COMPUTER_ATTENTION_EVENT, ({ payload }) => {
+        handler(payload.tasks.map(task => mapProtocolTaskSummary(task)));
+      }),
       switcher: computerSwitch(computers),
       now: () => Date.now(),
     });
@@ -399,6 +404,7 @@ export function createDesktopShell(
     fileViewer: true,
     fileViewerContent: createDesktopFileViewerContent(connection, host.clientInstanceId),
     pdfRendererDocumentUrl: desktopPdfRendererDocumentUrl(host.platform),
+    reportUserActivity,
     taskNotifications: createDesktopTaskNotifications(notificationHost),
   };
 }

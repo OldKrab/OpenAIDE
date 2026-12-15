@@ -6,6 +6,18 @@ import {
 } from "./taskNotificationManager";
 
 describe("VS Code Task notifications", () => {
+  it("respects the client chosen when each event occurred", () => {
+    const test = environment(Date.parse("2026-07-20T12:00:00.000Z"), "task-2");
+    const manager = createTaskNotificationManager({ ...test.environment, notificationClientId: "here" });
+    manager.reconcile([]);
+    for (const client of ["elsewhere", "here"]) {
+      const row = task(client, "finished", "2026-07-20T12:00:01.000Z");
+      row.attention!.notificationClientId = client;
+      manager.reconcile([row]);
+    }
+    expect(test.notifications).toHaveLength(1);
+  });
+
   it("suppresses the startup backlog and shows a new unattended event", async () => {
     const test = environment(
       Date.parse("2026-07-20T12:00:00.000Z"),

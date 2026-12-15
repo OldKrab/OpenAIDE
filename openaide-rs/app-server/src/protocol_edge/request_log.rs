@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use openaide_app_server_protocol::methods::{
-    CLIENT_HEARTBEAT, DIAGNOSTICS_RECORD_CLIENT_EVENTS, STATE_SUBSCRIBE, STATE_UNSUBSCRIBE,
-    TASK_ATTENTION_WAIT,
+    CLIENT_HEARTBEAT, CLIENT_USER_ACTIVITY, DIAGNOSTICS_RECORD_CLIENT_EVENTS, STATE_SUBSCRIBE,
+    STATE_UNSUBSCRIBE, TASK_ATTENTION_WAIT,
 };
 use openaide_app_server_protocol::state::SubscriptionScope;
 use serde_json::json;
@@ -40,7 +40,11 @@ impl RequestLog {
     ) -> Option<Self> {
         let (message_kind, method, request_id, client_request_id) =
             inbound_diagnostic_fields(message);
-        if method.as_deref() == Some(CLIENT_HEARTBEAT) {
+        // Activity reports log only the start of an interval or a rejected report.
+        if matches!(
+            method.as_deref(),
+            Some(CLIENT_HEARTBEAT | CLIENT_USER_ACTIVITY)
+        ) {
             return None;
         }
         let (scope_kind, scope_task_id) = subscription_diagnostic_fields(message);

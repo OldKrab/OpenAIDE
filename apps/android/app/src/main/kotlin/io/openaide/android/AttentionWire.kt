@@ -103,7 +103,9 @@ internal object AttentionWire {
         val taskId = task.optString("taskId").ifEmpty { return null }
         val eventId = event.optString("eventId").ifEmpty { return null }
         val title = task.optJSONObject("title")?.optString("value")?.ifEmpty { null } ?: "Untitled task"
+        val target = event.optString("notificationClientId")
         return AttentionNotifications.Attention(taskId, title, eventId, event.optString("reason"),
-            AttentionNotifications.timestamp(event.optString("occurredAt")))
+            AttentionNotifications.timestamp(event.optString("occurredAt")),
+            target.isNotEmpty() && target != AttentionNotifications.CLIENT_ID)
     }
 }

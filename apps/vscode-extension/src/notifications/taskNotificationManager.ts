@@ -5,6 +5,7 @@ const MAX_HANDLED_EVENTS = 500;
 const MAX_NOTIFICATION_TASK_TITLE_LENGTH = 80;
 
 export type TaskNotificationEnvironment = {
+  notificationClientId?: string;
   now(): number;
   focusedTaskId(): string | undefined;
   readHandledEventIds(): string[];
@@ -24,6 +25,8 @@ export type TaskNotificationManager = {
 export function createTaskNotificationManager(
   environment: TaskNotificationEnvironment,
 ): TaskNotificationManager {
+  const forAnotherClient = (event: NonNullable<TaskSummary["attention"]>) =>
+    event.notificationClientId && event.notificationClientId !== environment.notificationClientId;
   const handled = new Set(environment.readHandledEventIds());
   let baselineInstalled = false;
   let disposed = false;
@@ -40,7 +43,7 @@ export function createTaskNotificationManager(
         baselineInstalled = true;
         let changed = false;
         for (const task of tasks) {
-          if (task.attention) changed = rememberHandled(task.attention.eventId, false) || changed;
+          if (task.attention && !forAnotherClient(task.attention)) changed = rememberHandled(task.attention.eventId, false) || changed;
         }
         if (changed) persistHandled();
         return;
@@ -56,7 +59,7 @@ export function createTaskNotificationManager(
 
   function reconcileTask(task: TaskSummary) {
     const attention = task.attention;
-    if (!attention || handled.has(attention.eventId)) return;
+    if (!attention || forAnotherClient(attention) || handled.has(attention.eventId)) return;
 
     // Claim before showing so repeated snapshots cannot duplicate an active toast.
     rememberHandled(attention.eventId);

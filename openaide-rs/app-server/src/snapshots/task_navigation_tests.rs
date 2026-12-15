@@ -85,6 +85,7 @@ fn projects_durable_task_attention_into_navigation() {
     assert!(matches!(
         summary.attention,
         Some(TaskAttentionEvent {
+            notification_client_id: None,
             event_id,
             reason: TaskAttentionReason::NeedsPermission,
             occurred_at,

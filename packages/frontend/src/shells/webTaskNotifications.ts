@@ -1,3 +1,4 @@
+import { notificationClientId } from "../services/clientActivity";
 import type { TaskSummary } from "@openaide/app-shell-contracts";
 
 const ENABLED_KEY = "openaide.desktopNotifications.enabled";
@@ -25,7 +26,7 @@ export type TaskNotificationDecision =
       outcome: "suppressed";
       eventId: string;
       reason: AttentionReason;
-      cause: "off" | "blocked" | "unsupported" | "beforeEnabled" | "invalidTimestamp" | "attended";
+      cause: "off" | "blocked" | "unsupported" | "beforeEnabled" | "invalidTimestamp" | "attended" | "otherClient";
     }
   | { outcome: "withdrawn"; count: number; cause: "superseded" | "settingsChanged" | "stateRootChanged" };
 
@@ -56,6 +57,7 @@ type CoordinationMessage =
   | { type: "settings"; tabId: string };
 
 export type WebTaskNotificationEnvironment = {
+  notificationClientId?: string;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   notificationIconUrl: string;
   now(): number;
@@ -100,6 +102,8 @@ export function createWebTaskNotificationManager(
   environment: WebTaskNotificationEnvironment,
 ): WebTaskNotificationManager {
   const tabId = createTabId(environment.now());
+  const forAnotherClient = (event: NonNullable<TaskSummary["attention"]>) =>
+    event.notification_client_id && event.notification_client_id !== (environment.notificationClientId ?? notificationClientId());
   const log = environment.log ?? ((decision) => console.info(formatTaskNotificationDecision(decision)));
   const listeners = new Set<() => void>();
   const peers = new Map<string, {
@@ -115,7 +119,7 @@ export function createWebTaskNotificationManager(
     environment.storage.setItem(ENABLED_KEY, "true");
     environment.storage.setItem(ENABLED_AT_KEY, new Date(environment.now()).toISOString());
   }
-  const startupBaseline = new Set<string>();
+  const silentEvents = new Set<string>();
   const active = new Map<string, { eventId: string; notification: { close(): void } }>();
   let stateRootId: string | undefined;
   let baselineInstalled = false;
@@ -208,19 +212,19 @@ export function createWebTaskNotificationManager(
       if (stateRootId !== nextStateRootId) {
         stateRootId = nextStateRootId;
         baselineInstalled = false;
-        startupBaseline.clear();
+        silentEvents.clear();
         closeAll("stateRootChanged");
       }
       closeStaleNotifications(tasks);
       if (!baselineInstalled) {
         baselineInstalled = true;
         for (const task of tasks) {
-          if (task.attention) {
-            startupBaseline.add(task.attention.event_id);
+          if (task.attention && !forAnotherClient(task.attention)) {
+            silentEvents.add(task.attention.event_id);
             rememberHandled(task.attention.event_id);
           }
         }
-        if (startupBaseline.size > 0) log({ outcome: "baseline", count: startupBaseline.size });
+        if (silentEvents.size > 0) log({ outcome: "baseline", count: silentEvents.size });
         return;
       }
       for (const task of tasks) reconcileTask(task);
@@ -237,7 +241,13 @@ export function createWebTaskNotificationManager(
 
   function reconcileTask(task: TaskSummary) {
     const event = task.attention;
-    if (!event || startupBaseline.has(event.event_id) || handled.has(event.event_id)) return;
+    if (!event || silentEvents.has(event.event_id) || handled.has(event.event_id)) return;
+    if (forAnotherClient(event)) {
+      // Receipts are shared by the browser profile. A sibling tab may be the recipient.
+      silentEvents.add(event.event_id);
+      log({ outcome: "suppressed", eventId: event.event_id, reason: event.reason, cause: "otherClient" });
+      return;
+    }
     const suppress = (cause: Extract<TaskNotificationDecision, { outcome: "suppressed" }>["cause"]) => {
       rememberAndPublish(event.event_id);
       log({ outcome: "suppressed", eventId: event.event_id, reason: event.reason, cause });
@@ -288,6 +298,10 @@ export function createWebTaskNotificationManager(
   function closeStaleNotifications(tasks: TaskSummary[]) {
     const current = new Map(tasks.map((task) => [task.task_id, task.attention?.event_id]));
     let withdrawn = 0;
+    if (silentEvents.size > MAX_HANDLED_EVENTS) {
+      const currentIds = new Set(current.values());
+      for (const id of silentEvents) if (!currentIds.has(id)) silentEvents.delete(id);
+    }
     for (const [taskId, shown] of active) {
       if (current.get(taskId) === shown.eventId) continue;
       shown.notification.close();

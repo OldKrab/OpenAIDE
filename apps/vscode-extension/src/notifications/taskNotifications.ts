@@ -6,6 +6,7 @@ import type {
   SubscriptionScope,
 } from "@openaide/app-server-client";
 import { navigationGroupRows, type NavigationViewParams } from "@openaide/app-server-client";
+import { notificationClientId } from "./notificationClient";
 import { createTaskNotificationManager } from "./taskNotificationManager";
 import { workspaceRoots } from "../workspace/roots";
 
@@ -40,6 +41,7 @@ export async function registerTaskNotifications(
   logger: TaskNotificationLogger,
 ): Promise<vscode.Disposable> {
   const manager = createTaskNotificationManager({
+    notificationClientId,
     now: () => Date.now(),
     focusedTaskId: () => surfaces.currentFocusedTaskId(),
     readHandledEventIds: () => globalState.get<string[]>(HANDLED_EVENTS_KEY, []),

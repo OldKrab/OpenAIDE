@@ -17,6 +17,7 @@ export const CLIENT_UPDATE_SHUTDOWN_COMMIT = "client/updateShutdownCommit" as co
 export const CLIENT_UPDATE_SHUTDOWN_ABORT = "client/updateShutdownAbort" as const;
 export const CLIENT_REPLACEMENT_IMPACT = "client/replacementImpact" as const;
 
+export const CLIENT_USER_ACTIVITY = "client/userActivity" as const;
 export const CLIENT_SECRET_KEYS_CHANGED = "client/secretKeysChanged" as const;
 
 export const SYNC_NOTIFICATION = "sync" as const;
@@ -266,6 +267,8 @@ export type UpdateShutdownCommitResult = Record<symbol, never>;
 export type UpdateShutdownAbortParams = { attemptId: string, };
 
 export type UpdateShutdownAbortResult = Record<symbol, never>;
+
+export type ClientUserActivityParams = { notificationClientId: string, };
 
 export type ClientSecretKeysChangedParams = { keyIds: Array<string>,
 /**
@@ -1799,7 +1802,11 @@ export type TaskSummary = { taskId: TaskId, projectId: ProjectId, agentId: Agent
  */
 workspaceAvailable: boolean, };
 
-export type TaskAttentionEvent = { eventId: string, reason: TaskAttentionReason, occurredAt: string, };
+export type TaskAttentionEvent = {
+/**
+ * Only this client may alert. Absent when nobody was active at the event.
+ */
+notificationClientId?: string | null, eventId: string, reason: TaskAttentionReason, occurredAt: string, };
 
 export type TaskAttentionReason = "finished" | "needsPermission" | "needsAnswer" | "stopped" | "failed";
 
@@ -2418,8 +2425,9 @@ export type TaskReleaseResponse = ResponseEnvelope<TaskReleaseResult>;
 export type TaskArchiveResponse = ResponseEnvelope<TaskArchiveResult>;
 export type TaskRestoreResponse = ResponseEnvelope<TaskRestoreResult>;
 
-export type ClientNotificationMethod = typeof CLIENT_SECRET_KEYS_CHANGED;
+export type ClientNotificationMethod = typeof CLIENT_SECRET_KEYS_CHANGED | typeof CLIENT_USER_ACTIVITY;
 export type ClientNotificationParamsByMethod = {
+  [CLIENT_USER_ACTIVITY]: ClientUserActivityParams;
   [CLIENT_SECRET_KEYS_CHANGED]: ClientSecretKeysChangedParams;
 };
 
@@ -2444,4 +2452,4 @@ export type TypedServerRequest<M extends ServerRequestMethod> = ServerRequestEnv
   method: M;
 };
 
-export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 3 };
+export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 4 };

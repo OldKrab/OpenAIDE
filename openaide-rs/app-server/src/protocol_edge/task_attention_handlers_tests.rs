@@ -92,6 +92,7 @@ pub(crate) fn task(task_id: &str, event_id: Option<&str>, status: TaskStatus) ->
         unread: false,
         pinned: false,
         attention: event_id.map(|event_id| TaskAttentionEvent {
+            notification_client_id: None,
             event_id: event_id.to_string(),
             reason: TaskAttentionReason::Finished,
             occurred_at: "1767225600000".to_string(),

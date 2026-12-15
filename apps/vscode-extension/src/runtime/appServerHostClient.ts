@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { notificationClientId } from "../notifications/notificationClient";
 import {
   ATTACHMENT_CREATE_LOCAL_FILE_REFERENCES,
   CLIENT_CAPABILITIES_CHANGED,
   CLIENT_DETACH,
+  CLIENT_USER_ACTIVITY,
   SHELL_RESOLVE_FILE_REVEAL,
   applyGlobalStateChanges,
   createReliableLocalHttpBackendConnection,
@@ -161,6 +163,11 @@ export class AppServerHostClient {
     }
 
     try {
+      if (message.type === "appServer.session.userActivity") {
+        // A stale view must never start a connection just to report activity.
+        this.connection?.notify?.(CLIENT_USER_ACTIVITY, { notificationClientId });
+        return true;
+      }
       if (message.type === "appServer.session.initialize") {
         await this.flushWorkspaceRoots();
         await this.ensureInitialized();
@@ -489,6 +496,8 @@ export class AppServerHostClient {
 
 function bridgeOperationKind(type: AppServerSessionViewMessage["type"]) {
   switch (type) {
+    case "appServer.session.userActivity":
+      return "user_activity";
     case "appServer.session.detach":
       return "detach";
     case "appServer.session.initialize":

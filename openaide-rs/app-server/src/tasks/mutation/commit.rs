@@ -670,6 +670,14 @@ fn persist_changed_projection(
         .revision
         .checked_add(1)
         .ok_or_else(|| RuntimeError::Internal("Task revision overflow".to_string()))?;
+    // A later edit or a switch of active client must never redirect an existing alert.
+    if let Some(event) = &mut projection.task.attention {
+        if original.attention.as_ref().map(|old| &old.event_id) != Some(&event.event_id) {
+            event.notification_client_id = target
+                .notifier
+                .notification_client(&original.task_id, &event.event_id);
+        }
+    }
     let fields = changed_fields(original, &projection.task);
     let has_messages = !projection.messages.is_empty();
     let projected = crate::snapshots::task_snapshot::project_committed_task_state(

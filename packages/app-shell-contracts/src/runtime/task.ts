@@ -29,6 +29,7 @@ export type TaskSummary = {
 };
 
 export type TaskAttentionEvent = {
+  notification_client_id?: string;
   event_id: string;
   reason: "finished" | "needsPermission" | "needsAnswer" | "stopped" | "failed";
   occurred_at: string;

@@ -69,7 +69,7 @@ fn request_attention_matches(event: &TaskAttentionEvent, request_id: &str) -> bo
     event.event_id == request_attention_event_id(request_id)
 }
 
-fn request_attention_event_id(request_id: &str) -> String {
+pub(crate) fn request_attention_event_id(request_id: &str) -> String {
     static PROCESS_EPOCH: OnceLock<String> = OnceLock::new();
     let epoch = PROCESS_EPOCH.get_or_init(|| Uuid::new_v4().to_string());
     format!("request:{request_id}:{epoch}")

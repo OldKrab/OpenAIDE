@@ -8,7 +8,7 @@ use crate::snapshot::{ClientSnapshot, ProjectCollectionSnapshot, ProtocolVersion
 ///
 /// Bump `minor` when adding methods, fields, or events. Bump `major` and reset
 /// `minor` for any change an older client cannot ignore.
-pub const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 5, minor: 3 };
+pub const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 5, minor: 4 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +84,14 @@ pub struct UpdateShutdownAbortParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateShutdownAbortResult {}
+
+/// A person interacted with this client. Its notification surface can be a separate
+/// process or connection. The opaque id carries no input, Task id, or client clock.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientUserActivityParams {
+    pub notification_client_id: String,
+}
 
 /// Client notification (no reply): every secure-storage key id the client holds now, replacing
 /// the previous set. `secret/read` goes only to a connected client that declared the key

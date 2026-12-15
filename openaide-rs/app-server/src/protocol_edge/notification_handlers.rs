@@ -1,8 +1,10 @@
 //! Client-to-server notifications (ADR-0086, "Two primitives"). A notification is never
 //! answered; whatever its handler publishes joins the outbound sequences like any other change.
 
-use openaide_app_server_protocol::client::ClientSecretKeysChangedParams;
-use openaide_app_server_protocol::methods::CLIENT_SECRET_KEYS_CHANGED;
+use openaide_app_server_protocol::client::{
+    ClientSecretKeysChangedParams, ClientUserActivityParams,
+};
+use openaide_app_server_protocol::methods::{CLIENT_SECRET_KEYS_CHANGED, CLIENT_USER_ACTIVITY};
 use serde_json::{json, Value};
 
 use crate::client_lifecycle::{AppServerTime, ClientContext, ConnectionId};
@@ -16,8 +18,49 @@ type ClientNotificationHandler =
     fn(&mut RpcGateway, &ClientContext, Value, AppServerTime) -> GatewayOutcome;
 
 /// Register a client notification by adding `(METHOD, handler)` here.
-const CLIENT_NOTIFICATION_HANDLERS: &[(&str, ClientNotificationHandler)] =
-    &[(CLIENT_SECRET_KEYS_CHANGED, handle_secret_keys_changed)];
+const CLIENT_NOTIFICATION_HANDLERS: &[(&str, ClientNotificationHandler)] = &[
+    (CLIENT_SECRET_KEYS_CHANGED, handle_secret_keys_changed),
+    (CLIENT_USER_ACTIVITY, handle_user_activity),
+];
+
+/// One activity report per interactive client, independent of the shell or transport.
+fn handle_user_activity(
+    gateway: &mut RpcGateway,
+    context: &ClientContext,
+    params: Value,
+    now: AppServerTime,
+) -> GatewayOutcome {
+    if !context.role.is_interactive() {
+        log_rejected(
+            &context.connection_id,
+            CLIENT_USER_ACTIVITY,
+            "non_interactive",
+        );
+        return GatewayOutcome::Noop;
+    }
+    let Some(id) = serde_json::from_value::<ClientUserActivityParams>(params)
+        .ok()
+        .map(|params| params.notification_client_id)
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+    else {
+        log_rejected(
+            &context.connection_id,
+            CLIENT_USER_ACTIVITY,
+            "invalid_params",
+        );
+        return GatewayOutcome::Noop;
+    };
+    if gateway
+        .dispatcher
+        .user_activity(&context.client_instance_id, id, now)
+    {
+        logging::info(
+            "notification_client_changed",
+            json!({"connection_id": context.connection_id.as_str()}),
+        );
+    }
+    GatewayOutcome::Noop
+}
 
 /// Replaces the secure-storage keys the client holds; `secret/read` is routed by them.
 fn handle_secret_keys_changed(

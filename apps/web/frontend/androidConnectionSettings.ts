@@ -10,6 +10,8 @@ import { androidSystemAppearance } from "./androidSystemAppearance";
  * it sends to every page so the switcher works anywhere (ADR-0070).
  */
 export type AndroidConnectionSettings = ConnectionSettings & {
+  /** The background service presents notifications for this WebView. */
+  notificationClientId(): string | undefined;
   appUpdates: DesktopUpdateCapability;
   computers: ComputersCapability;
 };
@@ -28,6 +30,7 @@ const SWITCH_TIMEOUT_MS = 180_000;
 export function androidConnectionSettings(host: Window): AndroidConnectionSettings | undefined {
   if (!/(?:^| )OpenAIDE-Android\/1(?: |$)/.test(host.navigator.userAgent)) return undefined;
   let port: MessagePort | undefined;
+  let notificationClientId: string | undefined;
   const appearance = androidSystemAppearance(host, color => {
     try { port?.postMessage(JSON.stringify({ type: "appearance", color })); }
     catch { }
@@ -50,7 +53,9 @@ export function androidConnectionSettings(host: Window): AndroidConnectionSettin
     port.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === "result") {
+        if (message.type === "notificationClient" && typeof message.id === "string") {
+          notificationClientId = message.id;
+        } else if (message.type === "result") {
           // A switch the phone refused carries the sentence for the user.
           const refused = typeof message.error === "string" && message.error ? new Error(message.error) : unavailable();
           pending.get(message.id)?.finish(message.accepted ? undefined : refused, message.outcome);
@@ -104,6 +109,7 @@ export function androidConnectionSettings(host: Window): AndroidConnectionSettin
   const updates = androidAppUpdates(execute);
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
   return {
+    notificationClientId: () => notificationClientId,
     snapshot: () => state,
     subscribe,
     execute,

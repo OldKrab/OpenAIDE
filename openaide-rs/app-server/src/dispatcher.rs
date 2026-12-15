@@ -18,7 +18,7 @@ use openaide_app_server_protocol::ids::{ClientInstanceId, TaskId};
 use openaide_app_server_protocol::snapshot::PendingRequestSnapshot;
 use openaide_app_server_protocol::state::SubscriptionScope;
 
-use crate::client_lifecycle::ConnectionId;
+use crate::client_lifecycle::{AppServerTime, ConnectionId};
 use crate::navigation::Navigation;
 use crate::protocol_edge::outbox::{OutboundMessage, Outbox};
 use crate::protocol_edge::DeliverySignal;
@@ -52,12 +52,29 @@ struct State {
     /// The connection each client reads. A client in its reconnect grace keeps its route, so it
     /// finds on return what it missed.
     routes: HashMap<ClientInstanceId, ConnectionId>,
+    active: Option<ActiveClient>,
     subscriptions: StateStream,
     holds: Holds,
     /// The pending Permission and Question requests each Task's subscribers were last sent. A
     /// Task with none has no entry.
-    requests: HashMap<TaskId, Vec<PendingRequestSnapshot>>,
+    requests: HashMap<TaskId, PendingTaskRequests>,
     navigation: Navigation,
+}
+
+#[derive(Default)]
+struct PendingTaskRequests {
+    snapshots: Vec<PendingRequestSnapshot>,
+    /// A superseded question or permission may become current again. Keep its
+    /// original recipient (including no recipient) only while it is pending.
+    destinations: HashMap<String, Option<String>>,
+}
+
+/// A short-lived destination on this Computer. The shell's notification id also
+/// identifies its native watcher, which can have a different protocol session.
+struct ActiveClient {
+    client: ClientInstanceId,
+    notification_client_id: String,
+    expires_at: AppServerTime,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -105,9 +122,54 @@ impl Dispatcher {
         state.holds.open_client(client)
     }
 
+    /// Serialize human activity with other clients' reports. A heartbeat never claims alerts.
+    pub(crate) fn user_activity(
+        &self,
+        client: &ClientInstanceId,
+        id: String,
+        now: AppServerTime,
+    ) -> bool {
+        const IDLE_MS: u64 = 120_000;
+        let mut state = self.state();
+        let changed = !state
+            .active
+            .as_ref()
+            .is_some_and(|active| active.notification_client_id == id && now < active.expires_at);
+        state.active = Some(ActiveClient {
+            client: client.clone(),
+            notification_client_id: id,
+            expires_at: AppServerTime(now.0.saturating_add(IDLE_MS)),
+        });
+        changed
+    }
+
+    /// The destination travels with the event, even if a delayed watcher reconnects
+    /// after the user has moved to another client.
+    pub(crate) fn notification_client(
+        &self,
+        task_id: &TaskId,
+        event_id: &str,
+        now: AppServerTime,
+    ) -> Option<String> {
+        let state = self.state();
+        if let Some(pending) = state.requests.get(task_id) {
+            if let Some(original) = pending.destinations.get(event_id) {
+                return original.clone();
+            }
+        }
+        state.active_client(now)
+    }
+
     /// Forgets a client that left for good, with what was still to be sent to it.
     pub(crate) fn detach(&self, client: &ClientInstanceId, reason: &'static str) {
         let mut state = self.state();
+        if state
+            .active
+            .as_ref()
+            .is_some_and(|active| &active.client == client)
+        {
+            state.active = None;
+        }
         if let Some(connection_id) = state.routes.remove(client) {
             self.outbox.discard(&connection_id, reason);
         }
@@ -161,6 +223,13 @@ impl Dispatcher {
 }
 
 impl State {
+    fn active_client(&self, now: AppServerTime) -> Option<String> {
+        self.active
+            .as_ref()
+            .filter(|active| now < active.expires_at)
+            .map(|active| active.notification_client_id.clone())
+    }
+
     /// Puts an event in the outbox of every client the address names, or aside for the ones that
     /// are still opening what it is about. Returns whether anything became deliverable.
     fn publish(
