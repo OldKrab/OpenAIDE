@@ -396,6 +396,34 @@ fn poll(
 }
 
 #[test]
+fn a_replaced_session_cannot_take_the_replies_of_its_replacement() {
+    // A page that recovers opens a new session on the same connection while a poll of the old
+    // session may still be held. Whoever transfers the connection's queue first receives it,
+    // so the old session must be gone, or the new session's reply is lost with it.
+    let sessions = ReliableSessionRegistry::new("server-1");
+    let replaced = open_session(&sessions);
+    let current = open_session(&sessions);
+    let exchange = noop();
+    let queued = exchange.dispatcher.reply(
+        GatewayOutcome::Respond {
+            connection_id: ConnectionId::new("local-http:client-1"),
+            id: "request-1".to_string(),
+            response: GatewayResponse::Result(json!({"result": {}})),
+            opening: None,
+            server_requests: Vec::new(),
+        },
+        ReplyRoute::Request(json!("request-1")),
+    );
+    assert!(queued);
+
+    assert_eq!(poll(&sessions, &replaced, &exchange).status, 410);
+    let delivered = poll(&sessions, &current, &exchange);
+    assert_eq!(delivered.status, 200);
+    let batch: Value = serde_json::from_str(&delivered.body).unwrap();
+    assert_eq!(batch["frames"][0]["message"]["id"], "request-1");
+}
+
+#[test]
 fn reliable_upload_returns_no_rpc_messages_and_poll_delivers_the_response() {
     let sessions = ReliableSessionRegistry::new("server-1");
     let session_id = open_session(&sessions);

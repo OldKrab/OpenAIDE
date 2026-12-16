@@ -127,6 +127,24 @@ fn a_newer_link_supersedes_the_previous_one_on_the_same_session() {
 }
 
 #[test]
+fn a_new_session_ends_the_sessions_its_connection_replaced() {
+    let sessions = ReliableSessionRegistry::new("server-1");
+    let connection_id = ConnectionId::new("local-http:client-1");
+    let other = sessions.open(ConnectionId::new("local-http:client-2"));
+    let replaced = sessions.attach_link(connection_id.clone(), None).unwrap();
+
+    let current = sessions.attach_link(connection_id.clone(), None).unwrap();
+
+    assert!(!sessions.link_is_current(&replaced));
+    assert_eq!(sessions.connection_id(&replaced.session_id), None);
+    assert_eq!(
+        sessions.connection_id(&current.session_id),
+        Some(connection_id)
+    );
+    assert!(sessions.connection_id(&other.session_id).is_some());
+}
+
+#[test]
 fn a_link_cannot_resume_a_missing_or_foreign_session() {
     let sessions = ReliableSessionRegistry::new("server-1");
     let owner = ConnectionId::new("local-http:client-1");

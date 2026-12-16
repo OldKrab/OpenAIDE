@@ -141,13 +141,19 @@ impl ReliableSessionRegistry {
             .is_some_and(|session| session.link_epoch == link.epoch)
     }
 
+    /// Opens the connection's only session. A connection opens a new session only after it has
+    /// given up the previous one, and every link of a connection moves the connection's one
+    /// outbound queue onto its own session. A replaced session that stayed registered would let a
+    /// poll or socket still held for it take replies meant for the new one, so it ends here.
     pub fn open(&self, connection_id: ConnectionId) -> OpenedSession {
         let session_id = Uuid::new_v4().to_string();
         let connection_id_value = connection_id.as_str().to_string();
-        self.sessions
-            .lock()
-            .expect("session registry poisoned")
-            .insert(
+        let replaced_count = {
+            let mut sessions = self.sessions.lock().expect("session registry poisoned");
+            let before = sessions.len();
+            sessions.retain(|_, session| session.connection_id != connection_id);
+            let replaced_count = before - sessions.len();
+            sessions.insert(
                 session_id.clone(),
                 ReliableSession {
                     connection_id,
@@ -157,11 +163,18 @@ impl ReliableSessionRegistry {
                     link_epoch: 0,
                 },
             );
+            replaced_count
+        };
+        if replaced_count > 0 {
+            // A link held for a replaced session is parked on the signal; let it observe the end.
+            self.deliveries.notify();
+        }
         logging::info(
             "reliable_session_opened",
             serde_json::json!({
                 "session_id": session_id.clone(),
                 "connection_id": connection_id_value,
+                "replaced_session_count": replaced_count,
             }),
         );
         OpenedSession {
