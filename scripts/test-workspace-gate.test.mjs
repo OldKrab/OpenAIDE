@@ -80,7 +80,10 @@ test("the local CI command runs every required validation class", () => {
 test("workflows pin every external action and declared release toolchain", () => {
   const workflowDirectory = path.join(repoRoot, ".github", "workflows");
   for (const workflowName of [
+    "../actions/release-rust/action.yml",
+    "android.yml",
     "build-app-server-target.yml",
+    "build-relay.yml",
     "build-vsix.yml",
     "ci.yml",
     "package-desktop-target.yml",
@@ -88,6 +91,7 @@ test("workflows pin every external action and declared release toolchain", () =>
     "reconcile-release.yml",
     "release.yml",
     "version-bump.yml",
+    "warm-release-caches.yml",
   ]) {
     const workflow = readFileSync(path.join(workflowDirectory, workflowName), "utf8");
     for (const match of workflow.matchAll(/^\s*-?\s*uses:\s+([^\s#]+)/gm)) {

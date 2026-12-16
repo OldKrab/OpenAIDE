@@ -100,6 +100,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - name: Validate selection and resolve artifact version
         id: build
         shell: bash
