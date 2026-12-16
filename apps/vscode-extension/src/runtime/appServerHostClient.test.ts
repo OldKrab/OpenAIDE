@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  APP_SERVER_PROTOCOL_VERSION,
   AppServerProtocolError,
   ATTACHMENT_CREATE_LOCAL_FILE_REFERENCES,
   CLIENT_CAPABILITIES_CHANGED,
@@ -501,7 +502,7 @@ function fetchResponse(body: unknown, status = 200) {
 function initializeResult() {
   return {
     snapshot: {
-      server: { serverId: "server-1", protocolVersion: { major: 1, minor: 0 } },
+      server: { serverId: "server-1", protocolVersion: APP_SERVER_PROTOCOL_VERSION },
       stateRoot: { stateRootId: "root-1" },
       client: {
         clientInstanceId: "vscode-host-host-client-1",
