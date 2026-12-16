@@ -65,10 +65,23 @@ impl AcpRuntimeKernel {
         request: AgentProbeRequest,
         wakes_agent: bool,
     ) -> Result<AgentProbeResult, RuntimeError> {
-        self.with_agent_process_operation(&request.agent_id, || {
+        self.probe_within(request, PROBE_TIMEOUT, wakes_agent)
+    }
+
+    /// Only reaching the process is serialized with other process operations. A process that
+    /// is still starting may take its startup grace to answer, and that wait must not hold up
+    /// disabling, signing in to, or logging out of this Agent.
+    fn probe_within(
+        &self,
+        request: AgentProbeRequest,
+        timeout: Duration,
+        wakes_agent: bool,
+    ) -> Result<AgentProbeResult, RuntimeError> {
+        let pending = self.with_agent_process_operation(&request.agent_id, || {
             self.active_sessions
-                .probe(&request.agent_id, PROBE_TIMEOUT, wakes_agent)
-        })
+                .begin_probe(&request.agent_id, wakes_agent)
+        })?;
+        self.active_sessions.wait_probe(pending, timeout)
     }
 
     pub(super) fn authenticate(
@@ -286,9 +299,7 @@ impl AcpRuntimeKernel {
         request: AgentProbeRequest,
         timeout: Duration,
     ) -> Result<AgentProbeResult, RuntimeError> {
-        self.with_agent_process_operation(&request.agent_id, || {
-            self.active_sessions.probe(&request.agent_id, timeout, true)
-        })
+        self.probe_within(request, timeout, true)
     }
 
     #[cfg(test)]

@@ -522,39 +522,38 @@ fn probe_timeout_stops_a_process_that_never_initializes() {
 }
 
 #[test]
-fn probe_timeout_keeps_a_process_still_starting_for_a_later_retry() {
+fn a_probe_of_a_process_still_starting_answers_once_it_initializes() {
     let temp = tempfile::tempdir().unwrap();
-    // The default startup grace applies: the held `initialize` stands for an `npx`
-    // launch that is still installing its package.
+    // The default startup grace applies: the held `initialize` stands for a cold first launch
+    // of a freshly installed runtime that outlasts the probe deadline.
     let runtime = std::sync::Arc::new(
         fixture_with_host(&temp, "held_initialize", HostBridge::disabled())
             .with_process_idle_timeouts(NEVER, NEVER),
     );
-    let cwd = temp.path().to_path_buf();
-    let listing_runtime = runtime.clone();
-    let listing = thread::spawn(move || list(&listing_runtime, &cwd));
-    let pid = wait_until_held(&temp);
-    let error = runtime
-        .probe_with_timeout(
+    let probing = runtime.clone();
+    let probe = thread::spawn(move || {
+        probing.probe_with_timeout(
             AgentProbeRequest {
                 agent_id: "codex".into(),
             },
             EXPIRES,
         )
-        .unwrap_err();
+    });
+    let pid = wait_until_held(&temp);
+    // Absence window: the probe deadline passes while the gate holds `initialize`.
+    crate::test_sync::outlast(EXPIRES);
     assert!(
-        error.to_string().contains("ACP Agent probe timed out"),
-        "{error}"
+        !probe.is_finished(),
+        "a probe of a starting process waits for its initialize"
     );
     assert!(
         process_exists(&pid),
-        "a starting process survives the timeout"
+        "a starting process survives the probe deadline"
     );
 
     release(&temp);
-    let listed = listing.join().unwrap().unwrap();
-    assert_eq!(listed.sessions[0].session_id, pid);
-    // The retry reaches the same process once it has initialized.
+    assert_eq!(probe.join().unwrap().unwrap().agent_id, "codex");
+    // Later work reaches the same process.
     assert_eq!(list_pid(&runtime, temp.path()), pid);
 }
 

@@ -148,13 +148,20 @@ impl AcpActiveSessionManager {
         self.processes.allows_passive_session_discovery(agent_id)
     }
 
-    pub(super) fn probe(
+    pub(super) fn begin_probe(
         &self,
         agent_id: &str,
-        timeout: Duration,
         wakes_agent: bool,
+    ) -> Result<crate::agent::acp_agent_process_pool::PendingProbe, RuntimeError> {
+        self.processes.begin_probe(agent_id, wakes_agent)
+    }
+
+    pub(super) fn wait_probe(
+        &self,
+        pending: crate::agent::acp_agent_process_pool::PendingProbe,
+        timeout: Duration,
     ) -> Result<AgentProbeResult, RuntimeError> {
-        self.processes.probe(agent_id, timeout, wakes_agent)
+        self.processes.wait_probe(pending, timeout)
     }
 
     pub(super) fn authenticate(

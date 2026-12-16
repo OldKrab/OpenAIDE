@@ -62,8 +62,13 @@ on:
         default: false
         required: false
       android:
-        # Releases build Android through their own signed, release-mode call.
+        # Releases use android_release instead.
         description: Also build the Android APK and Termux runtime
+        type: boolean
+        default: false
+        required: false
+      android_release:
+        description: Build the signed release APK and Termux runtime
         type: boolean
         default: false
         required: false
@@ -190,6 +195,17 @@ jobs:
       target: darwin-arm64
       version: ${{ needs.prepare.outputs.version }}
       enable_windows_updates: false
+
+  android-release:
+    if: inputs.android_release
+    # The release APK pins the Linux App Server built above, so it waits for that build alone.
+    # Waiting for every platform's packages and smoke tests would put the Android builds
+    # after the slowest Windows chain instead of beside it.
+    needs: [prepare, server-linux-x64-musl]
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+    with:
+      release: true
 
   android:
     if: inputs.android

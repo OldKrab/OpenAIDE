@@ -114,3 +114,23 @@ fn rotating_log_rejects_a_record_larger_than_the_file_limit() {
     );
     assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
 }
+
+#[test]
+fn a_log_record_and_its_newline_go_out_in_one_write() {
+    // Other processes append to the same file; a record must never be split around their writes.
+    struct Writes(Vec<Vec<u8>>);
+    impl std::io::Write for Writes {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writes = Writes(Vec::new());
+
+    super::rotating_file::write_record(&mut writes, r#"{"event":"a"}"#).unwrap();
+
+    assert_eq!(writes.0, vec![b"{\"event\":\"a\"}\n".to_vec()]);
+}

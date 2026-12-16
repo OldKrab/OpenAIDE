@@ -1,6 +1,6 @@
+import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
 import { encodedPng } from "./fixtures/png.mjs";
 import { startFullStackHarness } from "./full-stack-harness.mjs";
 
@@ -20,7 +20,12 @@ test.afterAll(async ({}, testInfo) => {
 });
 
 test.afterEach(async ({}, testInfo) => {
-  if (testInfo.status !== testInfo.expectedStatus && harness?.logs.length) {
+  if (testInfo.status !== testInfo.expectedStatus && harness) {
+    // The App Server log explains server-side decisions, such as why a subscription got a full
+    // baseline; the full-stack log holds only the web server's output.
+    const diagnostics = await readFile(path.join(harness.stateRoot, "diagnostics/logs/openaide-app-server.jsonl"))
+      .catch(() => Buffer.from("App Server log unavailable"));
+    await testInfo.attach("app-server.jsonl", { body: diagnostics, contentType: "text/plain" });
     await testInfo.attach("full-stack.log", {
       body: Buffer.from(harness.logs.join("\n")),
       contentType: "text/plain",
@@ -85,12 +90,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   test(`restores latest after switching Tasks at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openPreparedNewTask(page);
-    for (let index = 0; index < 16; index += 1) {
-      const text = index === 12 ? "smoke:navigation-long-message" : `Scroll restoration message ${index}`;
+    // App Server compacts a Chat at a turn end once 128 frames follow the last compaction, and a
+    // copy older than a compaction resumes with the whole Chat (ADR-0086). These turns and the one
+    // sent while the Task is away stay far below that, so the returning page can resume its copy.
+    for (let index = 0; index < 8; index += 1) {
+      const text = index === 4 ? "smoke:navigation-long-message" : `Scroll restoration message ${index}`;
       await send(page, text);
       await waitForReply(page, text);
     }
     const taskPath = new URL(page.url()).pathname;
+    const taskId = taskPath.split("/").at(-1);
     const list = page.locator(".message-list");
     const distanceFromEnd = () => list.evaluate((element) => (
       element.scrollHeight - element.clientHeight - element.scrollTop
@@ -122,6 +131,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     } finally {
       await otherClient.close();
     }
+    // App Server logs a subscription before answering it, so every earlier one is already here.
+    const earlierSubscriptions = (await taskSubscriptionResolutions(taskId)).length;
     await page.evaluate((path) => {
       history.pushState(null, "", path);
       dispatchEvent(new PopStateEvent("popstate"));
@@ -129,7 +140,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
     await expect(page.getByText("Message received while the Task was away").first()).toBeVisible();
     // The returning client resumes its retained copy instead of a complete baseline.
-    await expect.poll(() => taskSubscriptionOutcomes(taskPath.split("/").at(-1))).toContain("deltas");
+    await expect.poll(async () => (await taskSubscriptionResolutions(taskId)).slice(earlierSubscriptions))
+      .toEqual([{ outcome: "deltas", fullReason: null }]);
     await expect.poll(distanceFromEnd).toBeLessThanOrEqual(2);
     const settledDistances = await list.evaluate(async (element) => {
       const distances = [];
@@ -2214,9 +2226,9 @@ async function reportClientLivenessExpiredOnNextHeartbeat(page) {
   }
 }
 
-async function taskSubscriptionOutcomes(taskId) {
-  const log = await readFile(path.join(harness.stateRoot, "diagnostics/logs/openaide-app-server.jsonl"), "utf8");
-  return log.trim().split("\n").map((line) => JSON.parse(line))
+/** How App Server answered each subscription to the Task, oldest first. */
+async function taskSubscriptionResolutions(taskId) {
+  return (await harness.appServerLog())
     .filter((line) => line.event === "task_subscription_resolved" && line.fields.task_id === taskId)
-    .map((line) => line.fields.outcome);
+    .map((line) => ({ outcome: line.fields.outcome, fullReason: line.fields.full_reason ?? null }));
 }

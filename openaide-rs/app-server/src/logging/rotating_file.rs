@@ -64,9 +64,7 @@ impl RotatingLogFile {
             .file
             .as_mut()
             .ok_or_else(|| io::Error::other("rotating log file is closed"))?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")?;
-        file.flush()?;
+        write_record(file, line)?;
         self.bytes = self.bytes.saturating_add(line_bytes);
         Ok(())
     }
@@ -83,6 +81,18 @@ impl RotatingLogFile {
         self.bytes = 0;
         Ok(())
     }
+}
+
+/// Writes one record and its newline in a single `write`. The App Server, its `gateway` child,
+/// and an overlapping replacement during handoff append to one file. In append mode one `write`
+/// lands whole at the end, while a separate newline write lets another process's record land
+/// between a record and its newline.
+pub(super) fn write_record(out: &mut impl Write, line: &str) -> io::Result<()> {
+    let mut record = Vec::with_capacity(line.len() + 1);
+    record.extend_from_slice(line.as_bytes());
+    record.push(b'\n');
+    out.write_all(&record)?;
+    out.flush()
 }
 
 fn open_append(path: &Path) -> io::Result<File> {
