@@ -63,6 +63,11 @@ impl ManagedAcpInstaller for RecordingInstaller {
             .expect("installer destinations poisoned")
             .push(destination.to_path_buf());
         match runtime {
+            ManagedAcpRuntime::OpenCode => {
+                let binary = super::runtime::opencode_binary(destination);
+                fs::create_dir_all(binary.parent().unwrap()).unwrap();
+                fs::write(binary, "fixture").unwrap();
+            }
             ManagedAcpRuntime::Codex => write_codex_dependencies(destination),
             ManagedAcpRuntime::Claude => {
                 super::embedded_tests::write_claude_dependencies(destination)

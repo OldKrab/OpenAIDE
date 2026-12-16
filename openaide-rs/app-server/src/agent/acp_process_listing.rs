@@ -44,13 +44,7 @@ impl AcpAgentProcessPool {
                 // launched counts as running.
                 let (process, _operation) = match self.running_process(&agent_id) {
                     Err(RuntimeError::AgentStopped(_)) if request.wakes_agent => {
-                        // The built-in fallback invokes npx -y. Only deliberate session
-                        // work or setup may download OpenCode, never history discovery.
-                        if self
-                            .registry
-                            .require_acp_config(&agent_id)?
-                            .would_download_opencode()
-                        {
+                        if !self.allows_passive_session_discovery(&agent_id) {
                             return Err(RuntimeError::AgentStopped(agent_id.clone()));
                         }
                         self.launch_process(&agent_id, None)?

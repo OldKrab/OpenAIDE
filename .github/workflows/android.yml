@@ -34,6 +34,7 @@ permissions:
   contents: read
 
 env:
+  OPENAIDE_AGENT_PUBLIC_KEY: ${{ vars.OPENAIDE_AGENT_PUBLIC_KEY }}
   # The Android App Server archive, named like the other App Server artifacts. Release adds
   # the version to the tarball; the app built from the same commit looks up that name.
   RUNTIME_ARTIFACT: app-server-android-arm64
@@ -192,12 +193,12 @@ jobs:
       - name: Check and build APKs
         if: github.event_name != 'pull_request'
         run: |
-          gradle -p apps/android --no-daemon $BUNDLED_RUNTIME $SSH_APP_SERVER testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          gradle -p apps/android --no-daemon "$BUNDLED_RUNTIME" "$SSH_APP_SERVER" testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
           cp apps/android/app/build/outputs/apk/debug/app-debug.apk apps/android/build/openaide-android-debug.apk
       - name: Build user APK
         if: steps.key.outputs.staged == 'true'
         run: |
-          gradle -p apps/android --no-daemon $BUNDLED_RUNTIME $SSH_APP_SERVER assembleRelease
+          gradle -p apps/android --no-daemon "$BUNDLED_RUNTIME" "$SSH_APP_SERVER" assembleRelease
           cp apps/android/app/build/outputs/apk/release/app-release.apk apps/android/build/openaide-android.apk
       - name: Remove the signing key
         if: always() && steps.key.outputs.staged == 'true'

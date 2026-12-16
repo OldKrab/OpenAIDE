@@ -62,6 +62,7 @@ fn collection_from_registry_summaries_with_statuses(
                 let status = statuses.snapshot(&agent.id);
                 let account_limits = statuses.account_limits(&agent.id);
                 AgentSummary {
+                    integration_update: statuses.integration(&agent.id),
                     agent_id: AgentId::from(agent.id),
                     label: agent.label,
                     icon: agent.icon,

@@ -27,6 +27,7 @@ export function agentSettingsRecordFromProtocol(agent: AgentSettingsDetail): Age
     status: agentSettingsStatusFromProtocol(agent.status),
     setup_reason: agent.setupReason ?? undefined,
     launch_label: agent.launchLabel,
+    integrationUpdate: agent.integrationUpdate ?? undefined,
     command_line: agent.commandLine ?? undefined,
     env: agent.env?.map((row) => row.secret
       ? { name: row.name, secret: true }

@@ -6,16 +6,6 @@ use crate::task::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{
-    AgentAuthenticateParams, AgentAuthenticateResult, AgentCancelAuthenticateParams,
-    AgentCancelAuthenticateResult, AgentCreateCustomParams, AgentCreateCustomResult,
-    AgentDeleteCustomParams, AgentDeleteCustomResult, AgentListSessionsParams,
-    AgentListSessionsResult, AgentLogoutParams, AgentLogoutResult, AgentProbeParams,
-    AgentProbeResult, AgentRefreshAccountLimitsParams, AgentRefreshAccountLimitsResult,
-    AgentReplaceCustomParams, AgentReplaceCustomResult, AgentSetEnabledParams,
-    AgentSetEnabledResult, AgentSettingsDetailsParams, AgentSettingsDetailsResult,
-    AgentUpdateCustomMetadataParams, AgentUpdateCustomMetadataResult,
-};
 use crate::attachment::{
     AttachmentConfirmEmbeddedParams, AttachmentConfirmEmbeddedResult,
     AttachmentCreateEmbeddedCandidateParams, AttachmentCreateEmbeddedCandidateResult,
@@ -139,12 +129,14 @@ macro_rules! protocol_method {
 }
 
 // Declared after the macro so the modules can use it.
+mod agents;
 mod devices;
 mod diagnostics;
 mod navigation;
 mod task_attention;
 mod terminals;
 
+pub use agents::*;
 pub use devices::*;
 pub use diagnostics::*;
 pub use navigation::*;
@@ -222,73 +214,6 @@ protocol_method!(
     STATE_UNSUBSCRIBE,
     StateUnsubscribeParams,
     StateUnsubscribeResult
-);
-protocol_method!(AgentProbe, AGENT_PROBE, AgentProbeParams, AgentProbeResult);
-protocol_method!(
-    AgentAuthenticate,
-    AGENT_AUTHENTICATE,
-    AgentAuthenticateParams,
-    AgentAuthenticateResult
-);
-protocol_method!(
-    AgentCancelAuthenticate,
-    AGENT_CANCEL_AUTHENTICATE,
-    AgentCancelAuthenticateParams,
-    AgentCancelAuthenticateResult
-);
-protocol_method!(
-    AgentLogout,
-    AGENT_LOGOUT,
-    AgentLogoutParams,
-    AgentLogoutResult
-);
-protocol_method!(
-    AgentRefreshAccountLimits,
-    AGENT_REFRESH_ACCOUNT_LIMITS,
-    AgentRefreshAccountLimitsParams,
-    AgentRefreshAccountLimitsResult
-);
-protocol_method!(
-    AgentListSessions,
-    AGENT_LIST_SESSIONS,
-    AgentListSessionsParams,
-    AgentListSessionsResult
-);
-protocol_method!(
-    AgentCreateCustom,
-    AGENT_CREATE_CUSTOM,
-    AgentCreateCustomParams,
-    AgentCreateCustomResult
-);
-protocol_method!(
-    AgentUpdateCustomMetadata,
-    AGENT_UPDATE_CUSTOM_METADATA,
-    AgentUpdateCustomMetadataParams,
-    AgentUpdateCustomMetadataResult
-);
-protocol_method!(
-    AgentReplaceCustom,
-    AGENT_REPLACE_CUSTOM,
-    AgentReplaceCustomParams,
-    AgentReplaceCustomResult
-);
-protocol_method!(
-    AgentDeleteCustom,
-    AGENT_DELETE_CUSTOM,
-    AgentDeleteCustomParams,
-    AgentDeleteCustomResult
-);
-protocol_method!(
-    AgentSetEnabled,
-    AGENT_SET_ENABLED,
-    AgentSetEnabledParams,
-    AgentSetEnabledResult
-);
-protocol_method!(
-    SettingsGetAgentDetails,
-    SETTINGS_GET_AGENT_DETAILS,
-    AgentSettingsDetailsParams,
-    AgentSettingsDetailsResult
 );
 protocol_method!(
     SettingsGetMcpServers,

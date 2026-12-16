@@ -1,0 +1,153 @@
+name: Qualify and publish one Agent
+on:
+  workflow_call:
+    inputs:
+      agent:
+        type: string
+        required: true
+      minimum:
+        type: string
+        required: true
+    secrets:
+      signingKey:
+        required: true
+      distributionToken:
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: agent-release-${{ inputs.agent }}
+  cancel-in-progress: false
+env:
+  AGENT: ${{ inputs.agent }}
+  MINIMUM: ${{ inputs.minimum }}
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      digest: ${{ steps.build.outputs.digest }}
+      manifest: ${{ steps.build.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts
+      - name: Compare vendor and adapter with the published catalog
+        id: plan
+        run: node scripts/agent-integration.mjs plan "$AGENT" "$MINIMUM"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        if: steps.plan.outputs.release
+        with:
+          toolchain: 1.97.1
+      - name: Build the candidate and record its digests
+        if: steps.plan.outputs.release
+        id: build
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE: ${{ steps.plan.outputs.release }}
+        run: |
+          npm run adapters:check
+          npm run build:adapters
+          node scripts/agent-integration.mjs build "$AGENT" candidate "$VERSION" "$MINIMUM" "$RELEASE"
+          echo "digest=$(sha256sum candidate/integration.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "manifest=$(sha256sum candidate/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Exercise the pinned fork with the candidate dependency
+        if: steps.plan.outputs.release
+        run: |
+          node scripts/agent-integration.mjs fixture "$AGENT" candidate
+          node scripts/agent-integration.mjs test-fork "$AGENT" candidate
+      - name: Exercise the actual managed installer on both App Server releases
+        if: steps.plan.outputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA256: ${{ steps.build.outputs.digest }}
+          TESTED_MANIFEST: ${{ steps.build.outputs.manifest }}
+        run: |
+          latest="$(gh release view --json tagName --jq .tagName)"
+          unset GH_TOKEN
+          for version in $(printf '%s\n' "v$MINIMUM" "$latest" | sort -u); do
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|alpha|rc)\.[0-9]+)?$ ]]
+            echo "$TESTED_MANIFEST  candidate/manifest.json" | sha256sum --check
+            echo "$TESTED_SHA256  candidate/integration.json" | sha256sum --check
+            host="$RUNNER_TEMP/host-$version"
+            git worktree add --detach "$host" "refs/tags/$version"
+            (
+              cd "$host"
+              git submodule update --init
+              npm run build:adapters
+              node scripts/set-release-artifact-version.mjs "${version#v}"
+              export CARGO_PROFILE_TEST_DEBUG=0
+              cargo test --locked -p openaide-app-server --lib --no-run --message-format=json |
+                jq -r 'select(.executable != null and .profile.test) | .executable' > test-binary
+            )
+            node scripts/qualify-agent.mjs candidate "$(cat "$host/test-binary")"
+            git worktree remove --force --force "$host"
+          done
+          echo "$TESTED_SHA256  candidate/integration.json" | sha256sum --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.plan.outputs.release
+        with:
+          name: integration-${{ inputs.agent }}
+          path: |
+            candidate/integration.json
+            candidate/manifest.json
+          if-no-files-found: error
+
+  publish:
+    needs: qualify
+    if: needs.qualify.outputs.release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: integration-${{ inputs.agent }}
+          path: candidate
+      - name: Verify and sign the exact qualified bytes
+        env:
+          AGENT_SIGNING_KEY: ${{ secrets.signingKey }}
+          OPENAIDE_AGENT_PUBLIC_KEY: ${{ vars.OPENAIDE_AGENT_PUBLIC_KEY }}
+          TESTED_SHA256: ${{ needs.qualify.outputs.digest }}
+          TESTED_MANIFEST: ${{ needs.qualify.outputs.manifest }}
+        run: |
+          mkdir catalog
+          curl -fsSL "https://raw.githubusercontent.com/OldKrab/openaide-agents/main/$AGENT.json" > "catalog/$AGENT.json"
+          node scripts/agent-integration.mjs promote "$AGENT" candidate catalog
+      - name: Publish immutable payload before updating the catalog
+        env:
+          GH_TOKEN: ${{ secrets.distributionToken }}
+          RELEASE: ${{ needs.qualify.outputs.release }}
+          TESTED_SHA256: ${{ needs.qualify.outputs.digest }}
+        run: |
+          repo=OldKrab/openaide-agents
+          tag="$AGENT-v$RELEASE"
+          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$tag" candidate/integration.json --repo "$repo" --title "$tag" --notes "Tested OpenAIDE integration"
+          fi
+          gh api "repos/$repo/releases/tags/$tag" --jq .immutable | grep -qx true
+          gh release download "$tag" --repo "$repo" --pattern integration.json --dir verified
+          echo "$TESTED_SHA256  verified/integration.json" | sha256sum --check
+          resource="repos/$repo/contents/$AGENT.json"
+          gh api "$resource" > existing.json
+          jq -r .content existing.json | base64 -d > previous.json
+          jq -e --slurpfile old previous.json --argjson release "$RELEASE" \
+            '.[0:-1] == $old[0] and (.[-1].manifest | fromjson | .release) == $release' "catalog/$AGENT.json" > /dev/null
+          base64 -w0 "catalog/$AGENT.json" > content.b64
+          gh api --method PUT "$resource" -f message="Publish $tag" -f sha="$(jq -r .sha existing.json)" -F content=@content.b64 --silent
+          gh api "$resource" --jq .content | base64 -d > published.json
+          cmp "catalog/$AGENT.json" published.json

@@ -12,16 +12,16 @@ use ts_rs::{Config, Dummy, TS};
 use crate::agent::{
     AgentActiveWorkConfirmation, AgentAuthenticateParams, AgentAuthenticateResult,
     AgentAuthenticateStatus, AgentCancelAuthenticateParams, AgentCancelAuthenticateResult,
-    AgentCreateCustomParams, AgentCreateCustomResult, AgentDeleteCustomParams,
-    AgentDeleteCustomResult, AgentListSessionsParams, AgentListSessionsResult, AgentListedSession,
-    AgentLogoutParams, AgentLogoutResult, AgentProbeParams, AgentProbeResult,
-    AgentRefreshAccountLimitsParams, AgentRefreshAccountLimitsResult, AgentReplaceCustomCleanup,
-    AgentReplaceCustomConfirmation, AgentReplaceCustomHistoryPolicy, AgentReplaceCustomParams,
-    AgentReplaceCustomResult, AgentSetEnabledParams, AgentSetEnabledResult,
-    AgentSettingsAuthMethod, AgentSettingsAuthVariable, AgentSettingsDetail,
-    AgentSettingsDetailsParams, AgentSettingsDetailsResult, AgentSettingsEnvRow,
-    AgentSettingsSourceKind, AgentSettingsStatus, AgentSettingsTransport,
-    AgentUpdateCustomMetadataParams, AgentUpdateCustomMetadataResult,
+    AgentCheckForUpdatesParams, AgentCheckForUpdatesResult, AgentCreateCustomParams,
+    AgentCreateCustomResult, AgentDeleteCustomParams, AgentDeleteCustomResult,
+    AgentListSessionsParams, AgentListSessionsResult, AgentListedSession, AgentLogoutParams,
+    AgentLogoutResult, AgentProbeParams, AgentProbeResult, AgentRefreshAccountLimitsParams,
+    AgentRefreshAccountLimitsResult, AgentReplaceCustomCleanup, AgentReplaceCustomConfirmation,
+    AgentReplaceCustomHistoryPolicy, AgentReplaceCustomParams, AgentReplaceCustomResult,
+    AgentSetEnabledParams, AgentSetEnabledResult, AgentSettingsAuthMethod,
+    AgentSettingsAuthVariable, AgentSettingsDetail, AgentSettingsDetailsParams,
+    AgentSettingsDetailsResult, AgentSettingsEnvRow, AgentSettingsSourceKind, AgentSettingsStatus,
+    AgentSettingsTransport, AgentUpdateCustomMetadataParams, AgentUpdateCustomMetadataResult,
 };
 use crate::attachment::{
     AttachmentCandidateError, AttachmentCandidateErrorCode, AttachmentConfirmEmbeddedParams,
@@ -125,10 +125,10 @@ use crate::snapshot::{
     ActivityStatus, ActivityStepSnapshot, AgentAccountLimitStatus, AgentAccountLimitWindow,
     AgentAccountLimitWindowKind, AgentAccountLimits, AgentCapabilities, AgentCollectionSnapshot,
     AgentConfigOptionCurrentValue, AgentConfigOptionKind, AgentConfigOptionSnapshot,
-    AgentConfigOptionValueSnapshot, AgentPlanEntrySnapshot, AgentPlanPrioritySnapshot,
-    AgentPlanSnapshot, AgentPlanStatusSnapshot, AgentSetupReason, AgentSignInFlow,
-    AgentSignInPhase, AgentSlashCommandInputSnapshot, AgentSlashCommandSnapshot, AgentStatus,
-    AgentSummary, AttachmentKind, AttachmentSnapshot, BackgroundCommandOutcome,
+    AgentConfigOptionValueSnapshot, AgentIntegrationUpdate, AgentPlanEntrySnapshot,
+    AgentPlanPrioritySnapshot, AgentPlanSnapshot, AgentPlanStatusSnapshot, AgentSetupReason,
+    AgentSignInFlow, AgentSignInPhase, AgentSlashCommandInputSnapshot, AgentSlashCommandSnapshot,
+    AgentStatus, AgentSummary, AttachmentKind, AttachmentSnapshot, BackgroundCommandOutcome,
     BackgroundCommandSnapshot, ChatItem, ChatItemStatus, ChatItemTiming, ChatRole, ChatSnapshot,
     ClientSnapshot, ClientSnapshotScope, CompactionStatusSnapshot, ImageDimensions,
     LiveSessionDataState, MessagePart, NativeSessionReference, NativeSessionSummary,
@@ -324,7 +324,9 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<AgentCancelAuthenticateResult>(output, config);
     push_decl::<AgentLogoutParams>(output, config);
     push_decl::<AgentLogoutResult>(output, config);
+    push_decl::<AgentCheckForUpdatesParams>(output, config);
     push_decl::<AgentRefreshAccountLimitsParams>(output, config);
+    push_decl::<AgentCheckForUpdatesResult>(output, config);
     push_decl::<AgentRefreshAccountLimitsResult>(output, config);
     push_decl::<AgentListSessionsParams>(output, config);
     push_decl::<AgentListSessionsResult>(output, config);
@@ -703,6 +705,7 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<AgentSignInFlow>(output, config);
     push_decl::<AgentSignInPhase>(output, config);
     push_decl::<AgentCapabilities>(output, config);
+    push_decl::<AgentIntegrationUpdate>(output, config);
     push_decl::<AgentAccountLimits>(output, config);
     push_decl::<AgentAccountLimitWindow>(output, config);
     push_decl::<AgentAccountLimitWindowKind>(output, config);

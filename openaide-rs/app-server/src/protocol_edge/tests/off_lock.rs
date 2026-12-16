@@ -171,6 +171,7 @@ fn a_request_that_may_wait_leaves_the_protocol_lock() {
         ("nativeSession/fork", json!({ "source": target })),
         ("settings/resetTaskHistory", json!({})),
         ("agent/probe", json!({ "agentId": "codex" })),
+        ("agent/checkForUpdates", json!({ "agentId": "codex" })),
         ("agent/refreshAccountLimits", json!({ "agentId": "codex" })),
         (
             "agent/setEnabled",

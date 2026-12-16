@@ -172,16 +172,9 @@ fn windows_batch_launcher_is_invoked_through_cmd_exe() {
 }
 
 #[test]
-fn discovery_distinguishes_a_local_opencode_binary_from_its_package_fallback() {
-    let mut config = AcpAgentConfig {
-        agent_id: "opencode".into(),
-        command: "npx".into(),
-        args: vec!["-y".into(), "opencode-ai".into(), "acp".into()],
-        env: Vec::new(),
-        secret_env: Vec::new(),
-    };
-    assert!(config.would_download_opencode());
-    config.command = "opencode".into();
-    config.args = vec!["acp".into()];
-    assert!(!config.would_download_opencode());
+fn opencode_uses_the_managed_native_package() {
+    assert_eq!(
+        AcpAgentConfig::opencode().managed_runtime(),
+        Some(ManagedAcpRuntime::OpenCode)
+    );
 }

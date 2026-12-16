@@ -26,10 +26,18 @@ const CLAUDE_PACKAGE_LOCK: &str = include_str!(
     "../../../../../packages/app-shell-contracts/src/agentCatalog/claude-acp/package-lock.json"
 );
 
+const OPENCODE_PACKAGE_JSON: &str = include_str!(
+    "../../../../../packages/app-shell-contracts/src/agentCatalog/opencode/package.json"
+);
+const OPENCODE_PACKAGE_LOCK: &str = include_str!(
+    "../../../../../packages/app-shell-contracts/src/agentCatalog/opencode/package-lock.json"
+);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ManagedAcpRuntime {
     Codex,
     Claude,
+    OpenCode,
 }
 
 /// The installed package identity. `runtime_id` names the immutable cache directory.
@@ -40,7 +48,7 @@ pub(crate) struct ManagedPackage {
 }
 
 impl ManagedAcpRuntime {
-    pub(crate) const ALL: [Self; 2] = [Self::Codex, Self::Claude];
+    pub(crate) const ALL: [Self; 3] = [Self::Codex, Self::Claude, Self::OpenCode];
 
     pub(crate) fn for_agent(agent_id: &str) -> Option<Self> {
         Self::ALL
@@ -52,6 +60,7 @@ impl ManagedAcpRuntime {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude-code",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -60,15 +69,17 @@ impl ManagedAcpRuntime {
         match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude",
+            Self::OpenCode => "OpenCode",
         }
     }
 
     /// The adapter compiled into App Server; its `adapters/adapters.json` id.
     pub(super) fn embedded(self) -> &'static EmbeddedAdapter {
-        embedded::adapter(match self {
-            Self::Codex => "codex-acp",
-            Self::Claude => "claude-agent-acp",
-        })
+        match self {
+            Self::Codex => embedded::adapter("codex-acp"),
+            Self::Claude => embedded::adapter("claude-agent-acp"),
+            Self::OpenCode => unreachable!("OpenCode speaks ACP directly"),
+        }
     }
 
     /// The package the built-in declares; it identifies the locked graph before
@@ -76,6 +87,9 @@ impl ManagedAcpRuntime {
     /// npm release, so its fork commit rides as semver build metadata:
     /// `@openaide/claude-agent-acp@1.11.0+30726077a8be`.
     pub(crate) fn declared_spec(self) -> String {
+        if self == Self::OpenCode {
+            return format!("opencode-ai@{}", self.package().version);
+        }
         let adapter = self.embedded();
         format!(
             "{}@{}+{}",
@@ -97,6 +111,7 @@ impl ManagedAcpRuntime {
         match self {
             Self::Codex => "codex-acp",
             Self::Claude => "claude-agent-acp",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -104,12 +119,22 @@ impl ManagedAcpRuntime {
     /// generated from it, the dependency graph.
     pub(super) fn package(self) -> &'static ManagedPackage {
         static CODEX: OnceLock<ManagedPackage> = OnceLock::new();
+        static OPENCODE: OnceLock<ManagedPackage> = OnceLock::new();
         static CLAUDE: OnceLock<ManagedPackage> = OnceLock::new();
         let cell = match self {
             Self::Codex => &CODEX,
             Self::Claude => &CLAUDE,
+            Self::OpenCode => &OPENCODE,
         };
         cell.get_or_init(|| {
+            if self == Self::OpenCode {
+                let version = self.baseline_version();
+                return ManagedPackage {
+                    name: "opencode-ai".into(),
+                    runtime_id: version.clone(),
+                    version,
+                };
+            }
             let adapter = self.embedded();
             ManagedPackage {
                 name: adapter.name.to_string(),
@@ -124,7 +149,25 @@ impl ManagedAcpRuntime {
         match self {
             Self::Codex => (CODEX_PACKAGE_JSON, CODEX_PACKAGE_LOCK),
             Self::Claude => (CLAUDE_PACKAGE_JSON, CLAUDE_PACKAGE_LOCK),
+            Self::OpenCode => (OPENCODE_PACKAGE_JSON, OPENCODE_PACKAGE_LOCK),
         }
+    }
+
+    pub(super) fn dependency(self) -> &'static str {
+        match self {
+            Self::Codex => "@openai/codex",
+            Self::Claude => "@anthropic-ai/claude-agent-sdk",
+            Self::OpenCode => "opencode-ai",
+        }
+    }
+
+    pub(super) fn baseline_version(self) -> String {
+        let lock: serde_json::Value =
+            serde_json::from_str(self.installer_files().1).expect("embedded lockfile");
+        lock["packages"][format!("node_modules/{}", self.dependency())]["version"]
+            .as_str()
+            .expect("locked vendor version")
+            .to_owned()
     }
 
     /// Bounds one npm install. Claude downloads its native runtime (about 300 MB).
@@ -132,6 +175,7 @@ impl ManagedAcpRuntime {
         match self {
             Self::Codex => Duration::from_secs(120),
             Self::Claude => Duration::from_secs(10 * 60),
+            Self::OpenCode => Duration::from_secs(300),
         }
     }
 
@@ -139,6 +183,7 @@ impl ManagedAcpRuntime {
         let prefix = match self {
             Self::Codex => "codex_acp",
             Self::Claude => "claude_acp",
+            Self::OpenCode => "opencode_acp",
         };
         format!("{prefix}_provision_{stage}")
     }
@@ -190,4 +235,43 @@ pub(super) fn unix_codex_binary(version_root: &Path) -> Option<PathBuf> {
             .join(target)
             .join("bin/codex"),
     )
+}
+
+/// Use the locked native package directly. The npm launcher normally relies on postinstall.
+pub(super) fn opencode_binary(root: &Path) -> PathBuf {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        arch => arch,
+    };
+    // Official Linux App Servers are static musl executables even on glibc hosts.
+    let libc = if cfg!(target_os = "linux")
+        && (Path::new("/etc/alpine-release").is_file()
+            || Path::new("/lib/ld-musl-x86_64.so.1").exists()
+            || Path::new("/lib/ld-musl-aarch64.so.1").exists())
+    {
+        "-musl"
+    } else {
+        ""
+    };
+    #[cfg(target_arch = "x86_64")]
+    let flavor = if std::is_x86_feature_detected!("avx2") {
+        ""
+    } else {
+        "-baseline"
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let flavor = "";
+    root.join("node_modules")
+        .join(format!("opencode-{os}-{arch}{flavor}{libc}"))
+        .join("bin")
+        .join(if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        })
 }

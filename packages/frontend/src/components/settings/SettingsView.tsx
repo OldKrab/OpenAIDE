@@ -54,6 +54,7 @@ export type SettingsViewProps = {
   onDismissError?: () => void;
   onGetMcpServerDetails?: (id: string) => Promise<McpServerDefinition>;
   onGetSkillDetails?: (id: string) => Promise<SkillSettingsDetails>;
+  onCheckForUpdates?: (agentId: string) => Promise<void>;
   onLogout?: (agentId: string) => boolean | void | Promise<boolean | void>;
   onNewTaskInWorktree?: (project: ProjectOption, worktree: WorktreeSummary) => void;
   onRefresh: () => void;
@@ -101,6 +102,7 @@ export function SettingsView({
   onDismissError,
   onGetMcpServerDetails = async () => { throw new Error("MCP settings require the App Server."); },
   onGetSkillDetails,
+  onCheckForUpdates,
   onLogout,
   onNewTaskInWorktree,
   onRefresh,
@@ -152,6 +154,7 @@ export function SettingsView({
     onCancelAuthentication,
     onCreateCustomAgent,
     onDeleteCustomAgent,
+    onCheckForUpdates,
     onLogout,
     onReplaceCustomAgent,
     onSetAgentEnabled,

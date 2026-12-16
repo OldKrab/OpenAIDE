@@ -38,6 +38,12 @@ export type AgentSignInFlowRecord = {
 };
 
 export type AgentSettingsRecord = {
+  integrationUpdate?: {
+    runtimeVersion: string;
+    checking: boolean;
+    failed: boolean;
+    minimumOpenAideVersion?: string | null;
+  };
   id: string;
   label: string;
   enabled: boolean;

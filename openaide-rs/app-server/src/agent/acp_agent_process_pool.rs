@@ -88,7 +88,7 @@ pub(super) struct AcpAgentProcessPool {
     list_timeout: Duration,
     startup_install_grace: Duration,
     early_exits: Arc<EarlyExitBackoff>,
-    managed_provisioner: Option<ManagedAcpProvisioner>,
+    managed_provisioner: Option<Arc<ManagedAcpProvisioner>>,
     /// Where a process's pushed Account Limits are recorded; absent in runtimes built without
     /// product state.
     account_limits: Option<crate::agent::status_cache::AgentStatusCache>,
@@ -132,6 +132,7 @@ struct AcpAgentProcessClient {
     terminal_registry: AcpHostTerminalRegistry,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     _runtime_lease: Option<Arc<std::fs::File>>,
+    candidate: Option<(ManagedAcpRuntime, u64)>,
     lifetime: AcpProcessLifetime,
 }
 
@@ -167,6 +168,8 @@ impl AcpAgentProcessPool {
     }
 
     pub(super) fn with_managed_provisioner(&mut self, provisioner: ManagedAcpProvisioner) {
+        let provisioner = Arc::new(provisioner);
+        provisioner.schedule();
         self.managed_provisioner = Some(provisioner);
     }
 
@@ -509,6 +512,15 @@ impl AcpAgentProcessPool {
         let stopped = !deferred && self.remove_process_if_current(agent_id, process);
         if stopped {
             let _ = process.shutdown_tx.send(true);
+            // Only reject an initialization that actually exhausted its grace.
+            // Explicit shutdown, logout and authentication changes are unrelated.
+            if reason.is_request_timeout() && !initialized {
+                if let Some(((runtime, n), owner)) =
+                    process.candidate.zip(self.managed_provisioner.as_ref())
+                {
+                    owner.finish_release(runtime, n, false);
+                }
+            }
         }
         logging::info(
             if deferred {
@@ -574,6 +586,7 @@ impl AcpAgentProcessPool {
             Some(provisioner) => provisioner.prepare(config)?,
             None => PreparedManagedAcpLaunch {
                 config,
+                candidate: None,
                 lease: None,
             },
         };
@@ -611,6 +624,7 @@ impl AcpAgentProcessPool {
             terminal_registry: terminal_registry.clone(),
             shutdown_tx,
             _runtime_lease: prepared.lease.clone(),
+            candidate: prepared.candidate,
             lifetime: lifetime.clone(),
         };
         self.processes
@@ -630,6 +644,7 @@ impl AcpAgentProcessPool {
             "configured_command"
         };
         let worker_runtime_lease = prepared.lease;
+        let candidate = prepared.candidate.zip(self.managed_provisioner.clone());
         let processes = Arc::downgrade(&self.processes);
         let launch_config = config.clone();
         let early_exits = self.early_exits.clone();
@@ -638,6 +653,7 @@ impl AcpAgentProcessPool {
             let result = block_on_new_runtime(run_acp_agent_process(AcpAgentProcessInput {
                 config,
                 launcher_kind,
+                candidate: candidate.clone(),
                 first_open,
                 open_rx,
                 list_rx,
@@ -650,6 +666,19 @@ impl AcpAgentProcessPool {
                 agent_reports,
             }))
             .and_then(|result| result);
+            if let Some(((runtime, n), owner)) = candidate {
+                if !lifetime.is_initialized()
+                    && !matches!(
+                        &result,
+                        Ok(())
+                            | Err(RuntimeError::NodeJsRequired(_)
+                                | RuntimeError::AuthRequired(_)
+                                | RuntimeError::SetupRequired(_))
+                    )
+                {
+                    owner.finish_release(runtime, n, false);
+                }
+            }
             // Remove only this generation; a concurrent demand may already have replaced it.
             if let Some(processes) = processes.upgrade() {
                 let mut processes = processes.lock().expect("ACP process registry poisoned");

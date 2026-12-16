@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use openaide_app_server_protocol::snapshot::{
@@ -63,6 +63,10 @@ pub(crate) struct AgentStatusCache {
     /// many Agents open sessions signed out and refuse only the prompt.
     reported_signed_out: Arc<Mutex<HashSet<String>>>,
     updates: Option<mpsc::Sender<()>>,
+    integrations:
+        Arc<Mutex<HashMap<String, openaide_app_server_protocol::snapshot::AgentIntegrationUpdate>>>,
+    check_finished: Arc<Condvar>,
+    updater: Arc<Mutex<Weak<super::managed_acp_provisioner::ManagedAcpProvisioner>>>,
 }
 
 /// When each Agent's limits were last read or asked for, so on-demand reads stay rare.
@@ -113,10 +117,79 @@ impl AgentStatusCache {
                 account_limit_reads: Arc::default(),
                 reported_signed_out: Arc::default(),
                 updates: Some(sender),
+                ..Default::default()
             },
             receiver,
         )
     }
+    pub(super) fn register_updater(
+        &self,
+        updater: std::sync::Weak<super::managed_acp_provisioner::ManagedAcpProvisioner>,
+    ) {
+        *self.updater.lock().unwrap() = updater;
+    }
+
+    pub(super) fn updater(
+        &self,
+    ) -> Option<Arc<super::managed_acp_provisioner::ManagedAcpProvisioner>> {
+        self.updater.lock().unwrap().upgrade()
+    }
+
+    pub(crate) fn integration(
+        &self,
+        id: &str,
+    ) -> Option<openaide_app_server_protocol::snapshot::AgentIntegrationUpdate> {
+        self.integrations.lock().unwrap().get(id).cloned()
+    }
+
+    /// Explicit first use joins a check already in flight before choosing a
+    /// baseline. Background and manual callers never block on this condition.
+    pub(super) fn wait_for_check(&self, id: &str, timeout: Duration) -> bool {
+        let (entries, _) = self
+            .check_finished
+            .wait_timeout_while(self.integrations.lock().unwrap(), timeout, |all| {
+                all.get(id).is_some_and(|info| info.checking)
+            })
+            .unwrap();
+        !entries.get(id).is_some_and(|info| info.checking)
+    }
+
+    pub(super) fn claim_check(&self, id: &str) -> bool {
+        let mut claimed = false;
+        self.update_integration(id, |info| {
+            if !info.checking {
+                info.checking = true;
+                claimed = true;
+            }
+        });
+        claimed
+    }
+
+    pub(super) fn update_integration(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut openaide_app_server_protocol::snapshot::AgentIntegrationUpdate),
+    ) {
+        let mut entries = self.integrations.lock().unwrap();
+        let previous = entries.get(id).cloned();
+        let current = entries.entry(id.to_owned()).or_insert_with(|| {
+            openaide_app_server_protocol::snapshot::AgentIntegrationUpdate {
+                runtime_version: String::new(),
+                checking: false,
+                failed: false,
+                minimum_open_aide_version: None,
+            }
+        });
+        change(current);
+        if !current.checking && previous.as_ref().is_some_and(|info| info.checking) {
+            self.check_finished.notify_all();
+        }
+        if previous.as_ref() != Some(current) {
+            drop(entries);
+            self.notify();
+        }
+    }
+
     pub(crate) fn record_connected(&self, agent_id: &str) {
         let mut entries = self.entries.lock().expect("agent status cache poisoned");
         let snapshot = entries.entry(agent_id.to_string()).or_default();

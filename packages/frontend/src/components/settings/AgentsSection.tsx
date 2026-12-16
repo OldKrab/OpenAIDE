@@ -34,6 +34,7 @@ export type AgentsSectionProps = {
   onCancelAuthentication?: (agentId: string) => void | Promise<void>;
   onCreateCustomAgent: (params: CustomAgentCreateParams) => void;
   onDeleteCustomAgent: (agentId: string) => void;
+  onCheckForUpdates?: (agentId: string) => Promise<void>;
   onLogout?: (agentId: string) => boolean | void | Promise<boolean | void>;
   onReplaceCustomAgent: (params: CustomAgentReplaceParams) => void;
   onSetAgentEnabled: (
@@ -66,6 +67,7 @@ export function useAgentsSection({
   onCancelAuthentication,
   onCreateCustomAgent,
   onDeleteCustomAgent,
+  onCheckForUpdates,
   onLogout,
   onReplaceCustomAgent,
   onSetAgentEnabled,
@@ -224,6 +226,7 @@ export function useAgentsSection({
         onCancelAuthentication={onCancelAuthentication}
         onCancelDraft={isCreating ? leaveDetail : () => { setDraft(undefined); setPendingSaveAgentId(undefined); }}
         onDelete={() => setConfirm("delete")}
+        onCheckForUpdates={onCheckForUpdates}
         onLogout={onLogout}
         onSave={save}
         onSetAvailable={(enabled) => {

@@ -13,6 +13,7 @@ import {
   cancelAgentAuthenticationThroughBackend,
   createCustomAgentThroughBackend,
   deleteCustomAgentThroughBackend,
+  checkAgentUpdatesThroughBackend,
   logoutAgentThroughBackend,
   refreshAgentSettingsThroughBackend,
   replaceCustomAgentThroughBackend,
@@ -116,6 +117,14 @@ export function createSettingsCallbacks({
         if (!handled) dispatch({ type: "settings:error", tab: "agents", message: appServerRequiredMessage() });
       } catch {
         dispatch({ type: "settings:error", tab: "agents", message: "Could not cancel sign-in." });
+      }
+    },
+    checkAgentUpdates: async (agentId) => {
+      try {
+        const handled = await checkAgentUpdatesThroughBackend(agentSettingsContext(), agentId);
+        if (!handled) dispatch({ type: "settings:error", tab: "agents", message: appServerRequiredMessage() });
+      } catch {
+        dispatch({ type: "settings:error", tab: "agents", message: "Could not check for updates." });
       }
     },
     logoutAgent: async (agentId) => {

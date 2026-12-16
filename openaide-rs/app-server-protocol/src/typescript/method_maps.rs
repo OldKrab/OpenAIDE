@@ -4,7 +4,7 @@ pub(super) fn push_method_maps(output: &mut String) {
     let method_union_end = output.len() - ";\n".len();
     output.insert_str(
         method_union_end,
-        " | typeof CLIENT_UPDATE_SHUTDOWN_PREPARE | typeof CLIENT_UPDATE_SHUTDOWN_COMMIT | typeof CLIENT_UPDATE_SHUTDOWN_ABORT | typeof DIAGNOSTICS_LIST_SUPPORT_EXPORT | typeof DIAGNOSTICS_CREATE_SUPPORT_EXPORT | typeof PROJECT_ADD | typeof PROJECT_RENAME | typeof PROJECT_REMOVE | typeof PROJECT_REFRESH | typeof TASK_QUEUE_APPEND | typeof TASK_QUEUE_REMOVE | typeof TASK_QUEUE_TAKE | typeof TASK_QUEUE_MOVE | typeof TASK_SET_PERMISSION_POLICY | typeof TASK_SET_PINNED | typeof TASK_CLOSE_PLAN | typeof TASK_TOOL_IMAGE_PREVIEW | typeof FILE_VIEWER_LIST_DIRECTORY | typeof FILE_VIEWER_SEARCH | typeof FILE_VIEWER_EXISTING_FILES | typeof FILE_VIEWER_CHANGES | typeof FILE_VIEWER_DIFF | typeof FILE_VIEWER_OPEN | typeof FILE_VIEWER_OPEN_FROM_HANDLE | typeof FILE_VIEWER_REFRESH | typeof FILE_VIEWER_RELEASE | typeof TASK_COMPOSER_HISTORY | typeof SETTINGS_RESET_TASK_HISTORY | typeof NATIVE_SESSION_DELETE | typeof NATIVE_SESSION_FORK | typeof TASK_RELOAD_NATIVE_SESSION | typeof TASK_ARCHIVE_OLDER | typeof AGENT_CANCEL_AUTHENTICATE | typeof AGENT_LOGOUT | typeof AGENT_REFRESH_ACCOUNT_LIMITS",
+        " | typeof CLIENT_UPDATE_SHUTDOWN_PREPARE | typeof CLIENT_UPDATE_SHUTDOWN_COMMIT | typeof CLIENT_UPDATE_SHUTDOWN_ABORT | typeof DIAGNOSTICS_LIST_SUPPORT_EXPORT | typeof DIAGNOSTICS_CREATE_SUPPORT_EXPORT | typeof PROJECT_ADD | typeof PROJECT_RENAME | typeof PROJECT_REMOVE | typeof PROJECT_REFRESH | typeof TASK_QUEUE_APPEND | typeof TASK_QUEUE_REMOVE | typeof TASK_QUEUE_TAKE | typeof TASK_QUEUE_MOVE | typeof TASK_SET_PERMISSION_POLICY | typeof TASK_SET_PINNED | typeof TASK_CLOSE_PLAN | typeof TASK_TOOL_IMAGE_PREVIEW | typeof FILE_VIEWER_LIST_DIRECTORY | typeof FILE_VIEWER_SEARCH | typeof FILE_VIEWER_EXISTING_FILES | typeof FILE_VIEWER_CHANGES | typeof FILE_VIEWER_DIFF | typeof FILE_VIEWER_OPEN | typeof FILE_VIEWER_OPEN_FROM_HANDLE | typeof FILE_VIEWER_REFRESH | typeof FILE_VIEWER_RELEASE | typeof TASK_COMPOSER_HISTORY | typeof SETTINGS_RESET_TASK_HISTORY | typeof NATIVE_SESSION_DELETE | typeof NATIVE_SESSION_FORK | typeof TASK_RELOAD_NATIVE_SESSION | typeof TASK_ARCHIVE_OLDER | typeof AGENT_CANCEL_AUTHENTICATE | typeof AGENT_LOGOUT | typeof AGENT_CHECK_FOR_UPDATES | typeof AGENT_REFRESH_ACCOUNT_LIMITS",
     );
     output.insert_str(output.len() - ";\n".len(), " | typeof TASK_QUEUE_RESUME");
     output.insert_str(
@@ -56,6 +56,7 @@ pub(super) fn push_method_maps(output: &mut String) {
     output.push_str("  [AGENT_AUTHENTICATE]: AgentAuthenticateParams;\n");
     output.push_str("  [AGENT_CANCEL_AUTHENTICATE]: AgentCancelAuthenticateParams;\n");
     output.push_str("  [AGENT_LOGOUT]: AgentLogoutParams;\n");
+    output.push_str("  [AGENT_CHECK_FOR_UPDATES]: AgentCheckForUpdatesParams;\n");
     output.push_str("  [AGENT_REFRESH_ACCOUNT_LIMITS]: AgentRefreshAccountLimitsParams;\n");
     output.push_str("  [AGENT_LIST_SESSIONS]: AgentListSessionsParams;\n");
     output.push_str("  [AGENT_CREATE_CUSTOM]: AgentCreateCustomParams;\n");
@@ -196,6 +197,7 @@ pub(super) fn push_method_maps(output: &mut String) {
     output.push_str("  [AGENT_AUTHENTICATE]: AgentAuthenticateResult;\n");
     output.push_str("  [AGENT_CANCEL_AUTHENTICATE]: AgentCancelAuthenticateResult;\n");
     output.push_str("  [AGENT_LOGOUT]: AgentLogoutResult;\n");
+    output.push_str("  [AGENT_CHECK_FOR_UPDATES]: AgentCheckForUpdatesResult;\n");
     output.push_str("  [AGENT_REFRESH_ACCOUNT_LIMITS]: AgentRefreshAccountLimitsResult;\n");
     output.push_str("  [AGENT_LIST_SESSIONS]: AgentListSessionsResult;\n");
     output.push_str("  [AGENT_CREATE_CUSTOM]: AgentCreateCustomResult;\n");
@@ -362,6 +364,9 @@ pub(super) fn push_method_maps(output: &mut String) {
         "export type AgentCancelAuthenticateResponse = ResponseEnvelope<AgentCancelAuthenticateResult>;\n",
     );
     output.push_str("export type AgentLogoutResponse = ResponseEnvelope<AgentLogoutResult>;\n");
+    output.push_str(
+        "export type AgentCheckForUpdatesResponse = ResponseEnvelope<AgentCheckForUpdatesResult>;\n",
+    );
     output.push_str(
         "export type AgentRefreshAccountLimitsResponse = ResponseEnvelope<AgentRefreshAccountLimitsResult>;\n",
     );

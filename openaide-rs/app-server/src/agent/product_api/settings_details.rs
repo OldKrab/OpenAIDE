@@ -18,6 +18,13 @@ use crate::agent::registry_builtin::{
 use super::{protocol_error_from_runtime, AgentProductApi};
 
 pub(crate) trait AgentSettingsDetailsWorkflow: Send + Sync {
+    fn check_for_updates(
+        &self,
+        _params: openaide_app_server_protocol::agent::AgentCheckForUpdatesParams,
+    ) -> Result<openaide_app_server_protocol::agent::AgentCheckForUpdatesResult, ProtocolError>
+    {
+        Ok(openaide_app_server_protocol::agent::AgentCheckForUpdatesResult { started: false })
+    }
     fn agent_settings_details(
         &self,
         params: AgentSettingsDetailsParams,
@@ -25,6 +32,26 @@ pub(crate) trait AgentSettingsDetailsWorkflow: Send + Sync {
 }
 
 impl AgentSettingsDetailsWorkflow for AgentProductApi {
+    fn check_for_updates(
+        &self,
+        params: openaide_app_server_protocol::agent::AgentCheckForUpdatesParams,
+    ) -> Result<openaide_app_server_protocol::agent::AgentCheckForUpdatesResult, ProtocolError>
+    {
+        let config = self
+            .registry
+            .require_acp_config(params.agent_id.as_str())
+            .map_err(protocol_error_from_runtime)?;
+        let runtime = config.managed_runtime().ok_or_else(|| {
+            protocol_error_from_runtime(crate::protocol::errors::RuntimeError::InvalidParams(
+                "Only managed Agents support updates.".into(),
+            ))
+        })?;
+        let started = self
+            .statuses
+            .updater()
+            .is_some_and(|owner| owner.check(runtime));
+        Ok(openaide_app_server_protocol::agent::AgentCheckForUpdatesResult { started })
+    }
     fn agent_settings_details(
         &self,
         _params: AgentSettingsDetailsParams,
@@ -73,6 +100,7 @@ fn built_in_detail(
 ) -> Result<AgentSettingsDetail, ProtocolError> {
     let enabled = overlay.map(AgentCatalogRecord::enabled).unwrap_or(true);
     Ok(AgentSettingsDetail {
+        integration_update: api.statuses.integration(metadata.id),
         agent_id: AgentId::from(metadata.id.to_string()),
         label: metadata.label.to_string(),
         enabled,
@@ -138,6 +166,7 @@ fn custom_detail(
         record.command_line().to_string()
     };
     Ok(Some(AgentSettingsDetail {
+        integration_update: None,
         agent_id: AgentId::from(id.clone()),
         label: trimmed_or_id(record.label(), &id)
             .chars()
