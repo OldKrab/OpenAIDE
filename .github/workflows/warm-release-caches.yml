@@ -1,0 +1,112 @@
+name: Warm Release Caches
+
+# Tags can restore main's caches but cannot use another release tag's caches.
+# Restore twice a week so a delayed schedule has slack before seven days of inactivity.
+on:
+  schedule:
+    - cron: '37 4 * * 1,4'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/actions/release-rust/**'
+      - '.github/workflows/warm-release-caches.yml'
+      - 'scripts/build-android-app-server.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-release-caches-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    name: ${{ matrix.family }} on ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { family: win32-x64-build, runner: windows-2025, server: true }
+          - { family: darwin-arm64-build, runner: macos-15, server: true }
+          - { family: linux-x64-musl-build, runner: ubuntu-24.04, server: true }
+          - { family: package, runner: windows-2025 }
+          - { family: package, runner: macos-15 }
+          - { family: runtime, runner: ubuntu-24.04, server: true, target: aarch64-linux-android }
+          - { family: android-ssh, runner: ubuntu-24.04, target: aarch64-linux-android }
+          - { family: relay-x64-build, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { family: relay-arm64-build, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: ${{ matrix.server || false }}
+      - uses: ./.github/actions/release-rust
+        id: rust
+        with:
+          family: ${{ matrix.family }}
+          targets: ${{ matrix.target || '' }}
+
+      # A partial restore saves compilation work, but still needs a build for the new key.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.rust.outputs.cache-hit != 'true' && (matrix.server || matrix.family == 'package')
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Build the embedded adapters
+        if: steps.rust.outputs.cache-hit != 'true' && matrix.server
+        run: npm run build:adapters
+      - name: Install static Linux build prerequisites
+        if: steps.rust.outputs.cache-hit != 'true' && (matrix.family == 'linux-x64-musl-build' || startsWith(matrix.family, 'relay-'))
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+        if: steps.rust.outputs.cache-hit != 'true' && matrix.target == 'aarch64-linux-android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        if: steps.rust.outputs.cache-hit != 'true' && matrix.target == 'aarch64-linux-android'
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        if: steps.rust.outputs.cache-hit != 'true' && matrix.family == 'android-ssh'
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+
+      # Compile with release features, without signing, uploading or publishing anything.
+      - name: Populate missing dependencies
+        if: steps.rust.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          FAMILY: ${{ matrix.family }}
+          TARGET: ${{ matrix.target }}
+          OPENAIDE_AGENT_PUBLIC_KEY: ${{ vars.OPENAIDE_AGENT_PUBLIC_KEY }}
+        run: |
+          case "$FAMILY" in
+            win32-x64-build|darwin-arm64-build)
+              cargo build --locked --release -p openaide-app-server ;;
+            linux-x64-musl-build)
+              rustup target add x86_64-unknown-linux-musl
+              cargo build --locked --release -p openaide-app-server --target x86_64-unknown-linux-musl ;;
+            package)
+              npm ci
+              npm run tauri --workspace openaide-desktop -- build --ci --no-bundle -- --locked ;;
+            runtime)
+              bash scripts/build-android-app-server.sh ;;
+            android-ssh)
+              sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+              gradle -p apps/android --no-daemon :app:buildRustLibraries ;;
+            relay-*)
+              cargo build --locked --release -p openaide-relay --target "$TARGET" ;;
+            *) exit 1 ;;
+          esac

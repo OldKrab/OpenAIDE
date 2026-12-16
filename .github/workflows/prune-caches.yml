@@ -1,13 +1,10 @@
 name: Prune Superseded Caches
 
-# Main's CI caches and the release builds' caches nearly fill the repository's 10 GB.
-# A lockfile change saves a new set beside the old one, and GitHub evicts by last
-# access, so without this the release caches, touched only by artifact runs, go first
-# and the next artifact build compiles from scratch. These are the workflows that save
-# caches on main; their completion, failed or not, is when replaced caches appear.
+# A changed lockfile leaves the previous caches beside their replacements.
+# Remove the old entries before GitHub evicts less frequently used release caches.
 on:
   workflow_run:
-    workflows: [CI, Android, Build Release Artifacts]
+    workflows: [CI, Android, Build Release Artifacts, Warm Release Caches]
     types: [completed]
     branches: [main]
   workflow_dispatch:

@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
  *
  * The repository's 10 GB cache budget holds main's CI caches and the release builds'
  * caches with little room to spare. Each lockfile change saves a new set beside the
- * old one, and GitHub then evicts by last access: the release caches, touched only by
- * artifact runs, go before the replaced set that no run will restore again. Deleting
+ * old one, and GitHub then evicts by last access: the less frequently used release caches can
+ * go before the replaced set that no run will restore again. Deleting
  * the replaced set keeps the release caches.
  */
 

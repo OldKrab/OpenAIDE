@@ -31,6 +31,26 @@ release builds use the committed lockfile. Dependency/toolchain pin updates are
 normal reviewed changes, not release-time downloads of an unspecified latest
 version.
 
+## Release build caches
+
+**Warm Release Caches** runs on `main` when Rust dependency manifests, lockfiles,
+the pinned toolchain or the cache workflow change. It also runs Mondays and
+Thursdays at 04:37 UTC to keep dependencies in use between releases. To refill
+caches after an eviction or a long pause, run that workflow manually on `main`.
+There is no need to run it before cutting a release.
+
+Each target restores its Rust dependencies using the same setup as the release.
+An exact match skips compilation in the maintenance job. A partial match or
+miss builds the target and lets the cache action save the dependencies.
+Maintenance has no signing keys and publishes no artifacts. The existing
+pruning workflow removes superseded entries after maintenance.
+
+Release tags can read `main` caches. They skip npm caching and never save Rust
+caches because other tags cannot reuse them. Releases always build and verify
+the tagged code, even with an empty cache. For a slow build, check the Rust
+cache restore log for the target and compare its key with the last maintenance
+run on the same runner platform.
+
 ## Open VSX setup
 
 OpenAIDE publishes prereleases through Open VSX's native prerelease channel.
