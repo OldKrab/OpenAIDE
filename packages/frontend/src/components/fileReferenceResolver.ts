@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
-import type { BackendConnection, FileReferenceMatch, FileReferenceResolution, TaskId } from "@openaide/app-server-client";
+import { FILE_VIEWER_RESOLVE_REFERENCES, type AppServerSession, type FileReferenceMatch, type FileReferenceResolution, type TaskId } from "@openaide/app-server-client";
 import { resolveFileReferences } from "../intents/projectFileIntents";
 
 /** The App Server answers at most this many references per request. */
@@ -103,13 +103,14 @@ export class FileReferenceResolver {
   }
 }
 
-type ResolveConnection = Pick<BackendConnection, "request">;
+type ResolveConnection = Pick<AppServerSession, "request" | "supports">;
 
 /** Outlives the views of a Task, which mount again on every return to it, and goes with the connection. */
 const resolversByConnection = new WeakMap<ResolveConnection, Map<string, FileReferenceResolver>>();
 
 /** The answers for one Task's workspace, shared by every view of it on this connection. */
 export function fileReferenceResolverFor(connection: ResolveConnection, taskId: string) {
+  if (connection.supports?.(FILE_VIEWER_RESOLVE_REFERENCES) === false) return null;
   let resolvers = resolversByConnection.get(connection);
   if (!resolvers) resolversByConnection.set(connection, resolvers = new Map());
   let resolver = resolvers.get(taskId);
@@ -126,14 +127,19 @@ function resolvingOnAppServer(connection: ResolveConnection, taskId: string) {
   });
 }
 
-export const FileReferenceResolverContext = createContext<FileReferenceResolver | undefined>(undefined);
+// null keeps references plain on an older server. Outside a Task (undefined),
+// explicit path links can still use their existing open-file fallback.
+export const FileReferenceResolverContext = createContext<FileReferenceResolver | null | undefined>(undefined);
 
 const subscribeToNothing = () => () => {};
 
 /** What [reference] names; `unchecked` when no Task Workspace can answer. */
 export function useFileReferenceState(reference: string | undefined): FileReferenceState {
   const resolver = useContext(FileReferenceResolverContext);
-  const snapshot = () => (resolver && reference ? resolver.state(reference) : UNCHECKED);
+  const snapshot = () => {
+    if (resolver === null) return NONE;
+    return resolver && reference ? resolver.state(reference) : UNCHECKED;
+  };
   const state = useSyncExternalStore(resolver?.subscribe ?? subscribeToNothing, snapshot, snapshot);
   useEffect(() => {
     if (resolver && reference) resolver.request(reference);
@@ -143,5 +149,5 @@ export function useFileReferenceState(reference: string | undefined): FileRefere
 
 /** Whether Chat can ask what references name; prose is linked only then. */
 export function useFileReferencesResolvable() {
-  return useContext(FileReferenceResolverContext) !== undefined;
+  return Boolean(useContext(FileReferenceResolverContext));
 }

@@ -71,6 +71,7 @@ export type AppControllerBackendConnection = Pick<
   AppServerSession,
   | "initialize"
   | "probe"
+  | "supports"
   | "retryRecovery"
   | "request"
   | "handleNotification"

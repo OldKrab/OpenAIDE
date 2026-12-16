@@ -4,6 +4,7 @@ import {
   installSubscriptionReply,
   type SubscriptionIngestionState,
 } from "./stateIngestion.js";
+import { supportsMethod } from "./protocolSupport.js";
 import { entityVersion } from "./stateIngestionEntities.js";
 import { subscriptionScopesEqual } from "./subscriptionScope.js";
 import {
@@ -104,6 +105,9 @@ export function createAppServerSession(
   });
 
   const session: AppServerSession = {
+    supports(method) {
+      return supportsMethod(initialization?.snapshot.server.protocolVersion, method);
+    },
     ...(connection.retryRecovery ? { retryRecovery: () => connection.retryRecovery!() } : {}),
     ...(connection.probe ? { probe: () => connection.probe!() } : {}),
     async initialize(params, meta) {
@@ -132,6 +136,8 @@ export function createAppServerSession(
           generation,
           duration_ms: Date.now() - startedAt,
           replica_count: replicas.size,
+          server_protocol: initialization?.snapshot.server.protocolVersion,
+          required_protocol: params.protocolVersion,
         });
         return globalSync.latest() ?? initialization ?? result;
       } catch (error) {
@@ -291,6 +297,7 @@ export function createAppServerSession(
     const gate = recoveryGate;
     if (!gate || gate.generation !== generation || closed) return;
     logger.info("app_server_session_recovery_baseline_received", {
+      server_protocol: baseline.result.snapshot.server.protocolVersion,
       generation,
       reason: baseline.reason,
       replica_count: replicas.size,

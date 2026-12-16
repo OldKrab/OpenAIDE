@@ -163,6 +163,8 @@ export interface BackendConnection {
 
 /** One logical initialized client session across replaceable physical transports. */
 export interface AppServerSession extends BackendConnection {
+  /** Optional for same-installation bridges. Remote sessions use the latest server baseline. */
+  supports?(method: ProtocolMethod | ClientNotificationMethod): boolean;
   /**
    * Owns one scope replica, including cursor-gap and transport-generation recovery. A
    * `taskNavigation` scope needs `view`, the parameters of its Navigation view; later changes go

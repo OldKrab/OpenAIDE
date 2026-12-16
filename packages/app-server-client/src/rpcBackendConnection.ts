@@ -16,6 +16,7 @@ import {
   type InitializeParams,
   type InitializeResult,
   type ProtocolMethod,
+  type ProtocolVersion,
   type RequestMeta,
   type RequestParamsByMethod,
   type ResponseEnvelope,
@@ -25,6 +26,7 @@ import {
   type ServerRequestResponseResultByMethod,
   type SyncNotification,
 } from "./generated/protocol.js";
+import { supportsMethod } from "./protocolSupport.js";
 import { AppServerProtocolError, errorEnvelopeFromUnknown } from "./protocolError.js";
 import {
   createRpcPeer,
@@ -101,7 +103,7 @@ export function createInternalReliableBackendConnection(
   >();
   const recoveryBaselineListeners = new Set<(event: BackendRecoveryBaseline) => void>();
   const recoveryFailureListeners = new Set<(event: BackendRecoveryFailure) => void>();
-  let initialized = false;
+  let serverProtocol: ProtocolVersion | undefined;
   let initializePromise: Promise<InitializeResult> | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let heartbeatFailureCount = 0;
@@ -125,7 +127,7 @@ export function createInternalReliableBackendConnection(
     initialize(params: InitializeParams, meta?: RequestMeta) {
       if (initializePromise) return initializePromise;
       initializePromise = sendRequest(CLIENT_INITIALIZE, params, meta).then((result) => {
-        initialized = true;
+        serverProtocol = result.snapshot.server.protocolVersion;
         startHeartbeat();
         return result;
       });
@@ -135,11 +137,19 @@ export function createInternalReliableBackendConnection(
       return sendRequest(CLIENT_PROBE, {});
     },
     request(method, params, meta) {
-      if (!initialized) return Promise.reject(new Error("Backend connection is not initialized"));
+      if (!serverProtocol) return Promise.reject(new Error("Backend connection is not initialized"));
+      // Recovery can retry a pre-dispatch rejection on a different App Server.
+      // Check the version of the physical connection that will send the request.
+      if (!supportsMethod(serverProtocol, method)) {
+        logger.warn("backend_rpc_method_unavailable", {
+          ...connectionContext, method, server_protocol: serverProtocol, error_kind: "unsupported_method",
+        });
+        return Promise.reject(new Error("Update OpenAIDE on the connected computer to use this feature."));
+      }
       return sendRequest(method, params, meta);
     },
     notify(method, params) {
-      peer.notify(method, params);
+      if (supportsMethod(serverProtocol, method)) peer.notify(method, params);
     },
     handleRequest(method, handler) {
       return peer.handleRequest(method, (params, context) => handler(params as never, {
@@ -168,7 +178,7 @@ export function createInternalReliableBackendConnection(
     close() {
       if (heartbeat) clearInterval(heartbeat);
       heartbeat = undefined;
-      initialized = false;
+      serverProtocol = undefined;
       logger.info("backend_rpc_connection_closed", connectionContext);
       peer.close();
       options.channel.close?.();
@@ -235,7 +245,7 @@ export function createInternalReliableBackendConnection(
   function startHeartbeat() {
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = setInterval(() => {
-      if (!initialized) return;
+      if (!serverProtocol) return;
       if (heartbeatPending) {
         heartbeatOverdueTicks += 1;
         if (heartbeatOverdueTicks === SILENT_AFTER_HEARTBEAT_TICKS && !silent) {

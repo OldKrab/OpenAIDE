@@ -298,7 +298,11 @@ impl SshLauncher {
             let running_version = report.app_version.clone().unwrap_or_default();
             match version::classify(
                 version,
-                APP_SERVER_PROTOCOL_VERSION,
+                // The Frontend supports every minor of its major (ADR-0062).
+                openaide_app_server_protocol::snapshot::ProtocolVersion {
+                    major: APP_SERVER_PROTOCOL_VERSION.major,
+                    minor: 0,
+                },
                 &running_version,
                 report.protocol_version.as_deref(),
             ) {

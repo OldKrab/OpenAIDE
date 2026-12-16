@@ -61,7 +61,7 @@ impl ProtocolVersion {
     pub const V1: Self = Self { major: 1, minor: 0 };
 
     /// A client is compatible when it shares this server's major version and
-    /// was built against a minor version this server already implements.
+    /// requires only a minor version this server already implements.
     pub fn accepts_client(self, client: Self) -> bool {
         self.major == client.major && client.minor <= self.minor
     }

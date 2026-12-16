@@ -1,5 +1,5 @@
 import {
-  APP_SERVER_PROTOCOL_VERSION,
+  MINIMUM_SERVER_PROTOCOL,
   AppServerProtocolError,
   TransportLinkError,
   type ClientProbeResult,
@@ -18,7 +18,7 @@ export type ConnectionProblem =
   | {
       kind: "incompatible";
       detail: string;
-      /** This client's protocol; the App Server refused it. */
+      /** Minimum protocol this client sent during initialization. */
       clientProtocol: string;
       /** Known once `client/probe` answers; absent when the probe failed too. */
       server?: { protocol: string; appVersion: string };
@@ -33,7 +33,7 @@ const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
 export function classifyConnectionProblem(error: unknown): ConnectionProblem {
   const detail = error instanceof Error ? error.message : "Unable to connect to App Server.";
   if (error instanceof AppServerProtocolError && error.protocolError.code === "incompatibleProtocol") {
-    return { kind: "incompatible", detail, clientProtocol: formatProtocol(APP_SERVER_PROTOCOL_VERSION), update: "unknown" };
+    return { kind: "incompatible", detail, clientProtocol: formatProtocol(MINIMUM_SERVER_PROTOCOL), update: "unknown" };
   }
   if (error instanceof TransportLinkError) {
     // A refused link is an answer, not an absence; the HTTP carrier reports its status.
@@ -68,7 +68,7 @@ export function withProbedServer(problem: ConnectionProblem, probe: ClientProbeR
   return {
     ...problem,
     server: { protocol: probe.protocolVersion, appVersion: probe.appVersion },
-    update: server ? sideToUpdate(server, APP_SERVER_PROTOCOL_VERSION) : "unknown",
+    update: server ? sideToUpdate(server, MINIMUM_SERVER_PROTOCOL) : "unknown",
   };
 }
 

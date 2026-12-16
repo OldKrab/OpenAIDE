@@ -26,7 +26,7 @@ pub fn bindings() -> String {
     normalized
 }
 
-/// A client states the version it was built against when it initializes.
+/// The latest protocol implemented by this build, independent of the client's minimum.
 fn push_protocol_version(output: &mut String) {
     let version = crate::client::APP_SERVER_PROTOCOL_VERSION;
     output.push_str(&format!(

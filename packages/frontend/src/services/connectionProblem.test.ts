@@ -1,8 +1,8 @@
-import { APP_SERVER_PROTOCOL_VERSION, AppServerProtocolError, TransportLinkError } from "@openaide/app-server-client";
+import { MINIMUM_SERVER_PROTOCOL, AppServerProtocolError, TransportLinkError } from "@openaide/app-server-client";
 import { describe, expect, it, vi } from "vitest";
 import { carryConnectionProblem, classifyConnectionProblem, probeRefusingServer, sideToUpdate, type ConnectionProblem } from "./connectionProblem";
 
-const client = `${APP_SERVER_PROTOCOL_VERSION.major}.${APP_SERVER_PROTOCOL_VERSION.minor}`;
+const client = `${MINIMUM_SERVER_PROTOCOL.major}.${MINIMUM_SERVER_PROTOCOL.minor}`;
 const refused = () => new AppServerProtocolError({
   error: { code: "incompatibleProtocol", message: "Update OpenAIDE on your computer", recoverable: false },
 });
