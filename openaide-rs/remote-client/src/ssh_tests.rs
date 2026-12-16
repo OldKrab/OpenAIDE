@@ -186,8 +186,8 @@ fn an_older_app_server_that_speaks_the_protocol_is_joined_and_offered_an_update(
     let (launcher, _, _) = launcher();
     let mut ssh = FakeSsh::new(vec![
         probe(SHA),
-        ("'start'", report("mismatch", "0.10.1", &current())),
-        ("'start' '--join'", report("joined", "0.10.1", &current())),
+        ("'start'", report("mismatch", "0.10.1", "5.0")),
+        ("'start' '--join'", report("joined", "0.10.1", "5.0")),
     ]);
 
     let ready = ready(launcher.launch(&mut ssh, StartMode::Keep, &mut no_fetch, "op-1"));

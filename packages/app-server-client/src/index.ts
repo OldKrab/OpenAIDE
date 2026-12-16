@@ -1,3 +1,4 @@
+export * from "./protocolSupport.js";
 export * from "./backendConnection.js";
 export * from "./globalState.js";
 export * from "./diagnostics.js";

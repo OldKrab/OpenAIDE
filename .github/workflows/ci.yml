@@ -75,6 +75,16 @@ jobs:
       - run: npm ci
       - run: npm run test:gate
       - run: npm run build:typescript-deps
+      - name: Verify and unpack the oldest supported App Server (protocol 5.0)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=openaide-app-server-linux-x64-0.12.0-beta.3.tar.gz
+          gh release download v0.12.0-beta.3 --repo OldKrab/OpenAIDE --pattern "$archive" --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo "e221522ac380875eea8aa2027261cf88059bd589a44de44559b5d7f88dbdfa6c  $archive" | sha256sum --check
+          tar -xzf "$archive" openaide-app-server/openaide-app-server
+          echo "OPENAIDE_COMPAT_SERVER=$RUNNER_TEMP/openaide-app-server/openaide-app-server" >> "$GITHUB_ENV"
       - run: npm run test --workspaces --if-present
 
   windows-codex-runtime:

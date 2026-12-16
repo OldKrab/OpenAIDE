@@ -22,7 +22,6 @@ import type {
   FileBrowserRoot,
   FileBrowserRootId,
   AppServerSession,
-  BackendConnection,
   McpServerDefinition,
   TaskSnapshot as ProtocolTaskSnapshot,
   TaskId,
@@ -176,7 +175,7 @@ export type TaskCallbacks = {
   setPermissionPolicy: (policy: import("@openaide/app-shell-contracts").TaskPermissionPolicy) => Promise<void>;
   selectConfigOption: (configId: string, value: ConfigOptionCurrentValue) => void;
   /** Same attached App Server session as other Task intents. */
-  fileViewer?: Pick<BackendConnection, "request">;
+  fileViewer?: Pick<AppServerSession, "request" | "supports">;
 };
 
 export type TaskFileBrowserCallbacks = {
@@ -241,7 +240,7 @@ export type AppCallbacksDependencies = {
   attachmentResources?: ComposerAttachmentResourceOwner;
   backendConnection?: Partial<Pick<
     AppServerSession,
-    "request" | "subscribeState"
+    "request" | "subscribeState" | "supports"
   >>;
   asyncOperations: AsyncOperationOwner;
   clientInstanceId: ClientInstanceId | string;

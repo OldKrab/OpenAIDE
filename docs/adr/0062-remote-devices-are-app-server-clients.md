@@ -23,7 +23,13 @@ A Remote Device opens one stream per request. The App Server checks the connecti
 
 ## Protocol Version
 
-The App Server Protocol version is `major.minor` and is separate from the product version. A minor bump adds methods, fields, or events; a major bump is any change an older client cannot ignore. A client is compatible when its major equals the App Server's and its minor is not greater. Clients ignore fields and events they do not know. A client that is too new is refused with a message to update OpenAIDE on the computer. A repository check fails when the generated protocol bindings differ from the last release without a version bump.
+The App Server Protocol version is `major.minor` and is separate from the product version. A minor bump adds methods, fields, or events; a major bump is any change an older client cannot ignore.
+
+A Remote Device sends the **minimum protocol it requires** in `client/initialize.protocolVersion`. The App Server already accepts a client of its own major whose requested minor is no greater than its own. A client built with 5.5 bindings can therefore connect to an existing 5.0 App Server by requesting 5.0. SSH Computers use the same minimum when deciding whether to join an older App Server. Different majors still require an update.
+
+The client reads `snapshot.server.protocolVersion` from initialization and each recovery baseline. The shared client records the minor that introduced each optional outbound method. A feature must work without that method on older servers, or stay unavailable there. For example, Chat can show a file name as text without asking a 5.0 App Server to resolve it. A request waiting for recovery is checked against the replacement server. Clients tolerate missing optional response fields and ignore fields and events they do not know.
+
+The current minimum is 5.0. Raise it only when essential behavior needs a newer server and has no safe fallback. CI exercises initialization and Task Navigation against the oldest supported release. The repository check still requires a version bump when generated protocol bindings differ from the last release.
 
 Same-machine App Shells additionally keep the exact product-version match they already require, because they are installed and updated together with their App Server.
 

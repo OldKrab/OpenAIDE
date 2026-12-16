@@ -165,6 +165,8 @@ pub struct InitializeParams {
     /// Local workspace facts supplied by the App Shell for Project canonicalization.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_roots: Vec<ClientWorkspaceRoot>,
+    // The client builds against a baseline and checks for later additions
+    // using the returned ServerSnapshot (ADR-0062).
     /// The protocol version the client was built against. A client that ships
     /// separately from its App Server must send it; an omitted version is not checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]

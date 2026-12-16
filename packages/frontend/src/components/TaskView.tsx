@@ -8,7 +8,7 @@ import type {
   TaskSnapshot,
   TaskSummary,
 } from "@openaide/app-shell-contracts";
-import type { AppServerSession, BackendConnection, SubagentId, ToolImagePreview } from "@openaide/app-server-client";
+import type { AppServerSession, SubagentId, ToolImagePreview } from "@openaide/app-server-client";
 import type {
   AppState,
   TaskChatScrollState,
@@ -173,7 +173,7 @@ export function TaskView({
   onClosePlan?: () => Promise<void>;
   onAddToQueue?: (notBefore?: string) => void;
   fileBrowser?: TaskFileBrowserCallbacks;
-  fileViewer?: Pick<BackendConnection, "request">;
+  fileViewer?: Pick<AppServerSession, "request" | "supports">;
   headerActionsTarget?: HTMLElement | null;
   /** Where the less frequent header controls go; the bar itself when absent. */
   headerOverflowTarget?: HTMLElement | null;
@@ -230,9 +230,9 @@ export function TaskView({
   const quoteRequestSequence = useRef(0);
   const [quoteRequest, setQuoteRequest] = useState<{ id: number; taskId: string; text: string }>();
   const fileViewerEnabled = currentFrontendShell()?.fileViewer === true && fileViewerConnection !== undefined;
-  const fileReferences = useMemo(() => fileViewerEnabled && fileViewerConnection
+  const fileReferences = fileViewerEnabled && fileViewerConnection
     ? fileReferenceResolverFor(fileViewerConnection, snapshot.task.task_id)
-    : undefined, [fileViewerConnection, fileViewerEnabled, snapshot.task.task_id]);
+    : undefined;
   const queueOverlayRef = useCallback((node: HTMLDivElement | null) => (
     node ? installTaskQueueOverlayClearance(node) : undefined
   ), []);

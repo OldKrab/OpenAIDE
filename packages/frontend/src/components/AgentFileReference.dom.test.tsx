@@ -6,7 +6,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { FileReferenceMatch, FileReferenceResolution } from "@openaide/app-server-client";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { AgentFileOpenContext } from "./agentFileOpen";
-import { FileReferenceResolver, FileReferenceResolverContext } from "./fileReferenceResolver";
+import { FileReferenceResolver, FileReferenceResolverContext, fileReferenceResolverFor } from "./fileReferenceResolver";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,7 +43,7 @@ function mount() {
   return createRoot(container);
 }
 
-function inTask(resolver: FileReferenceResolver | undefined, openFile: (path: string, line?: number) => void, markdown: ReactElement) {
+function inTask(resolver: FileReferenceResolver | null | undefined, openFile: (path: string, line?: number) => void, markdown: ReactElement) {
   return (
     <AgentFileOpenContext.Provider value={openFile}>
       <FileReferenceResolverContext.Provider value={resolver}>{markdown}</FileReferenceResolverContext.Provider>
@@ -160,4 +160,15 @@ it("leaves plain text alone outside Chat or where no Task Workspace can answer",
 
   expect(resolve).not.toHaveBeenCalled();
   expect(document.querySelector('[role="link"]')).toBeNull();
+});
+
+it("keeps paths plain when the server cannot resolve references", async () => {
+  const connection = { request: vi.fn(), supports: () => false };
+  const resolver = fileReferenceResolverFor(connection, "task-1");
+  await render(mount(), inTask(resolver, vi.fn(), (
+    <AgentMarkdown linkProseFiles text="See src/view.ts and `/api/me`." />
+  )));
+  expect(document.querySelector("p")?.textContent).toBe("See src/view.ts and /api/me.");
+  expect(document.querySelector('[role="link"]')).toBeNull();
+  expect(connection.request).not.toHaveBeenCalled();
 });

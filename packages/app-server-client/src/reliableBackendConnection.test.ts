@@ -11,11 +11,15 @@ import {
   CLIENT_HEARTBEAT,
   CLIENT_INITIALIZE,
   CLIENT_PROBE,
+  CLIENT_SECRET_KEYS_CHANGED,
+  CLIENT_USER_ACTIVITY,
+  FILE_VIEWER_RESOLVE_REFERENCES,
   SECRET_READ,
   STATE_SUBSCRIBE,
   TASK_LIST,
   TASK_SEND,
   type ClientInstanceId,
+  type TaskId,
 } from "./generated/protocol";
 
 describe("ReliableBackendConnection", () => {
@@ -54,7 +58,7 @@ describe("ReliableBackendConnection", () => {
     connection.close();
   });
 
-  it("resolves a typed App Server request from the peer receive channel", async () => {
+  it("resolves a typed initialization and skips only unsupported notifications", async () => {
     const sent: RpcMessage[] = [];
     const listeners = new Set<(message: RpcMessage) => void>();
     const channel: RpcMessageChannel = {
@@ -77,13 +81,18 @@ describe("ReliableBackendConnection", () => {
       method: CLIENT_INITIALIZE,
     }));
 
+    const baseline = initializeResult("cursor-1", "server-1", 0);
     for (const receive of listeners) receive({
       jsonrpc: "2.0",
       id: "rpc-1",
-      result: { result: initializeResult() },
+      result: { result: baseline },
     });
 
-    await expect(initializing).resolves.toEqual(initializeResult());
+    await expect(initializing).resolves.toEqual(baseline);
+    connection.notify?.(CLIENT_USER_ACTIVITY, { notificationClientId: "notification-1" });
+    expect(sent).toHaveLength(1);
+    connection.notify?.(CLIENT_SECRET_KEYS_CHANGED, { keyIds: [], unknownHolder: false });
+    expect(sent[1]).toMatchObject({ method: CLIENT_SECRET_KEYS_CHANGED });
     connection.close();
   });
 
@@ -320,6 +329,31 @@ describe("ReliableBackendConnection", () => {
     transport.sendSecretRead("session-2");
     await vi.waitFor(() => expect(secretHandler).toHaveBeenCalledOnce());
     connection.close();
+  });
+
+  it("does not retry a rejected request on a replacement without that method", async () => {
+    const transport = createExpiringSessionTransport("client");
+    const connection = createReliableWebProxyBackendConnection({
+      endpointUrl: "http://app-server.test/rpc",
+      connectionId: "connection-1",
+      fetch: transport.fetch,
+    });
+    try {
+      await connection.initialize({
+        clientInstanceId: "client-1" as ClientInstanceId,
+        shell: { kind: "web" },
+        requestedSurface: { kind: "home" },
+      });
+      expect(connection.supports?.(FILE_VIEWER_RESOLVE_REFERENCES)).toBe(true);
+      await expect(connection.request(FILE_VIEWER_RESOLVE_REFERENCES, {
+        taskId: "task-1" as TaskId, references: ["file.ts"],
+      })).rejects.toThrow("Update OpenAIDE");
+      expect(transport.referenceSessions()).toEqual(["session-1"]);
+      expect(connection.supports?.(FILE_VIEWER_RESOLVE_REFERENCES)).toBe(false);
+      await expect(connection.request(TASK_LIST, { lifecycle: "open" })).resolves.toMatchObject({ tasks: [] });
+    } finally {
+      connection.close();
+    }
   });
 
   it("publishes the replacement initialization baseline after client liveness expires", async () => {
@@ -815,6 +849,7 @@ function createExpiringSessionTransport(
   const frames = new Map<string, Array<{ sequence: number; message: RpcMessage }>>();
   const initialized: string[] = [];
   const taskLists: string[] = [];
+  const references: string[] = [];
   const sentMessages: string[] = [];
   const secretResponses: string[] = [];
   const heartbeats: string[] = [];
@@ -940,6 +975,7 @@ function createExpiringSessionTransport(
             result: initializeResult(
               sessionId === "session-1" ? "cursor-1" : "cursor-2",
               sessionServers.get(sessionId) ?? "server-1",
+              references.length ? 0 : 5,
             ),
           },
         });
@@ -961,6 +997,11 @@ function createExpiringSessionTransport(
       if (message.method === TASK_SEND) {
         sentMessages.push(sessionId);
         return response(410, "session expired");
+      }
+      if (message.method === FILE_VIEWER_RESOLVE_REFERENCES) {
+        references.push(sessionId);
+        enqueueNotInitialized(sessionId, message.id);
+        return response(204, "");
       }
       if (message.method === TASK_LIST) {
         taskLists.push(sessionId);
@@ -994,6 +1035,7 @@ function createExpiringSessionTransport(
     frozenPolls: () => frozenPollCount,
     heartbeatSessions: () => heartbeats,
     initializedSessions: () => initialized,
+    referenceSessions: () => references,
     taskListSessions: () => taskLists,
     subscriptionSessions: () => subscriptions,
     secretResponseSessions: () => secretResponses,
@@ -1156,10 +1198,10 @@ function abortError() {
   return error;
 }
 
-function initializeResult(tag = "cursor-1", serverId = "server-1") {
+function initializeResult(tag = "cursor-1", serverId = "server-1", minor = 5) {
   return {
     snapshot: {
-      server: { serverId, protocolVersion: "v1", capabilities: {} },
+      server: { serverId, protocolVersion: { major: 5, minor }, capabilities: {} },
       stateRoot: { stateRootId: "root-1" },
       client: {
         clientInstanceId: "client-1",

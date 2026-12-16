@@ -16,6 +16,10 @@ import type {
   WorktreeRepositoryId,
 } from "./index";
 import {
+  AGENT_CHECK_FOR_UPDATES,
+  CLIENT_USER_ACTIVITY,
+  FILE_VIEWER_RESOLVE_REFERENCES,
+  TASK_AUDIO,
   NAVIGATION_SUBSCRIBE,
   NAVIGATION_UNSUBSCRIBE,
   NAVIGATION_UPDATE,
@@ -27,6 +31,25 @@ import type { NavigationViewParams } from "./generated/protocol";
 import { createAppServerSession } from "./appServerSession";
 
 describe("AppServerSession", () => {
+  it.each([
+    [0, []],
+    [1, [FILE_VIEWER_RESOLVE_REFERENCES]],
+    [2, [FILE_VIEWER_RESOLVE_REFERENCES, TASK_AUDIO]],
+    [3, [FILE_VIEWER_RESOLVE_REFERENCES, TASK_AUDIO]],
+    [4, [FILE_VIEWER_RESOLVE_REFERENCES, TASK_AUDIO, CLIENT_USER_ACTIVITY]],
+    [5, [FILE_VIEWER_RESOLVE_REFERENCES, TASK_AUDIO, CLIENT_USER_ACTIVITY, AGENT_CHECK_FOR_UPDATES]],
+  ] as const)("offers only the methods available on protocol 5.%i", async (minor, expected) => {
+    const raw = fakeConnection(async () => ({}));
+    const baseline = initializeResult();
+    baseline.snapshot.server.protocolVersion = { major: 5, minor };
+    raw.connection.initialize = async () => baseline;
+    const session = createAppServerSession(raw.connection, recordingLogger());
+    await session.initialize(initializeParams());
+    const methods = [FILE_VIEWER_RESOLVE_REFERENCES, TASK_AUDIO, CLIENT_USER_ACTIVITY, AGENT_CHECK_FOR_UPDATES] as const;
+    expect(methods.filter(method => session.supports?.(method))).toEqual(expected);
+    session.close();
+  });
+
   it("keeps initialization behind a recovery that supersedes its first scope baseline", async () => {
     vi.useFakeTimers();
     const obsolete = deferred<StateSubscribeResult>();
