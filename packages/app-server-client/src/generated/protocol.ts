@@ -41,6 +41,7 @@ export const AGENT_PROBE = "agent/probe" as const;
 export const AGENT_AUTHENTICATE = "agent/authenticate" as const;
 export const AGENT_CANCEL_AUTHENTICATE = "agent/cancelAuthenticate" as const;
 export const AGENT_LOGOUT = "agent/logout" as const;
+export const AGENT_CHECK_FOR_UPDATES = "agent/checkForUpdates" as const;
 export const AGENT_REFRESH_ACCOUNT_LIMITS = "agent/refreshAccountLimits" as const;
 export const AGENT_LIST_SESSIONS = "agent/listSessions" as const;
 export const AGENT_CREATE_CUSTOM = "agent/createCustom" as const;
@@ -501,7 +502,11 @@ expectedMethodId?: string | null, };
 
 export type AgentLogoutResult = { agents: AgentCollectionSnapshot, };
 
+export type AgentCheckForUpdatesParams = { agentId: AgentId, };
+
 export type AgentRefreshAccountLimitsParams = { agentId: AgentId, };
+
+export type AgentCheckForUpdatesResult = { started: boolean, };
 
 export type AgentRefreshAccountLimitsResult = {
 /**
@@ -552,7 +557,7 @@ export type AgentSettingsDetailsParams = Record<symbol, never>;
 
 export type AgentSettingsDetailsResult = { generatedAt: string, agents: Array<AgentSettingsDetail>, };
 
-export type AgentSettingsDetail = { agentId: AgentId, label: string, enabled: boolean, sourceKind: AgentSettingsSourceKind, icon: string, transport: AgentSettingsTransport, status: AgentSettingsStatus, setupReason?: AgentSetupReason | null, launchLabel: string, commandLine?: string | null, env?: Array<AgentSettingsEnvRow>, description: string, capabilities?: Array<string>, authMethods?: Array<AgentSettingsAuthMethod>, logoutSupported?: boolean,
+export type AgentSettingsDetail = { integrationUpdate?: AgentIntegrationUpdate | null, agentId: AgentId, label: string, enabled: boolean, sourceKind: AgentSettingsSourceKind, icon: string, transport: AgentSettingsTransport, status: AgentSettingsStatus, setupReason?: AgentSetupReason | null, launchLabel: string, commandLine?: string | null, env?: Array<AgentSettingsEnvRow>, description: string, capabilities?: Array<string>, authMethods?: Array<AgentSettingsAuthMethod>, logoutSupported?: boolean,
 /**
  * True when signing out would interrupt a running Task for this Agent.
  */
@@ -1639,7 +1644,7 @@ export type ProjectSummary = { projectId: ProjectId, label: string, workspaceRoo
 
 export type AgentCollectionSnapshot = { agents: Array<AgentSummary>, };
 
-export type AgentSummary = { agentId: AgentId, label: string,
+export type AgentSummary = { integrationUpdate?: AgentIntegrationUpdate | null, agentId: AgentId, label: string,
 /**
  * Configured display icon id for this Agent. Unknown ids stay opaque here and
  * are normalized by the Frontend, which owns icon rendering.
@@ -1681,6 +1686,8 @@ failure?: string | null, };
 export type AgentSignInPhase = "starting" | "awaitingUser" | "awaitingTerminal" | "failed";
 
 export type AgentCapabilities = { resumeTasks?: boolean, deleteNativeSessions?: boolean, forkNativeSessions?: boolean, };
+
+export type AgentIntegrationUpdate = { runtimeVersion: string, checking: boolean, failed: boolean, minimumOpenAideVersion?: string | null, };
 
 export type AgentAccountLimits = {
 /**
@@ -2047,7 +2054,7 @@ export type PendingRequestScope = { "kind": "client", clientInstanceId: ClientIn
 
 export type PendingRequestKind = "permission" | "question" | "secret" | "shellCapability";
 
-export type ProtocolMethod = typeof CLIENT_PROBE | typeof CLIENT_INITIALIZE | typeof CLIENT_CAPABILITIES_CHANGED | typeof CLIENT_HEARTBEAT | typeof CLIENT_DETACH | typeof PENDING_REQUEST_RESOLVE | typeof STATE_SUBSCRIBE | typeof STATE_UNSUBSCRIBE | typeof DIAGNOSTICS_GET_RUNTIME | typeof DIAGNOSTICS_RECORD_CLIENT_EVENTS | typeof SUPPORT_RECOVER_STUCK_SESSIONS | typeof AGENT_PROBE | typeof AGENT_AUTHENTICATE | typeof AGENT_LIST_SESSIONS | typeof AGENT_CREATE_CUSTOM | typeof AGENT_UPDATE_CUSTOM_METADATA | typeof AGENT_REPLACE_CUSTOM | typeof AGENT_DELETE_CUSTOM | typeof AGENT_SET_ENABLED | typeof SETTINGS_GET_AGENT_DETAILS | typeof SETTINGS_GET_MCP_SERVERS | typeof MCP_GET_SERVER_DETAILS | typeof MCP_CREATE_SERVER | typeof MCP_UPDATE_SERVER | typeof MCP_DELETE_SERVER | typeof MCP_SET_SERVER_ENABLED | typeof SETTINGS_GET_SKILLS | typeof SETTINGS_GET_SKILL_DETAILS | typeof SETTINGS_GET_PREFERENCES | typeof SETTINGS_UPDATE_PREFERENCES | typeof SETTINGS_UPDATE_NEW_TASK_DEFAULTS | typeof SETTINGS_GET_RUNTIME | typeof SETTINGS_UPDATE_RUNTIME | typeof ATTACHMENT_LIST_ROOTS | typeof ATTACHMENT_LIST_DIRECTORY | typeof ATTACHMENT_CREATE_FILE_REFERENCE | typeof ATTACHMENT_CREATE_LOCAL_FILE_REFERENCES | typeof ATTACHMENT_CREATE_PASTED_IMAGE | typeof ATTACHMENT_CREATE_EMBEDDED_CANDIDATE | typeof ATTACHMENT_CONFIRM_EMBEDDED | typeof ATTACHMENT_REFRESH_HANDLES | typeof ATTACHMENT_RELEASE | typeof ATTACHMENT_TRANSFER | typeof ATTACHMENT_REVEAL | typeof ATTACHMENT_REVEAL_SENT | typeof SHELL_RESOLVE_FILE_REVEAL | typeof WORKSPACE_LIST_ROOTS | typeof WORKSPACE_LIST_DIRECTORY | typeof WORKTREE_REFRESH | typeof WORKTREE_CREATE | typeof WORKTREE_RECREATE | typeof WORKTREE_REMOVAL_PREFLIGHT | typeof WORKTREE_REMOVE | typeof WORKTREE_RENAME | typeof WORKTREE_RESOLVE_FOLDER | typeof WORKTREE_LINKED_TASKS | typeof TASK_ACQUIRE | typeof TASK_ACQUIRE_IN_WORKTREE | typeof TASK_SEARCH_FILES | typeof TASK_ADOPT_NATIVE_SESSION | typeof TASK_SEND | typeof TASK_RESOLVE_CONFIG_PREFERENCES | typeof TASK_SET_CONFIG_OPTION | typeof TASK_SET_TITLE | typeof TASK_CANCEL | typeof TASK_STOP_BACKGROUND_COMMAND | typeof TASK_STOP_SUBAGENT | typeof TASK_OPEN | typeof TASK_MARK_READ | typeof TASK_CHAT_PAGE | typeof TASK_LIST | typeof TASK_NAVIGATION_REFRESH | typeof TASK_NAVIGATION_SEARCH | typeof NAVIGATION_SUBSCRIBE | typeof NAVIGATION_UPDATE | typeof NAVIGATION_UNSUBSCRIBE | typeof NATIVE_SESSION_ARCHIVE | typeof NATIVE_SESSION_SET_TITLE | typeof NATIVE_SESSION_SET_PINNED | typeof NATIVE_SESSION_RESTORE | typeof TASK_RELEASE | typeof TASK_ARCHIVE | typeof TASK_RESTORE | typeof CLIENT_UPDATE_SHUTDOWN_PREPARE | typeof CLIENT_UPDATE_SHUTDOWN_COMMIT | typeof CLIENT_UPDATE_SHUTDOWN_ABORT | typeof DIAGNOSTICS_LIST_SUPPORT_EXPORT | typeof DIAGNOSTICS_CREATE_SUPPORT_EXPORT | typeof PROJECT_ADD | typeof PROJECT_RENAME | typeof PROJECT_REMOVE | typeof PROJECT_REFRESH | typeof TASK_QUEUE_APPEND | typeof TASK_QUEUE_REMOVE | typeof TASK_QUEUE_TAKE | typeof TASK_QUEUE_MOVE | typeof TASK_SET_PERMISSION_POLICY | typeof TASK_SET_PINNED | typeof TASK_CLOSE_PLAN | typeof TASK_TOOL_IMAGE_PREVIEW | typeof FILE_VIEWER_LIST_DIRECTORY | typeof FILE_VIEWER_SEARCH | typeof FILE_VIEWER_EXISTING_FILES | typeof FILE_VIEWER_CHANGES | typeof FILE_VIEWER_DIFF | typeof FILE_VIEWER_OPEN | typeof FILE_VIEWER_OPEN_FROM_HANDLE | typeof FILE_VIEWER_REFRESH | typeof FILE_VIEWER_RELEASE | typeof TASK_COMPOSER_HISTORY | typeof SETTINGS_RESET_TASK_HISTORY | typeof NATIVE_SESSION_DELETE | typeof NATIVE_SESSION_FORK | typeof TASK_RELOAD_NATIVE_SESSION | typeof TASK_ARCHIVE_OLDER | typeof AGENT_CANCEL_AUTHENTICATE | typeof AGENT_LOGOUT | typeof AGENT_REFRESH_ACCOUNT_LIMITS | typeof TASK_QUEUE_RESUME | typeof DEVICES_CREATE_INVITE | typeof DEVICES_CANCEL_INVITE | typeof DEVICES_REMOVE | typeof DEVICES_SET_RELAY | typeof DEVICES_RELAY_PEOPLE | typeof DEVICES_RELAY_ADD_PERSON | typeof DEVICES_RELAY_REVOKE_PERSON | typeof CLIENT_REPLACEMENT_IMPACT | typeof TASK_ATTENTION_WAIT | typeof TERMINALS_OPEN | typeof TERMINALS_ATTACH | typeof TERMINALS_CLOSE | typeof TASK_IMAGE | typeof TASK_AUDIO | typeof WORKSPACE_CREATE_DIRECTORY | typeof FILE_VIEWER_RESOLVE_REFERENCES;
+export type ProtocolMethod = typeof CLIENT_PROBE | typeof CLIENT_INITIALIZE | typeof CLIENT_CAPABILITIES_CHANGED | typeof CLIENT_HEARTBEAT | typeof CLIENT_DETACH | typeof PENDING_REQUEST_RESOLVE | typeof STATE_SUBSCRIBE | typeof STATE_UNSUBSCRIBE | typeof DIAGNOSTICS_GET_RUNTIME | typeof DIAGNOSTICS_RECORD_CLIENT_EVENTS | typeof SUPPORT_RECOVER_STUCK_SESSIONS | typeof AGENT_PROBE | typeof AGENT_AUTHENTICATE | typeof AGENT_LIST_SESSIONS | typeof AGENT_CREATE_CUSTOM | typeof AGENT_UPDATE_CUSTOM_METADATA | typeof AGENT_REPLACE_CUSTOM | typeof AGENT_DELETE_CUSTOM | typeof AGENT_SET_ENABLED | typeof SETTINGS_GET_AGENT_DETAILS | typeof SETTINGS_GET_MCP_SERVERS | typeof MCP_GET_SERVER_DETAILS | typeof MCP_CREATE_SERVER | typeof MCP_UPDATE_SERVER | typeof MCP_DELETE_SERVER | typeof MCP_SET_SERVER_ENABLED | typeof SETTINGS_GET_SKILLS | typeof SETTINGS_GET_SKILL_DETAILS | typeof SETTINGS_GET_PREFERENCES | typeof SETTINGS_UPDATE_PREFERENCES | typeof SETTINGS_UPDATE_NEW_TASK_DEFAULTS | typeof SETTINGS_GET_RUNTIME | typeof SETTINGS_UPDATE_RUNTIME | typeof ATTACHMENT_LIST_ROOTS | typeof ATTACHMENT_LIST_DIRECTORY | typeof ATTACHMENT_CREATE_FILE_REFERENCE | typeof ATTACHMENT_CREATE_LOCAL_FILE_REFERENCES | typeof ATTACHMENT_CREATE_PASTED_IMAGE | typeof ATTACHMENT_CREATE_EMBEDDED_CANDIDATE | typeof ATTACHMENT_CONFIRM_EMBEDDED | typeof ATTACHMENT_REFRESH_HANDLES | typeof ATTACHMENT_RELEASE | typeof ATTACHMENT_TRANSFER | typeof ATTACHMENT_REVEAL | typeof ATTACHMENT_REVEAL_SENT | typeof SHELL_RESOLVE_FILE_REVEAL | typeof WORKSPACE_LIST_ROOTS | typeof WORKSPACE_LIST_DIRECTORY | typeof WORKTREE_REFRESH | typeof WORKTREE_CREATE | typeof WORKTREE_RECREATE | typeof WORKTREE_REMOVAL_PREFLIGHT | typeof WORKTREE_REMOVE | typeof WORKTREE_RENAME | typeof WORKTREE_RESOLVE_FOLDER | typeof WORKTREE_LINKED_TASKS | typeof TASK_ACQUIRE | typeof TASK_ACQUIRE_IN_WORKTREE | typeof TASK_SEARCH_FILES | typeof TASK_ADOPT_NATIVE_SESSION | typeof TASK_SEND | typeof TASK_RESOLVE_CONFIG_PREFERENCES | typeof TASK_SET_CONFIG_OPTION | typeof TASK_SET_TITLE | typeof TASK_CANCEL | typeof TASK_STOP_BACKGROUND_COMMAND | typeof TASK_STOP_SUBAGENT | typeof TASK_OPEN | typeof TASK_MARK_READ | typeof TASK_CHAT_PAGE | typeof TASK_LIST | typeof TASK_NAVIGATION_REFRESH | typeof TASK_NAVIGATION_SEARCH | typeof NAVIGATION_SUBSCRIBE | typeof NAVIGATION_UPDATE | typeof NAVIGATION_UNSUBSCRIBE | typeof NATIVE_SESSION_ARCHIVE | typeof NATIVE_SESSION_SET_TITLE | typeof NATIVE_SESSION_SET_PINNED | typeof NATIVE_SESSION_RESTORE | typeof TASK_RELEASE | typeof TASK_ARCHIVE | typeof TASK_RESTORE | typeof CLIENT_UPDATE_SHUTDOWN_PREPARE | typeof CLIENT_UPDATE_SHUTDOWN_COMMIT | typeof CLIENT_UPDATE_SHUTDOWN_ABORT | typeof DIAGNOSTICS_LIST_SUPPORT_EXPORT | typeof DIAGNOSTICS_CREATE_SUPPORT_EXPORT | typeof PROJECT_ADD | typeof PROJECT_RENAME | typeof PROJECT_REMOVE | typeof PROJECT_REFRESH | typeof TASK_QUEUE_APPEND | typeof TASK_QUEUE_REMOVE | typeof TASK_QUEUE_TAKE | typeof TASK_QUEUE_MOVE | typeof TASK_SET_PERMISSION_POLICY | typeof TASK_SET_PINNED | typeof TASK_CLOSE_PLAN | typeof TASK_TOOL_IMAGE_PREVIEW | typeof FILE_VIEWER_LIST_DIRECTORY | typeof FILE_VIEWER_SEARCH | typeof FILE_VIEWER_EXISTING_FILES | typeof FILE_VIEWER_CHANGES | typeof FILE_VIEWER_DIFF | typeof FILE_VIEWER_OPEN | typeof FILE_VIEWER_OPEN_FROM_HANDLE | typeof FILE_VIEWER_REFRESH | typeof FILE_VIEWER_RELEASE | typeof TASK_COMPOSER_HISTORY | typeof SETTINGS_RESET_TASK_HISTORY | typeof NATIVE_SESSION_DELETE | typeof NATIVE_SESSION_FORK | typeof TASK_RELOAD_NATIVE_SESSION | typeof TASK_ARCHIVE_OLDER | typeof AGENT_CANCEL_AUTHENTICATE | typeof AGENT_LOGOUT | typeof AGENT_CHECK_FOR_UPDATES | typeof AGENT_REFRESH_ACCOUNT_LIMITS | typeof TASK_QUEUE_RESUME | typeof DEVICES_CREATE_INVITE | typeof DEVICES_CANCEL_INVITE | typeof DEVICES_REMOVE | typeof DEVICES_SET_RELAY | typeof DEVICES_RELAY_PEOPLE | typeof DEVICES_RELAY_ADD_PERSON | typeof DEVICES_RELAY_REVOKE_PERSON | typeof CLIENT_REPLACEMENT_IMPACT | typeof TASK_ATTENTION_WAIT | typeof TERMINALS_OPEN | typeof TERMINALS_ATTACH | typeof TERMINALS_CLOSE | typeof TASK_IMAGE | typeof TASK_AUDIO | typeof WORKSPACE_CREATE_DIRECTORY | typeof FILE_VIEWER_RESOLVE_REFERENCES;
 export type RequestParamsByMethod = {
   [FILE_VIEWER_LIST_DIRECTORY]: ProjectFilesParams;
   [FILE_VIEWER_SEARCH]: ProjectFilesParams;
@@ -2076,6 +2083,7 @@ export type RequestParamsByMethod = {
   [AGENT_AUTHENTICATE]: AgentAuthenticateParams;
   [AGENT_CANCEL_AUTHENTICATE]: AgentCancelAuthenticateParams;
   [AGENT_LOGOUT]: AgentLogoutParams;
+  [AGENT_CHECK_FOR_UPDATES]: AgentCheckForUpdatesParams;
   [AGENT_REFRESH_ACCOUNT_LIMITS]: AgentRefreshAccountLimitsParams;
   [AGENT_LIST_SESSIONS]: AgentListSessionsParams;
   [AGENT_CREATE_CUSTOM]: AgentCreateCustomParams;
@@ -2214,6 +2222,7 @@ export type ResponseResultByMethod = {
   [AGENT_AUTHENTICATE]: AgentAuthenticateResult;
   [AGENT_CANCEL_AUTHENTICATE]: AgentCancelAuthenticateResult;
   [AGENT_LOGOUT]: AgentLogoutResult;
+  [AGENT_CHECK_FOR_UPDATES]: AgentCheckForUpdatesResult;
   [AGENT_REFRESH_ACCOUNT_LIMITS]: AgentRefreshAccountLimitsResult;
   [AGENT_LIST_SESSIONS]: AgentListSessionsResult;
   [AGENT_CREATE_CUSTOM]: AgentCreateCustomResult;
@@ -2357,6 +2366,7 @@ export type AgentProbeResponse = ResponseEnvelope<AgentProbeResult>;
 export type AgentAuthenticateResponse = ResponseEnvelope<AgentAuthenticateResult>;
 export type AgentCancelAuthenticateResponse = ResponseEnvelope<AgentCancelAuthenticateResult>;
 export type AgentLogoutResponse = ResponseEnvelope<AgentLogoutResult>;
+export type AgentCheckForUpdatesResponse = ResponseEnvelope<AgentCheckForUpdatesResult>;
 export type AgentRefreshAccountLimitsResponse = ResponseEnvelope<AgentRefreshAccountLimitsResult>;
 export type AgentListSessionsResponse = ResponseEnvelope<AgentListSessionsResult>;
 export type AgentCreateCustomResponse = ResponseEnvelope<AgentCreateCustomResult>;
@@ -2452,4 +2462,4 @@ export type TypedServerRequest<M extends ServerRequestMethod> = ServerRequestEnv
   method: M;
 };
 
-export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 4 };
+export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 5 };

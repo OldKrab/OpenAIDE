@@ -78,6 +78,19 @@ pub struct AgentLogoutResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentCheckForUpdatesParams {
+    pub agent_id: AgentId,
+}
+
+/// Completion and errors arrive through the Agent collection, even on other clients.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCheckForUpdatesResult {
+    pub started: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentRefreshAccountLimitsParams {
     pub agent_id: AgentId,
 }
@@ -285,6 +298,8 @@ pub struct AgentSettingsDetailsResult {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingsDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_update: Option<crate::snapshot::AgentIntegrationUpdate>,
     pub agent_id: AgentId,
     pub label: String,
     pub enabled: bool,

@@ -72,6 +72,7 @@ use std::time::Duration;
 mod active_session_runtime;
 mod codex_collaboration;
 mod compaction;
+mod integration_release;
 #[cfg(unix)]
 mod process_idle_runtime;
 mod replayed_user_media;

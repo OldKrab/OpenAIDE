@@ -128,7 +128,7 @@ fn built_in_agent_settings_show_what_is_really_started() {
             .expect("the launch label names the fork commit");
         assert_eq!(build.len(), 12, "{label}");
     }
-    assert!(launch(OPENCODE_AGENT_ID).ends_with(" acp"));
+    assert!(launch(OPENCODE_AGENT_ID).starts_with("opencode-ai@"));
 }
 
 #[test]

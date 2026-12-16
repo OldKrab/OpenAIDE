@@ -9,7 +9,7 @@ use openaide_app_server_protocol::envelopes::RequestMeta;
 use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::ClientInstanceId;
 use openaide_app_server_protocol::methods::{
-    AGENT_AUTHENTICATE, AGENT_LIST_SESSIONS, AGENT_LOGOUT, AGENT_PROBE,
+    AGENT_AUTHENTICATE, AGENT_CHECK_FOR_UPDATES, AGENT_LIST_SESSIONS, AGENT_LOGOUT, AGENT_PROBE,
     AGENT_REFRESH_ACCOUNT_LIMITS, AGENT_SET_ENABLED, AGENT_UPDATE_CUSTOM_METADATA,
 };
 use openaide_app_server_protocol::task::{
@@ -77,6 +77,12 @@ impl RpcGateway {
                         Ok(result)
                     },
                 )
+            }
+            AGENT_CHECK_FOR_UPDATES => {
+                let settings = self.agent_settings_details.clone();
+                self.outside(request, params, move |_, params| {
+                    settings.check_for_updates(params)
+                })
             }
             AGENT_REFRESH_ACCOUNT_LIMITS => {
                 let authenticate = self.agent_authenticate.clone();

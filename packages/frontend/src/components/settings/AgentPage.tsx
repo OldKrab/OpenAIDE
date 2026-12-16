@@ -49,6 +49,7 @@ export function AgentPage({
   onCancelAuthentication,
   onCancelDraft,
   onDelete,
+  onCheckForUpdates,
   onLogout,
   onSave,
   onSetAvailable,
@@ -68,6 +69,7 @@ export function AgentPage({
   onCancelAuthentication?: (agentId: string) => void | Promise<void>;
   onCancelDraft: () => void;
   onDelete: () => void;
+  onCheckForUpdates?: (agentId: string) => Promise<void>;
   onLogout?: (agentId: string) => boolean | void | Promise<boolean | void>;
   onSave: () => void;
   onSetAvailable: (enabled: boolean) => void;
@@ -80,6 +82,7 @@ export function AgentPage({
   selected?: AgentSettingsRecord;
 }) {
   const custom = isCreating || selected?.source_kind === "custom";
+  const update = custom ? undefined : selected?.integrationUpdate;
   const title = isCreating ? draft.label.trim() || "New agent" : selected?.label ?? draft.label;
   const available = dirty || isCreating ? draft.enabled : selected?.enabled ?? draft.enabled;
   return (
@@ -121,8 +124,24 @@ export function AgentPage({
         ) : selected ? (
           <div className="settings-card settings-form">
             <div className="settings-field">
-              <span>Runs</span>
-              <code className="settings-mono settings-command">{selected.launch_label}</code>
+              <span>{update ? "Runtime" : "Runs"}</span>
+              {update ? (
+                <>
+                  <strong>{title} {update.runtimeVersion}</strong>
+                  {update.failed ? <SettingsInlineError>Update failed. OpenAIDE will check again automatically.</SettingsInlineError> : null}
+                  {update.minimumOpenAideVersion ? (
+                    <small>The latest version requires OpenAIDE {update.minimumOpenAideVersion} or newer.</small>
+                  ) : null}
+                  {selected.enabled && onCheckForUpdates ? (
+                    <div>
+                      <SettingsButton busy={update.checking} onClick={() => void onCheckForUpdates(selected.id)} variant="quiet">
+                        {update.checking ? "Checking…" : "Check for updates"}
+                      </SettingsButton>
+                    </div>
+                  ) : null}
+                  {saveError ? <SettingsInlineError>{saveError}</SettingsInlineError> : null}
+                </>
+              ) : <code className="settings-mono settings-command">{selected.launch_label}</code>}
               <small>Set by OpenAIDE. Add a custom agent to run a different build.</small>
             </div>
           </div>

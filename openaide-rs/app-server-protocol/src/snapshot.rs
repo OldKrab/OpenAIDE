@@ -159,7 +159,19 @@ pub struct AgentCollectionSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentIntegrationUpdate {
+    pub runtime_version: String,
+    pub checking: bool,
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_open_aide_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_update: Option<AgentIntegrationUpdate>,
     pub agent_id: AgentId,
     pub label: String,
     /// Configured display icon id for this Agent. Unknown ids stay opaque here and

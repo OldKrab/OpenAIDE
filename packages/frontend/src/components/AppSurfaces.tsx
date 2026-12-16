@@ -484,6 +484,7 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
         frameHeaderPlacement={desktopSettingsTitleBarPlacement}
         onAuthenticate={authenticateAndReturn}
         onCancelAuthentication={callbacks.settings.cancelAgentAuthentication}
+        onCheckForUpdates={callbacks.settings.checkAgentUpdates}
         onLogout={callbacks.settings.logoutAgent}
         onBackToApp={backFromSettings}
         onCreateCustomAgent={callbacks.settings.createCustomAgent}

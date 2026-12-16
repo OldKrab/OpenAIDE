@@ -347,3 +347,22 @@ it("shows the command a built-in Agent really runs", async () => {
   expect(page.querySelector("code")?.textContent).toBe("/usr/bin/npx -y @openaide/claude-agent-acp@1.2.3");
   expect(page.textContent).not.toContain("stdio");
 });
+
+it("checks a managed runtime from its details and leaves Custom Agents alone", async () => {
+  const onCheckForUpdates = vi.fn(async () => undefined);
+  const integrationUpdate = { runtimeVersion: "1.2.3", checking: false, failed: true, minimumOpenAideVersion: "0.14.0" };
+  await mountSettings({
+    state: agentsState([builtInAgent({ integrationUpdate }), customAgent()]),
+    onCheckForUpdates,
+  });
+  await click("Open Codex");
+  expect(pageText()).toContain("Codex 1.2.3");
+  expect(pageText()).toContain("requires OpenAIDE 0.14.0");
+  expect(pageText()).toContain("Update failed");
+  await click("Check for updates");
+  expect(onCheckForUpdates).toHaveBeenCalledExactlyOnceWith("codex");
+  unmount();
+  await mountSettings({ state: agentsState(), onCheckForUpdates });
+  await click("Open Local Agent");
+  expect(buttons("Check for updates")).toHaveLength(0);
+});

@@ -73,6 +73,7 @@ export function agentCollectionAction(agents: AgentCollectionSnapshot): AppActio
       status: agentSettingsStatusFromProtocol(agent.status),
       setupReason: agent.setupReason ?? undefined,
       signIn: agentSignInFlowFromProtocol(agent.signIn),
+      integrationUpdate: agent.integrationUpdate ?? undefined,
     })),
   };
 }

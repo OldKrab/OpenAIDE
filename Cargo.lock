@@ -3630,6 +3630,8 @@ dependencies = [
  "qrcode",
  "regex",
  "reqwest",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml",

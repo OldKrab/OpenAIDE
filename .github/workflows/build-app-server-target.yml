@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OPENAIDE_AGENT_PUBLIC_KEY: ${{ vars.OPENAIDE_AGENT_PUBLIC_KEY }}
+
 jobs:
   build:
     name: Build ${{ inputs.target }} App Server

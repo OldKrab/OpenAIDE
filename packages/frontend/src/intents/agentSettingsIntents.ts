@@ -1,6 +1,7 @@
 import {
   AGENT_AUTHENTICATE,
   AGENT_CANCEL_AUTHENTICATE,
+  AGENT_CHECK_FOR_UPDATES,
   AGENT_CREATE_CUSTOM,
   AGENT_DELETE_CUSTOM,
   AGENT_LOGOUT,
@@ -158,6 +159,13 @@ export async function cancelAgentAuthenticationThroughBackend(
   const result = await backendConnection.request(AGENT_CANCEL_AUTHENTICATE, { agentId: agentId as AgentId });
   applyAgentMutationResult(context, result.agents);
   await refreshAgentSettingsThroughBackend(context);
+  return true;
+}
+
+/** A check is acknowledged immediately. Every client observes progress in the Agent collection. */
+export async function checkAgentUpdatesThroughBackend(context: AgentSettingsIntentContext, agentId: string) {
+  if (!context.backendConnection) return false;
+  await context.backendConnection.request(AGENT_CHECK_FOR_UPDATES, { agentId: agentId as AgentId });
   return true;
 }
 
@@ -475,6 +483,7 @@ function applyAgentMutationResult(
       status: agentSettingsStatusFromProtocol(agent.status),
       setupReason: agent.setupReason ?? undefined,
       signIn: agentSignInFlowFromProtocol(agent.signIn),
+      integrationUpdate: agent.integrationUpdate ?? undefined,
     })),
   });
   const action = fallbackAgentActionFromProtocol(agents, context.currentAgentId);

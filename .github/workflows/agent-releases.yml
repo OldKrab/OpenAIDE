@@ -1,0 +1,28 @@
+name: Check stable Agent integrations
+on:
+  schedule:
+    - cron: "23 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - adapters/**
+      - packages/app-shell-contracts/src/agentCatalog/**/package*.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && vars.AGENT_RELEASE_MINIMUMS != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [codex, claude-code, opencode]
+    uses: ./.github/workflows/agent-release.yml
+    with:
+      agent: ${{ matrix.agent }}
+      minimum: ${{ fromJSON(vars.AGENT_RELEASE_MINIMUMS)[matrix.agent] }}
+    secrets:
+      signingKey: ${{ secrets.AGENT_SIGNING_KEY }}
+      distributionToken: ${{ secrets.AGENT_DISTRIBUTION_TOKEN }}

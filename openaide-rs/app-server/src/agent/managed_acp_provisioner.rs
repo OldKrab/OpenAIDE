@@ -25,7 +25,11 @@ use crate::agent::status_cache::AgentStatusCache;
 use crate::protocol::errors::RuntimeError;
 
 mod embedded;
+mod pruning;
+mod release;
+use pruning::{prune_old_versions, prune_unleased_version};
 mod runtime;
+mod updates;
 use embedded::AdapterFault;
 pub(crate) use runtime::ManagedAcpRuntime;
 const MANAGED_MARKER: &str = ".openaide-managed";
@@ -33,6 +37,7 @@ const MANAGED_MARKER: &str = ".openaide-managed";
 #[derive(Debug)]
 pub(crate) struct PreparedManagedAcpLaunch {
     pub(crate) config: AcpAgentConfig,
+    pub(crate) candidate: Option<(ManagedAcpRuntime, u64)>,
     pub(crate) lease: Option<Arc<File>>,
 }
 
@@ -44,6 +49,7 @@ pub(crate) trait ManagedAcpInstaller: Send + Sync {
 pub(crate) struct ManagedAcpProvisioner {
     storage_root: PathBuf,
     installer: Arc<dyn ManagedAcpInstaller>,
+    releases: Option<Arc<release::Releases>>,
     /// Replaces each runtime's own install bound; tests shorten lock waits with it.
     timeout: Option<Duration>,
     statuses: AgentStatusCache,
@@ -54,6 +60,7 @@ impl ManagedAcpProvisioner {
     pub(crate) fn new_with_statuses(storage_root: PathBuf, statuses: AgentStatusCache) -> Self {
         Self {
             storage_root,
+            releases: release::Releases::configured().map(Arc::new),
             installer: Arc::new(NpmManagedAcpInstaller),
             timeout: None,
             statuses,
@@ -68,6 +75,7 @@ impl ManagedAcpProvisioner {
     ) -> Self {
         Self {
             storage_root,
+            releases: None,
             installer,
             timeout: None,
             statuses: AgentStatusCache::default(),
@@ -83,6 +91,7 @@ impl ManagedAcpProvisioner {
     ) -> Self {
         Self {
             storage_root,
+            releases: None,
             installer,
             timeout: Some(timeout),
             statuses: AgentStatusCache::default(),
@@ -98,6 +107,7 @@ impl ManagedAcpProvisioner {
     ) -> Self {
         Self {
             storage_root,
+            releases: None,
             installer,
             timeout: None,
             statuses,
@@ -113,6 +123,7 @@ impl ManagedAcpProvisioner {
     ) -> Self {
         Self {
             storage_root,
+            releases: None,
             installer,
             timeout: None,
             statuses: AgentStatusCache::default(),
@@ -129,6 +140,7 @@ impl ManagedAcpProvisioner {
         let Some(runtime) = config.managed_runtime() else {
             return Ok(PreparedManagedAcpLaunch {
                 config,
+                candidate: None,
                 lease: None,
             });
         };
@@ -139,7 +151,8 @@ impl ManagedAcpProvisioner {
         fs::create_dir_all(&runtimes_root)
             .map_err(|error| provisioning_io_error(runtime, error))?;
         let version_root = runtimes_root.join(&package.runtime_id);
-        let cache_hit = self.valid_installation(runtime, &version_root, Check::Launch);
+        let cache_hit = self.has_selection(runtime)
+            || self.valid_installation(runtime, &version_root, Check::Launch);
         let previous_status = (!cache_hit).then(|| self.statuses.begin_installation(agent_id));
         let started_at = Instant::now();
         let fields = |extra: serde_json::Value| {
@@ -161,6 +174,9 @@ impl ManagedAcpProvisioner {
             crate::logging::info(&runtime.event("started"), fields(json!({})));
         }
 
+        if !cache_hit {
+            self.first_use(runtime);
+        }
         let result = self.prepare_managed_launch(runtime, config, &runtimes_root, &version_root);
         match result {
             Ok(launch) => {
@@ -208,18 +224,28 @@ impl ManagedAcpProvisioner {
         lock_exclusive_until(runtime, &install_lock, Instant::now() + timeout)?;
         cleanup_stale_staging(runtimes_root);
 
-        if !self.valid_installation(runtime, version_root, Check::Passive) {
+        let selected = self.for_launch(runtime);
+        let version_root = selected
+            .as_ref()
+            .map(|(_, dir)| dir.as_path())
+            .unwrap_or(version_root);
+        if selected.is_none() && !self.valid_installation(runtime, version_root, Check::Passive) {
             if version_root.exists() {
                 remove_invalid_installation(runtime, version_root)?;
             }
             let staging =
                 runtimes_root.join(format!(".{runtime_id}.installing-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&staging).map_err(io_error)?;
-            let result = self
-                .installer
-                .install(runtime, &staging)
+            let result = write_installer_manifest(runtime, &staging)
+                .and_then(|_| self.installer.install(runtime, &staging))
                 .map_err(|message| provisioning_installer_error(runtime, message))
-                .and_then(|_| unpack_embedded_adapter(runtime, &staging))
+                .and_then(|_| {
+                    if runtime == ManagedAcpRuntime::OpenCode {
+                        Ok(())
+                    } else {
+                        unpack_embedded_adapter(runtime, &staging)
+                    }
+                })
                 .and_then(|_| {
                     self.validate_installation(runtime, &staging, Check::Staged)?;
                     fs::write(staging.join(MANAGED_MARKER), managed_marker(runtime))
@@ -254,7 +280,16 @@ impl ManagedAcpProvisioner {
                 process_path_argument(&windows_codex_binary(version_root), true),
             ));
         }
+        if runtime == ManagedAcpRuntime::OpenCode {
+            config.command =
+                process_path_argument(&runtime::opencode_binary(version_root), self.windows);
+            config.args = vec!["acp".into()];
+            config
+                .env
+                .push(("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into()));
+        }
         Ok(PreparedManagedAcpLaunch {
+            candidate: selected.map(|(n, _)| (runtime, n)),
             config,
             lease: Some(lease),
         })
@@ -262,13 +297,14 @@ impl ManagedAcpProvisioner {
 
     /// Whether the pinned version is already installed, without installing it.
     pub(crate) fn is_provisioned(&self, runtime: ManagedAcpRuntime) -> bool {
-        self.valid_installation(
-            runtime,
-            &self
-                .runtimes_root(runtime)
-                .join(&runtime.package().runtime_id),
-            Check::Passive,
-        )
+        self.has_release(runtime)
+            || self.valid_installation(
+                runtime,
+                &self
+                    .runtimes_root(runtime)
+                    .join(&runtime.package().runtime_id),
+                Check::Passive,
+            )
     }
 
     fn runtimes_root(&self, runtime: ManagedAcpRuntime) -> PathBuf {
@@ -298,8 +334,10 @@ impl ManagedAcpProvisioner {
         version_root: &Path,
         check: Check,
     ) -> Result<(), RuntimeError> {
-        validate_embedded_adapter(runtime, version_root, check)?;
-        validate_package(runtime, version_root)?;
+        if runtime != ManagedAcpRuntime::OpenCode {
+            validate_embedded_adapter(runtime, version_root, check)?;
+            validate_package(runtime, version_root)?;
+        }
         validate_platform_runtime(runtime, version_root, self.windows)
     }
 }
@@ -440,7 +478,6 @@ struct NpmManagedAcpInstaller;
 
 impl ManagedAcpInstaller for NpmManagedAcpInstaller {
     fn install(&self, runtime: ManagedAcpRuntime, destination: &Path) -> Result<(), String> {
-        write_installer_manifest(runtime, destination)?;
         let npm = resolved_command_or_name("npm");
         let mut command = if cfg!(windows) && is_windows_batch_file(&npm) {
             let mut command = Command::new("cmd.exe");
@@ -490,6 +527,14 @@ impl ManagedAcpInstaller for NpmManagedAcpInstaller {
 
 fn write_installer_manifest(runtime: ManagedAcpRuntime, destination: &Path) -> Result<(), String> {
     let (package_json, package_lock) = runtime.installer_files();
+    write_manifest(destination, package_json, package_lock)
+}
+
+fn write_manifest(
+    destination: &Path,
+    package_json: &str,
+    package_lock: &str,
+) -> Result<(), String> {
     let mut package = File::create(destination.join("package.json"))
         .map_err(|_| "installer manifest could not be created".to_string())?;
     package
@@ -541,6 +586,7 @@ fn validate_platform_runtime(
     windows: bool,
 ) -> Result<(), RuntimeError> {
     let present = match runtime {
+        ManagedAcpRuntime::OpenCode => runtime::opencode_binary(version_root).is_file(),
         ManagedAcpRuntime::Codex if windows => windows_codex_binary(version_root).is_file(),
         ManagedAcpRuntime::Codex => {
             runtime::unix_codex_binary(version_root).is_none_or(|binary| binary.is_file())
@@ -659,75 +705,6 @@ fn cleanup_stale_staging(runtimes_root: &Path) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
-}
-
-fn prune_old_versions(runtimes_root: &Path, current: &str) {
-    let Ok(entries) = fs::read_dir(runtimes_root) else {
-        return;
-    };
-    let mut versions = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (entry.path().is_dir() && name != current)
-                .then(|| {
-                    version_key(&name, installed_at(&entry.path())).map(|key| (key, entry.path()))
-                })
-                .flatten()
-        })
-        .collect::<Vec<_>>();
-    versions.sort_by(|left, right| right.0.cmp(&left.0));
-
-    for (_, version_root) in versions.into_iter().skip(1) {
-        prune_unleased_version(&version_root);
-    }
-}
-
-/// When an installation was published; orders installations of one adapter
-/// version built from different fork commits (`<version>-<commit>`), whose names
-/// carry no order. Unmarked directories sort first, so they are pruned first.
-fn installed_at(version_root: &Path) -> std::time::SystemTime {
-    fs::metadata(version_root.join(MANAGED_MARKER))
-        .and_then(|metadata| metadata.modified())
-        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-}
-
-type VersionKey = (u64, u64, u64, std::time::SystemTime, String);
-
-fn version_key(version: &str, installed_at: std::time::SystemTime) -> Option<VersionKey> {
-    let numeric = version
-        .split_once('-')
-        .map_or(version, |(numeric, _)| numeric);
-    let mut parts = numeric.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    parts
-        .next()
-        .is_none()
-        .then(|| (major, minor, patch, installed_at, version.to_string()))
-}
-
-#[cfg(not(windows))]
-fn prune_unleased_version(version_root: &Path) {
-    let Ok(lease) = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(version_root.join(".lease"))
-    else {
-        return;
-    };
-    if lease.try_lock_exclusive().is_ok() {
-        let _ = fs::remove_dir_all(version_root);
-    }
-}
-
-#[cfg(windows)]
-fn prune_unleased_version(_version_root: &Path) {
-    // Windows cannot safely remove a directory containing an open lease file.
-    // Retaining old versions is preferable to racing a still-running App Server.
 }
 
 fn provisioning_io_error(runtime: ManagedAcpRuntime, _: std::io::Error) -> RuntimeError {

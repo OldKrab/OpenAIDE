@@ -120,6 +120,10 @@ pub(super) struct AcpAgentProcessOpen {
 }
 
 pub(super) struct AcpAgentProcessInput {
+    pub(super) candidate: Option<(
+        (super::managed_acp_provisioner::ManagedAcpRuntime, u64),
+        std::sync::Arc<super::managed_acp_provisioner::ManagedAcpProvisioner>,
+    )>,
     pub(super) config: AcpAgentConfig,
     /// `managed_package` when the pool resolved a managed installation, which
     /// the prepared `node <entrypoint>` command no longer shows.
@@ -175,6 +179,7 @@ pub(super) struct AcpAgentProcessList {
 /// Owns one shared ACP Agent process and dispatches its Native Session attachments.
 pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result<(), RuntimeError> {
     let AcpAgentProcessInput {
+        candidate,
         config,
         launcher_kind,
         first_open,
@@ -290,6 +295,9 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
             )
             .await?;
             attachment_lifetime.mark_initialized();
+            if let Some(((runtime, n), owner)) = candidate {
+                std::thread::spawn(move || owner.finish_release(runtime, n, true));
+            }
             // The released Subagent form is gated on the client capability alone:
             // an Agent that supports it sends child sessions once it is offered.
             let negotiated = crate::agent::acp_host::native_subagents_enabled();
@@ -479,6 +487,13 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
     // Shutdown and transport completion can become ready in the same scheduler turn. The
     // authoritative control signal wins even when `select!` observes the connection first.
     let requested_shutdown = selected_shutdown || *shutdown_rx.borrow();
+    let result = if !requested_shutdown && !lifetime.is_initialized() && result.is_ok() {
+        Err(RuntimeError::NotReady(
+            "Agent exited before initialization".into(),
+        ))
+    } else {
+        result
+    };
     let active_session_count = diagnostic_active_session_ids
         .lock()
         .expect("ACP active session registry poisoned")

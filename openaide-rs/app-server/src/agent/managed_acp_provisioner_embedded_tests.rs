@@ -26,6 +26,7 @@ const CODEX_RUNTIME_PACKAGE: &str = include_str!(
 
 fn config(runtime: ManagedAcpRuntime) -> AcpAgentConfig {
     match runtime {
+        ManagedAcpRuntime::OpenCode => unreachable!("no adapter"),
         ManagedAcpRuntime::Codex => AcpAgentConfig::codex(),
         ManagedAcpRuntime::Claude => AcpAgentConfig::claude_code(),
     }
@@ -33,6 +34,7 @@ fn config(runtime: ManagedAcpRuntime) -> AcpAgentConfig {
 
 fn runtime_package(runtime: ManagedAcpRuntime) -> &'static str {
     match runtime {
+        ManagedAcpRuntime::OpenCode => unreachable!("no adapter"),
         ManagedAcpRuntime::Codex => CODEX_RUNTIME_PACKAGE,
         ManagedAcpRuntime::Claude => CLAUDE_RUNTIME_PACKAGE,
     }
@@ -78,7 +80,7 @@ fn has_event(
 
 #[test]
 fn embedded_adapter_is_the_commit_the_runtime_lockfile_pins() {
-    for runtime in ManagedAcpRuntime::ALL {
+    for runtime in [ManagedAcpRuntime::Codex, ManagedAcpRuntime::Claude] {
         embedded_adapter_matches_its_runtime_lockfile(runtime);
     }
 }
@@ -106,7 +108,7 @@ fn embedded_adapter_matches_its_runtime_lockfile(runtime: ManagedAcpRuntime) {
 
 #[test]
 fn runtime_directory_is_named_by_adapter_version_and_fork_commit() {
-    for runtime in ManagedAcpRuntime::ALL {
+    for runtime in [ManagedAcpRuntime::Codex, ManagedAcpRuntime::Claude] {
         let adapter = runtime.embedded();
         let package = runtime.package();
         let (version, commit) = package
@@ -126,7 +128,7 @@ fn runtime_directory_is_named_by_adapter_version_and_fork_commit() {
 
 #[test]
 fn launch_installs_dependencies_unpacks_the_embedded_adapter_and_runs_it_with_node() {
-    for runtime in ManagedAcpRuntime::ALL {
+    for runtime in [ManagedAcpRuntime::Codex, ManagedAcpRuntime::Claude] {
         launch_installs_and_reuses_the_embedded_adapter(runtime);
     }
 }
@@ -206,7 +208,7 @@ fn release(launch: super::PreparedManagedAcpLaunch) {
 
 #[test]
 fn modified_or_missing_adapter_files_fail_launch_validation_and_are_reinstalled() {
-    for runtime in ManagedAcpRuntime::ALL {
+    for runtime in [ManagedAcpRuntime::Codex, ManagedAcpRuntime::Claude] {
         for (fault, damage) in [
             (
                 "digest_mismatch",

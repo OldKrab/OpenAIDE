@@ -21,6 +21,7 @@ export type SettingsAgentCollectionEntry = {
   status: AgentSettingsRecord["status"];
   setupReason?: import("@openaide/app-server-client").AgentSetupReason;
   signIn?: AgentSignInFlowRecord;
+  integrationUpdate?: AgentSettingsRecord["integrationUpdate"];
 };
 
 type SettingsAction =
@@ -92,6 +93,7 @@ export function reduceSettingsState(state: AppState, action: AppAction): AppStat
               status: update.status,
               setup_reason: update.setupReason,
               sign_in: update.signIn,
+              integrationUpdate: update.integrationUpdate,
             };
           }),
         },

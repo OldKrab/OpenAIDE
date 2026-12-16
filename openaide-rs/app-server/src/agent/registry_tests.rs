@@ -140,7 +140,7 @@ fn registry_uses_builtin_opencode_launch_policy_for_catalog_opencode_record() {
 
     assert_ne!(config.command, "missing-opencode");
     assert_ne!(config.args, ["ignored"]);
-    assert!(config.args.iter().any(|arg| arg == "acp"));
+    assert_eq!(config.managed_runtime(), Some(ManagedAcpRuntime::OpenCode));
     assert!(config.env.is_empty());
 }
 

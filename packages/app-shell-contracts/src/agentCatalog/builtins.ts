@@ -1,5 +1,6 @@
 import type { AgentCatalogEntry } from "./types.js";
 import claudeAcpRuntime from "./claude-acp/package.json" with { type: "json" };
+import openCodeRuntime from "./opencode/package.json" with { type: "json" };
 import codexAcpRuntime from "./codex-acp/package.json" with { type: "json" };
 
 // Shared with App Server, which embeds these adapter commits (ADR-0079). `npm run
@@ -10,6 +11,7 @@ function embeddedAdapterSpec(runtime: { openaideAdapter: { name: string; version
   return `${adapter.name}@${adapter.version}+${adapter.commit.slice(0, 12)}`;
 }
 const claudeAcpSpec = embeddedAdapterSpec(claudeAcpRuntime);
+const openCodeSpec = `opencode-ai@${openCodeRuntime.dependencies["opencode-ai"]}`;
 const codexAcpSpec = embeddedAdapterSpec(codexAcpRuntime);
 
 export const builtInAgents = [
@@ -35,9 +37,9 @@ export const builtInAgents = [
     icon: "opencode",
     enabled: true,
     transport: "stdio",
-    command_line: "opencode acp",
-    command: "opencode",
-    args: ["acp"],
+    command_line: `node ${openCodeSpec}`,
+    command: "node",
+    args: [openCodeSpec],
     env: {},
     secret_env: [],
   },

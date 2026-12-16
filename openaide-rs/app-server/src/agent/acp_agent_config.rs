@@ -63,33 +63,7 @@ impl AcpAgentConfig {
     }
 
     pub fn opencode() -> Self {
-        if let Some(command) = resolve_command_in_path("opencode") {
-            Self {
-                agent_id: "opencode".to_string(),
-                command: command.to_string_lossy().into_owned(),
-                args: vec!["acp".to_string()],
-                env: Vec::new(),
-                secret_env: Vec::new(),
-            }
-        } else {
-            Self {
-                agent_id: "opencode".to_string(),
-                command: resolved_command_or_name("npx"),
-                args: vec![
-                    "-y".to_string(),
-                    "opencode-ai".to_string(),
-                    "acp".to_string(),
-                ],
-                env: Vec::new(),
-                secret_env: Vec::new(),
-            }
-        }
-    }
-
-    /// A missing OpenCode binary falls back to a launch that can install a package.
-    pub(super) fn would_download_opencode(&self) -> bool {
-        self.agent_id == OPENCODE_AGENT_ID
-            && matches!(self.args.as_slice(), [flag, package, ..] if flag == "-y" && package == "opencode-ai")
+        Self::managed_package(ManagedAcpRuntime::OpenCode)
     }
 
     pub(crate) fn to_acp_agent(

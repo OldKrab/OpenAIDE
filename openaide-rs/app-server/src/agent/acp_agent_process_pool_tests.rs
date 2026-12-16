@@ -30,5 +30,5 @@ fn passive_discovery_waits_for_every_managed_runtime_to_be_installed() {
 
     assert!(!pool.allows_passive_session_discovery("codex"));
     assert!(!pool.allows_passive_session_discovery("claude-code"));
-    assert!(pool.allows_passive_session_discovery("opencode"));
+    assert!(!pool.allows_passive_session_discovery("opencode"));
 }
