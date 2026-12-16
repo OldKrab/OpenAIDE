@@ -41,6 +41,17 @@ test("rejects notes copied from any existing changelog entry", () => {
   );
 });
 
+test("rejects a stable release without written notes", () => {
+  assert.throws(
+    () => assertReleaseNotes({
+      candidate: "0.3.0",
+      notes: " \n",
+      changelog: existingChangelog,
+    }),
+    /Release 0\.3\.0 needs written release notes/,
+  );
+});
+
 test("rejects generated notes without a Markdown section and change bullet", () => {
   assert.throws(
     () => assertReleaseNotes({

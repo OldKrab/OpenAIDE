@@ -5,7 +5,11 @@ import { validateProjectVersion } from "./release-version.mjs";
 
 const CHANGELOG_ENTRY_HEADING = /^## (\S+)(?: -[^\n]*)?$/;
 
-/** Validates release notes before Version Bump can create an irreversible tag. */
+/**
+ * Validates written release notes before Version Bump can create an irreversible tag.
+ * Version Bump generates a prerelease's notes when none are written, so empty notes reach
+ * this check only for a stable release.
+ */
 export function assertReleaseNotes({
   candidate,
   notes,
@@ -14,7 +18,7 @@ export function assertReleaseNotes({
   validateProjectVersion(candidate, "Release version");
   const normalizedNotes = normalizeNotes(notes);
   if (!normalizedNotes) {
-    throw new Error("Release notes must contain user-facing Markdown");
+    throw new Error(`Release ${candidate} needs written release notes; only a prerelease may omit them`);
   }
   if (!/^##\s+\S+/m.test(normalizedNotes) || !/^\s*[-*]\s+\S+/m.test(normalizedNotes)) {
     throw new Error("Release notes must contain Markdown sections and bullet-point user impact");
