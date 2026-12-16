@@ -566,6 +566,8 @@ Agents that do not advertise `sessionCapabilities.close` are not idle-expired be
 
 ### Agent process idle retention
 
+When starting, loading or resuming a Native Session times out, App Server cancels that request. A request timeout must preserve other live sessions on the shared Agent process, including idle conversations and background work. When the process is safe to stop, App Server may retire it so a retry can launch a fresh one.
+
 App Server shares one process per Agent launch identity. The idle timeout starts at one minute from launch. Session work, including creation, loading, resuming and Agent session updates, starts or renews a thirty-minute idle period. Listing sessions, checking status and reading Account Limits leave both deadlines unchanged. In-flight requests, unanswered Agent questions and active background work protect the process from expiry. Request deadlines and cancellation remain independent of process retention.
 
 Idle process termination releases its attachments and process resources as expected cleanup, without publishing an Agent failure, altering Task history, or losing a Composer draft. It applies even when an Agent does not support session close or retains an empty session only in memory. Existing confirmed-missing empty-session recovery handles preparation and initial Send; established sessions retain their history and identity recovery rules. Termination does not trigger a reconnect. The next session operation can launch a fresh process and restore the required session on demand.

@@ -200,7 +200,7 @@ pub(super) async fn run_acp_agent_process(input: AcpAgentProcessInput) -> Result
 
     let current_prompts: Arc<Mutex<HashMap<String, LivePromptProjection>>> = Arc::default();
     let load_replay: Arc<Mutex<HashMap<String, LoadReplayCapture>>> = Arc::default();
-    let active_session_ids: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let active_session_ids = lifetime.active_session_ids();
     let early_catalogs = EarlySessionCatalogs::default();
     let session_event_sinks: crate::agent::acp_host_capabilities::AcpSessionEventSinkMap =
         Arc::default();

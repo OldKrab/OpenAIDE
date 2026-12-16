@@ -357,13 +357,22 @@ impl AcpActiveSessionManager {
             let started_result = match started_rx.recv_timeout(self.start_timeout) {
                 Ok(result) => result.map_err(normalize_startup_error),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    crate::logging::warn(
+                        "acp_session_start_timeout",
+                        serde_json::json!({
+                            "agent_id": agent_id,
+                            "task_id": request.task_id(),
+                            "operation": request.operation_name(),
+                            "operation_id": process_session.lifetime.operation_id(),
+                            "attempt": attempt,
+                            "timeout_ms": self.start_timeout.as_millis(),
+                        }),
+                    );
                     startup_cancellation.cancel();
                     let _ = process_session.terminal_owner.close();
                     close_starting_session(&close_tx);
-                    // A session request that never answers leaves the shared Agent
-                    // process unusable for retries. Evict only the process that
-                    // handled this request so a concurrent replacement survives; the
-                    // pool keeps a process that is still starting (see `stop_process`).
+                    // The pool may retire a stuck process for retry, but must
+                    // preserve other sessions sharing this connection.
                     self.processes.stop_session_process(
                         &agent_id,
                         &process_session,
