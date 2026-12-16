@@ -32,6 +32,9 @@ use crate::protocol::host::HostBridge;
 
 #[path = "acp_process_listing.rs"]
 mod listing;
+#[path = "acp_process_probe.rs"]
+mod probe;
+pub(super) use probe::PendingProbe;
 
 const DEFAULT_LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -290,38 +293,6 @@ impl AcpAgentProcessPool {
                     "Session deletion outcome is unknown; retry explicitly".to_string(),
                 )
             })?
-    }
-
-    pub(super) fn probe(
-        &self,
-        agent_id: &str,
-        timeout: std::time::Duration,
-        wakes_agent: bool,
-    ) -> Result<crate::protocol::model::AgentProbeResult, RuntimeError> {
-        let (process, _operation) = if wakes_agent {
-            self.get_or_launch_process(agent_id)?
-        } else {
-            self.running_process(agent_id)?
-        };
-        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-        process
-            .control_tx
-            .send(AcpAgentProcessControl::Probe {
-                agent_id: agent_id.to_string(),
-                reply_tx,
-            })
-            .map_err(|_| {
-                RuntimeError::NotReady("ACP agent process ended before probe".to_string())
-            })?;
-        match reply_rx.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(_) => {
-                self.stop_process(agent_id, &process, ProcessStopReason::ProbeTimeout);
-                Err(RuntimeError::NotReady(
-                    "ACP Agent probe timed out".to_string(),
-                ))
-            }
-        }
     }
 
     pub(super) fn authenticate(

@@ -168,6 +168,17 @@ test("a prerelease leaves the deployed stable Windows update feed in place", () 
   assert.match(job, /^ {4}if: \$\{\{ !contains\(github\.ref_name, '-'\) \}\}$/m);
 });
 
+test("a release builds Android as soon as the Linux App Server it pins exists", () => {
+  const release = readFileSync(path.join(repoRoot, ".github/workflows/release.yml"), "utf8");
+  const artifactBuild = readFileSync(path.join(repoRoot, ".github/workflows/build-vsix.yml"), "utf8");
+  const job = artifactBuild.slice(artifactBuild.indexOf("\n  android-release:"), artifactBuild.indexOf("\n  android:\n"));
+
+  assert.match(release, /android_release: true/);
+  assert.doesNotMatch(release, /uses: \.\/\.github\/workflows\/android\.yml/);
+  assert.match(job, /needs: \[prepare, server-linux-x64-musl\]/);
+  assert.match(job, /release: true/);
+});
+
 test("release publishing produces every supported VSIX and desktop package", () => {
   const release = readFileSync(path.join(repoRoot, ".github/workflows/release.yml"), "utf8");
   const artifactBuild = readFileSync(path.join(repoRoot, ".github/workflows/build-vsix.yml"), "utf8");

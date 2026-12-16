@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,6 +83,15 @@ export async function startFullStackHarness({ agentArgs = [], frontend = "web", 
     baseUrl,
     stateRoot: path.join(root, "state"),
     logs,
+    /**
+     * The App Server's diagnostic log records written so far. The server and its gateway child
+     * keep appending while this reads, so text after the last newline is a record still being
+     * written and is left out.
+     */
+    async appServerLog() {
+      const text = await readFile(path.join(root, "state", "diagnostics/logs/openaide-app-server.jsonl"), "utf8");
+      return text.split("\n").slice(0, -1).map((line) => JSON.parse(line));
+    },
     /** Closes the named gate; the Agent fixture holds wherever it awaits it. */
     async hold(gate) {
       await writeFile(path.join(gateRoot, gate), "");

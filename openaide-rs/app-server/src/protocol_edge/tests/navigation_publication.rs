@@ -21,6 +21,12 @@ struct Setup {
 
 /// A connected client, and `rows` Tasks in `project-1`.
 fn setup(gateway: RpcGateway, rows: u32) -> Setup {
+    setup_as(gateway, rows, "client-navigation")
+}
+
+/// [`setup`] as the given client instance. Test log capture collects every test's lines, so a
+/// test that asserts on logs filters by a client instance that no other test uses.
+fn setup_as(gateway: RpcGateway, rows: u32, client_instance_id: &str) -> Setup {
     let shared = SharedRpcGateway::new(gateway);
     for n in 1..=rows {
         shared
@@ -33,7 +39,7 @@ fn setup(gateway: RpcGateway, rows: u32) -> Setup {
     let connection_id = ConnectionId::new("conn-navigation");
     shared.handle_inbound(
         connection_id.clone(),
-        request("1", CLIENT_INITIALIZE, init_params("client-navigation")),
+        request("1", CLIENT_INITIALIZE, init_params(client_instance_id)),
         AppServerTime(1),
     );
     Setup {
@@ -203,10 +209,12 @@ fn frames_one_request_produces_reach_the_client_in_revision_order() {
     // The update's own frame reveals rows (bodies); deepening then flips discovery to loading,
     // which is a delta without those bodies. If the delta were queued first, the client would
     // see rows it never received and lose the view.
+    // Other tests publish frames meanwhile; only this one publishes as this client.
+    const CLIENT: &str = "client-navigation-revision-order";
     let workflow = Arc::new(DiscoveryStartsOnDeepening::default());
     let gateway = gateway_with_agent_session_listing(workflow.clone());
     assert!(workflow.dispatcher.set(gateway.dispatcher.clone()).is_ok());
-    let setup = setup(gateway, 6);
+    let setup = setup_as(gateway, 6, CLIENT);
     subscribe_view(&setup, 2);
     setup.drain();
     // The first discovery pass finished; the update's deeper target starts another.
@@ -223,7 +231,7 @@ fn frames_one_request_produces_reach_the_client_in_revision_order() {
         .snapshot()
         .into_iter()
         .filter(|line| line["event"] == "navigation_frame_published")
-        .filter(|line| line["fields"]["client_instance_id"] == "client-navigation")
+        .filter(|line| line["fields"]["client_instance_id"] == CLIENT)
         .collect();
     assert_eq!(published.len(), 2, "{published:?}");
     assert_eq!(published[0]["level"], "debug");

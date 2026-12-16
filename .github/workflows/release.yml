@@ -61,14 +61,9 @@ jobs:
       artifacts: all
       version: ${{ needs.validate.outputs.version }}
       enable_windows_updates: true
-
-  android-artifacts:
-    # The APK pins the Linux App Server that SSH Computers run, built by artifacts.
-    needs: [validate, artifacts]
-    uses: ./.github/workflows/android.yml
-    secrets: inherit
-    with:
-      release: true
+      # The APK pins the Linux App Server that SSH Computers run, so it is built inside
+      # artifacts, right after that server.
+      android_release: true
 
   relay-artifacts:
     needs: validate
@@ -76,7 +71,7 @@ jobs:
 
   github-release:
     name: Publish canonical immutable GitHub release
-    needs: [validate, ci, artifacts, android-artifacts, relay-artifacts]
+    needs: [validate, ci, artifacts, relay-artifacts]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

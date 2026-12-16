@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { startFullStackHarness } from "./full-stack-harness.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -20,7 +22,12 @@ test.afterAll(async ({}, testInfo) => {
 });
 
 test.afterEach(async ({}, testInfo) => {
-  if (testInfo.status !== testInfo.expectedStatus && harness?.logs.length) {
+  if (testInfo.status !== testInfo.expectedStatus && harness) {
+    // The App Server log explains server-side decisions, such as why a subscription got a full
+    // baseline; the full-stack log holds only the web server's output.
+    const diagnostics = await readFile(path.join(harness.stateRoot, "diagnostics/logs/openaide-app-server.jsonl"))
+      .catch(() => Buffer.from("App Server log unavailable"));
+    await testInfo.attach("app-server.jsonl", { body: diagnostics, contentType: "text/plain" });
     await testInfo.attach("full-stack.log", {
       body: Buffer.from(harness.logs.join("\n")),
       contentType: "text/plain",

@@ -51,10 +51,11 @@ test("Archive acts immediately and Delete removes archived history from both vie
   await dialog.getByRole("button", { name: "Delete session", exact: true }).click();
   await expect(page).toHaveURL(/\/new-task/);
   await expect(second).toHaveURL(/\/new-task/);
-  const diagnosticLines = (await readFile(path.join(harness.stateRoot, "diagnostics/logs/openaide-app-server.jsonl"), "utf8"))
-    .trim().split("\n").map((line) => JSON.parse(line));
-  const deletion = diagnosticLines.find((line) => line.event === "native_session_delete_completed" && line.fields.outcome === "deleted");
-  expect(deletion).toBeDefined();
+  // Clients leave as soon as the removal is committed; Delete logs its outcome after local cleanup.
+  const isDeleted = (line) => line.event === "native_session_delete_completed" && line.fields.outcome === "deleted";
+  await expect.poll(async () => (await harness.appServerLog()).some(isDeleted)).toBe(true);
+  const diagnosticLines = await harness.appServerLog();
+  const deletion = diagnosticLines.find(isDeleted);
   expect(diagnosticLines.some((line) => line.event === "acp_session_delete_completed"
     && line.fields.operation_id === deletion.fields.operation_id && line.fields.outcome === "success")).toBe(true);
   await expect(page.getByRole("listitem").filter({ hasText: "Smoke task" })).toHaveCount(0);
