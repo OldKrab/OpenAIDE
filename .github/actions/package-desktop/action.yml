@@ -1,0 +1,177 @@
+name: Package desktop
+description: Package and verify the stamped sources using the staged App Server.
+inputs:
+  target:
+    description: Package platform
+    required: true
+  version:
+    description: Stamped package version
+    required: true
+  enable_windows_updates:
+    description: Sign Windows updater artifacts
+    default: 'false'
+  public_key:
+    description: Windows updater public key
+  signing_key:
+    description: Windows updater signing key
+  signing_password:
+    description: Windows updater key password
+runs:
+  using: composite
+  steps:
+    - name: Resolve target contract
+      id: target
+      shell: bash
+      run: |
+        case "${{ inputs.target }}" in
+          win32-x64)
+            {
+              echo "binary=openaide-app-server.exe"
+              echo "target_triple=x86_64-pc-windows-msvc"
+              echo "sidecar_extension=.exe"
+              echo "bundle=nsis"
+              echo "bundle_directory=nsis"
+              echo "extension=exe"
+              echo "artifact_platform=windows-x64"
+            } >> "$GITHUB_OUTPUT"
+            ;;
+          darwin-arm64)
+            {
+              echo "binary=openaide-app-server"
+              echo "target_triple=aarch64-apple-darwin"
+              echo "sidecar_extension="
+              echo "bundle=dmg"
+              echo "bundle_directory=dmg"
+              echo "extension=dmg"
+              echo "artifact_platform=macos-arm64"
+            } >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "Unsupported Desktop target: ${{ inputs.target }}" >&2
+            exit 1
+            ;;
+        esac
+    - if: runner.os != 'macOS'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: app-server-${{ inputs.target }}
+        path: app-server
+    # Windows bundles it for WSL; every Desktop pins its checksum for SSH Computers.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: app-server-linux-x64-musl
+        path: wsl-app-server
+    - name: Pin the Linux App Server for SSH Computers
+      shell: bash
+      run: |
+        sha="$(openssl dgst -sha256 -r wsl-app-server/openaide-app-server | cut -d ' ' -f 1)"
+        test "${#sha}" -eq 64
+        echo "OPENAIDE_SSH_APP_SERVER_SHA256=$sha" >> "$GITHUB_ENV"
+    - name: Restore App Server executable permission
+      if: runner.os != 'Windows'
+      shell: bash
+      run: chmod +x "app-server/${{ steps.target.outputs.binary }}"
+    - name: Stage App Server sidecar for Tauri
+      shell: bash
+      run: |
+        mkdir -p apps/desktop/src-tauri/binaries
+        cp \
+          "app-server/${{ steps.target.outputs.binary }}" \
+          "apps/desktop/src-tauri/binaries/openaide-app-server-${{ steps.target.outputs.target_triple }}${{ steps.target.outputs.sidecar_extension }}"
+    - name: Stage WSL App Server resource for Tauri
+      if: inputs.target == 'win32-x64'
+      shell: bash
+      run: |
+        mkdir -p apps/desktop/src-tauri/resources/wsl
+        cp wsl-app-server/openaide-app-server apps/desktop/src-tauri/resources/wsl/openaide-app-server
+        test "$(od -An -tx1 -N4 apps/desktop/src-tauri/resources/wsl/openaide-app-server | tr -d ' \n')" = "7f454c46"
+    - name: Build desktop installer
+      shell: bash
+      env:
+        # Tauri otherwise omits Finder layout in CI, producing an unstyled DMG.
+        TAURI_BUNDLER_DMG_IGNORE_CI: ${{ inputs.target == 'darwin-arm64' && 'true' || '' }}
+        OPENAIDE_DESKTOP_UPDATE_ENABLED_BUILD: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates == 'true' && '1' || '' }}
+        OPENAIDE_DESKTOP_UPDATE_RELEASE_PUBLIC_KEY: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates == 'true' && inputs.public_key || '' }}
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates == 'true' && inputs.signing_key || '' }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.target == 'win32-x64' && inputs.enable_windows_updates == 'true' && inputs.signing_password || '' }}
+      run: |
+        if [[ "${{ inputs.target }}" == "win32-x64" && "${{ inputs.enable_windows_updates }}" == "true" ]]; then
+          test -n "$OPENAIDE_DESKTOP_UPDATE_RELEASE_PUBLIC_KEY"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+          updater_build_config="$RUNNER_TEMP/openaide-tauri-updater-key.json"
+          node scripts/write-desktop-updater-build-config.mjs \
+            "$updater_build_config" \
+            "$OPENAIDE_DESKTOP_UPDATE_RELEASE_PUBLIC_KEY"
+        fi
+        build_args=(
+          build
+          --ci
+          --bundles "${{ steps.target.outputs.bundle }}"
+          --config "src-tauri/tauri.release-bundle.conf.json"
+        )
+        if [[ "${{ inputs.target }}" == "win32-x64" && "${{ inputs.enable_windows_updates }}" == "true" ]]; then
+          build_args+=(
+            --config "src-tauri/tauri.updater-artifacts.conf.json"
+            --config "$updater_build_config"
+          )
+        fi
+        # macOS uses its configured free ad-hoc identity. Update-enabled
+        # Windows builds must let Tauri sign the updater artifact, but no
+        # Authenticode identity is configured until SignPath is available.
+        if [[ "${{ inputs.target }}" == "win32-x64" && "${{ inputs.enable_windows_updates }}" != "true" ]]; then
+          build_args+=(--no-sign)
+        fi
+        npm run tauri --workspace openaide-desktop -- "${build_args[@]}"
+    - name: Verify and normalize desktop artifact
+      shell: bash
+      run: |
+        bundled_server="apps/desktop/src-tauri/target/release/${{ steps.target.outputs.binary }}"
+        cmp "app-server/${{ steps.target.outputs.binary }}" "$bundled_server"
+        source_artifact="$(find \
+          "apps/desktop/src-tauri/target/release/bundle/${{ steps.target.outputs.bundle_directory }}" \
+          -maxdepth 1 -type f -name '*.${{ steps.target.outputs.extension }}' -print -quit)"
+        test -n "$source_artifact"
+
+        if [[ "${{ inputs.target }}" == "darwin-arm64" ]]; then
+          mount_root="$RUNNER_TEMP/openaide-desktop-dmg"
+          mkdir -p "$mount_root"
+          hdiutil attach "$source_artifact" -nobrowse -readonly -mountpoint "$mount_root"
+          trap 'hdiutil detach "$mount_root"' EXIT
+          packaged_server="$mount_root/OpenAIDE.app/Contents/MacOS/openaide-app-server"
+          test -f "$packaged_server"
+          test -s "$mount_root/.DS_Store"
+          test -f "$mount_root/.background/dmg-background.tiff"
+          test -L "$mount_root/Applications"
+          # The pre-bundle cmp above proves the sidecar input. Tauri then
+          # replaces its linker signature while sealing the app.
+          codesign --verify --strict "$packaged_server"
+          codesign --verify --deep --strict "$mount_root/OpenAIDE.app"
+          codesign --display --verbose=4 "$mount_root/OpenAIDE.app" 2>&1 |
+            grep -q '^Signature=adhoc$'
+        else
+          extraction_root="$RUNNER_TEMP/openaide-desktop-nsis"
+          7z x -y "$source_artifact" "-o$extraction_root"
+          packaged_server="$(find "$extraction_root" -type f -iname 'openaide-app-server.exe' -print -quit)"
+          test -n "$packaged_server"
+          cmp app-server/openaide-app-server.exe "$packaged_server"
+          packaged_wsl_server="$extraction_root/wsl/openaide-app-server"
+          test -f "$packaged_wsl_server"
+          cmp wsl-app-server/openaide-app-server "$packaged_wsl_server"
+        fi
+
+        mkdir -p artifacts/desktop
+        cp "$source_artifact" \
+          "artifacts/desktop/openaide-desktop-${{ steps.target.outputs.artifact_platform }}-${{ inputs.version }}.${{ steps.target.outputs.extension }}"
+
+        if [[ "${{ inputs.target }}" == "win32-x64" && "${{ inputs.enable_windows_updates }}" == "true" ]]; then
+          test -f "$source_artifact.sig"
+          cp "$source_artifact.sig" \
+            "artifacts/desktop/openaide-desktop-windows-x64-${{ inputs.version }}.exe.sig"
+        fi
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: desktop-${{ steps.target.outputs.artifact_platform }}
+        path: artifacts/desktop/
+        if-no-files-found: error
+        retention-days: 14

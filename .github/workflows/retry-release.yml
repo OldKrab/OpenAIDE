@@ -1,0 +1,45 @@
+name: Retry Release on Mac Capacity Failure
+
+# Check deadlines without keeping a runner asleep for up to eight hours.
+# The terminal workflow_run event gives one failure notification at the limit.
+on:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-release
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 7)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Only execute reviewed default-branch code. Never check out a failing run or its artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .node-version
+            scripts/retry-release.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check latest release and retry only a confirmed runner allocation failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/retry-release.mjs

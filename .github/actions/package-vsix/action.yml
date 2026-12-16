@@ -1,0 +1,111 @@
+name: Package VSIX
+description: Package and verify the stamped sources using the staged App Server.
+inputs:
+  target:
+    description: Package platform
+    required: true
+  version:
+    description: Stamped package version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve target contract
+      id: target
+      shell: bash
+      run: |
+        case "${{ inputs.target }}" in
+          linux-x64)
+            echo "binary=openaide-app-server" >> "$GITHUB_OUTPUT"
+            echo "server_artifact=app-server-linux-x64-musl" >> "$GITHUB_OUTPUT"
+            ;;
+          win32-x64)
+            echo "binary=openaide-app-server.exe" >> "$GITHUB_OUTPUT"
+            echo "server_artifact=app-server-win32-x64" >> "$GITHUB_OUTPUT"
+            ;;
+          darwin-arm64)
+            echo "binary=openaide-app-server" >> "$GITHUB_OUTPUT"
+            echo "server_artifact=app-server-darwin-arm64" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "Unsupported VSIX target: ${{ inputs.target }}" >&2
+            exit 1
+            ;;
+        esac
+    - if: runner.os != 'macOS'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ${{ steps.target.outputs.server_artifact }}
+        path: app-server
+    - name: Restore App Server executable permission
+      if: runner.os != 'Windows'
+      shell: bash
+      run: chmod +x "app-server/${{ steps.target.outputs.binary }}"
+    - name: Build the frontend
+      shell: bash
+      run: npm run build:frontend
+    - name: Test VS Code New Task Project handoff
+      if: inputs.target == 'linux-x64'
+      shell: bash
+      run: |
+        npm test --workspace openaide-frontend -- --run src/components/AppSurfaces.test.tsx
+        npm test --workspace openaide-vscode-extension -- --run src/webview/messaging.test.ts src/webview/surfaces.test.ts
+    - name: Set VSIX path
+      shell: bash
+      run: echo "VSIX=artifacts/vsix/openaide-vscode-${{ inputs.target }}-${{ inputs.version }}.vsix" >> "$GITHUB_ENV"
+    - name: Add extension license
+      shell: bash
+      run: cp LICENSE apps/vscode-extension/LICENSE
+    - name: Package platform VSIX
+      shell: bash
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+      run: |
+        mkdir -p artifacts/vsix apps/vscode-extension/dist/app-server
+        cp "app-server/${{ steps.target.outputs.binary }}" apps/vscode-extension/dist/app-server/
+        cd apps/vscode-extension
+        package_args=(
+          --target "${{ inputs.target }}"
+          --no-dependencies
+          --out "../../$VSIX"
+        )
+        # Registry clients use VSIX metadata, not the SemVer suffix, to select the prerelease channel.
+        if [[ "$RELEASE_VERSION" == *-* ]]; then
+          package_args+=(--pre-release)
+        fi
+        npm exec -- vsce package "${package_args[@]}"
+    # Windows runners can lack unzip. ZipFile accepts the .vsix extension directly.
+    - name: Extract Windows VSIX
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $archive = Join-Path $env:GITHUB_WORKSPACE $env:VSIX
+        $destination = Join-Path $env:RUNNER_TEMP "openaide-vsix-${{ inputs.target }}"
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $destination)
+    - name: Extract Linux or macOS VSIX
+      if: runner.os != 'Windows'
+      shell: bash
+      run: unzip -q "$VSIX" -d "$RUNNER_TEMP/openaide-vsix-${{ inputs.target }}"
+    - name: Verify packaged content and bundled App Server lifecycle
+      shell: bash
+      run: |
+        extraction_root="$RUNNER_TEMP/openaide-vsix-${{ inputs.target }}"
+        node scripts/smoke-release-vsix.mjs \
+          "$extraction_root/extension" \
+          "${{ inputs.version }}" \
+          "${{ inputs.target }}" \
+          "${{ steps.target.outputs.binary }}"
+    - name: Smoke-test packaged Linux Codex ACP fallback
+      if: inputs.target == 'linux-x64'
+      shell: bash
+      run: |
+        extraction_root="$RUNNER_TEMP/openaide-vsix-${{ inputs.target }}"
+        node scripts/smoke-packaged-codex-acp.mjs \
+          "$extraction_root/extension/dist/app-server/${{ steps.target.outputs.binary }}" \
+          "$GITHUB_WORKSPACE"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: vscode-${{ inputs.target }}
+        path: artifacts/vsix/
+        if-no-files-found: error
+        retention-days: 14

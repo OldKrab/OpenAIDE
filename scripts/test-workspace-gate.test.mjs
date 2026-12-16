@@ -42,6 +42,7 @@ test("default gate runs maintained repository integration tests", () => {
     "scripts/reconcile-release-registry.test.mjs",
     "scripts/redeploy-web-dev.test.mjs",
     "scripts/release-version.test.mjs",
+    "scripts/retry-release.test.mjs",
     "scripts/smoke-release-vsix.test.mjs",
     "scripts/validate-release-notes.test.mjs",
   ]) {
@@ -81,6 +82,8 @@ test("workflows pin every external action and declared release toolchain", () =>
   const workflowDirectory = path.join(repoRoot, ".github", "workflows");
   for (const workflowName of [
     "../actions/release-rust/action.yml",
+    "../actions/package-desktop/action.yml",
+    "../actions/package-vsix/action.yml",
     "android.yml",
     "build-app-server-target.yml",
     "build-relay.yml",
@@ -90,6 +93,7 @@ test("workflows pin every external action and declared release toolchain", () =>
     "package-vsix-target.yml",
     "reconcile-release.yml",
     "release.yml",
+    "retry-release.yml",
     "version-bump.yml",
     "warm-release-caches.yml",
   ]) {
@@ -187,8 +191,8 @@ test("release publishing produces every supported VSIX and desktop package", () 
   const release = readFileSync(path.join(repoRoot, ".github/workflows/release.yml"), "utf8");
   const artifactBuild = readFileSync(path.join(repoRoot, ".github/workflows/build-vsix.yml"), "utf8");
   const serverBuild = readFileSync(path.join(repoRoot, ".github/workflows/build-app-server-target.yml"), "utf8");
-  const vsixBuild = readFileSync(path.join(repoRoot, ".github/workflows/package-vsix-target.yml"), "utf8");
-  const desktopBuild = readFileSync(path.join(repoRoot, ".github/workflows/package-desktop-target.yml"), "utf8");
+  const vsixBuild = readFileSync(path.join(repoRoot, ".github/actions/package-vsix/action.yml"), "utf8");
+  const desktopBuild = readFileSync(path.join(repoRoot, ".github/actions/package-desktop/action.yml"), "utf8");
   const extensionPackage = packageJson("apps/vscode-extension/package.json");
 
   assert.match(release, /uses: \.\/\.github\/workflows\/build-vsix\.yml/);
@@ -245,8 +249,8 @@ test("release publishing produces every supported VSIX and desktop package", () 
 
 test("manual artifact builds can select VSIX, desktop, or all without publishing", () => {
   const workflow = readFileSync(path.join(repoRoot, ".github/workflows/build-vsix.yml"), "utf8");
-  const vsixBuild = readFileSync(path.join(repoRoot, ".github/workflows/package-vsix-target.yml"), "utf8");
-  const desktopBuild = readFileSync(path.join(repoRoot, ".github/workflows/package-desktop-target.yml"), "utf8");
+  const vsixBuild = readFileSync(path.join(repoRoot, ".github/actions/package-vsix/action.yml"), "utf8");
+  const desktopBuild = readFileSync(path.join(repoRoot, ".github/actions/package-desktop/action.yml"), "utf8");
 
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /workflow_call:/);

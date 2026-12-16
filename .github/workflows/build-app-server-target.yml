@@ -11,6 +11,14 @@ on:
         description: Version stamped into the executable
         type: string
         required: true
+      macos_vsix:
+        description: Package the macOS extension on this same runner
+        type: boolean
+        default: false
+      macos_desktop:
+        description: Package the macOS desktop on this same runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +42,13 @@ jobs:
       - uses: ./.github/actions/release-rust
         with:
           family: ${{ inputs.target }}-build
+      # Restore both caches before changing the source manifests or installing packages.
+      - uses: ./.github/actions/release-rust
+        if: inputs.macos_desktop
+        with:
+          family: package
+      - run: npm ci
+        if: inputs.macos_vsix || inputs.macos_desktop
       - name: Resolve target contract
         id: target
         shell: bash
@@ -77,7 +92,7 @@ jobs:
       - name: Stage App Server artifact
         shell: bash
         run: |
-          mkdir -p artifacts
+          mkdir -p app-server
           if [[ -n "${{ steps.target.outputs.rust_target }}" ]]; then
             binary="target/${{ steps.target.outputs.rust_target }}/release/${{ steps.target.outputs.binary }}"
             file "$binary" | grep -q 'static-pie linked'
@@ -85,13 +100,25 @@ jobs:
               echo "Static Linux App Server must not require a dynamic loader" >&2
               exit 1
             fi
-            cp "$binary" artifacts/
+            cp "$binary" app-server/
           else
-            cp "target/release/${{ steps.target.outputs.binary }}" artifacts/
+            cp "target/release/${{ steps.target.outputs.binary }}" app-server/
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-server-${{ inputs.target }}
-          path: artifacts/
+          path: app-server/
           if-no-files-found: error
           retention-days: 14
+      # The Mac already has the executable. Package from it directly, with one
+      # checkout and version stamp. Keep each upload in its own directory.
+      - uses: ./.github/actions/package-vsix
+        if: inputs.macos_vsix
+        with:
+          target: ${{ inputs.target }}
+          version: ${{ inputs.version }}
+      - uses: ./.github/actions/package-desktop
+        if: inputs.macos_desktop
+        with:
+          target: ${{ inputs.target }}
+          version: ${{ inputs.version }}
