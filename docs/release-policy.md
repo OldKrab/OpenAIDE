@@ -145,6 +145,27 @@ Canonical publication requires `OPENAIDE_ANDROID_DEBUG_KEYSTORE` and
 or omit the APK. Android APK and runtime assets are attached before the draft is
 published, never added to an immutable release afterward.
 
+## macOS runner availability
+
+One Apple Silicon runner builds the macOS App Server, packages and checks the
+VSIX, and builds and verifies the desktop installer. Both packages use the
+same staged executable. When Desktop is selected, the job also needs the
+Linux App Server for its SSH checksum. A macOS-only VSIX build can skip Linux.
+
+**Retry Release on Mac Capacity Failure** checks the latest tagged release
+every 15 minutes. It reruns the macOS job and its dependents only if GitHub
+explicitly reported a runner acquisition failure, the job acquired no runner,
+no steps started, and every other job succeeded or was skipped. The release
+keeps its original tag, commit and successful artifacts. Compilation, signing,
+test and publication errors require investigation.
+
+Minimum waits after consecutive failures are 15 minutes, 30 minutes, 1 hour,
+2 hours, 4 hours and 8 hours. Actual starts depend on the schedule and runner
+availability. Manual retries count toward the seven-attempt limit. A final
+capacity failure raises a GitHub Actions error. Automatic recovery also stops
+when a newer release starts or the run is 48 hours old. To stop pending
+automatic retries, disable the recovery workflow in Actions.
+
 ## Recovery and registry reconciliation
 
 GitHub assets and registry packages are immutable release facts. A bad artifact

@@ -144,13 +144,20 @@ jobs:
       target: win32-x64
       version: ${{ needs.prepare.outputs.version }}
 
-  server-darwin-arm64:
-    if: needs.prepare.outputs.server_darwin_arm64 == 'true'
-    needs: prepare
+  macos:
+    # One allocation covers every selected macOS artifact. Desktop needs the
+    # Linux checksum. A VSIX-only build can run even if Linux was not selected.
+    needs: [prepare, server-linux-x64-musl]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      needs.prepare.outputs.server_darwin_arm64 == 'true' &&
+      (needs.prepare.outputs.desktop_darwin_arm64 != 'true' || needs.server-linux-x64-musl.result == 'success')
     uses: ./.github/workflows/build-app-server-target.yml
     with:
       target: darwin-arm64
       version: ${{ needs.prepare.outputs.version }}
+      macos_vsix: ${{ needs.prepare.outputs.vsix_darwin_arm64 == 'true' }}
+      macos_desktop: ${{ needs.prepare.outputs.desktop_darwin_arm64 == 'true' }}
 
   vsix-linux-x64:
     if: needs.prepare.outputs.vsix_linux_x64 == 'true'
@@ -168,14 +175,6 @@ jobs:
       target: win32-x64
       version: ${{ needs.prepare.outputs.version }}
 
-  vsix-darwin-arm64:
-    if: needs.prepare.outputs.vsix_darwin_arm64 == 'true'
-    needs: [prepare, server-darwin-arm64]
-    uses: ./.github/workflows/package-vsix-target.yml
-    with:
-      target: darwin-arm64
-      version: ${{ needs.prepare.outputs.version }}
-
   desktop-win32-x64:
     if: needs.prepare.outputs.desktop_win32_x64 == 'true'
     needs: [prepare, server-win32-x64, server-linux-x64-musl]
@@ -187,15 +186,6 @@ jobs:
     secrets:
       DESKTOP_UPDATE_RELEASE_PRIVATE_KEY: ${{ secrets.DESKTOP_UPDATE_RELEASE_PRIVATE_KEY }}
       DESKTOP_UPDATE_RELEASE_PRIVATE_KEY_PASSWORD: ${{ secrets.DESKTOP_UPDATE_RELEASE_PRIVATE_KEY_PASSWORD }}
-
-  desktop-darwin-arm64:
-    if: needs.prepare.outputs.desktop_darwin_arm64 == 'true'
-    needs: [prepare, server-darwin-arm64, server-linux-x64-musl]
-    uses: ./.github/workflows/package-desktop-target.yml
-    with:
-      target: darwin-arm64
-      version: ${{ needs.prepare.outputs.version }}
-      enable_windows_updates: false
 
   android-release:
     if: inputs.android_release
