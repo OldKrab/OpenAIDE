@@ -281,8 +281,8 @@ export function AppSurfaces({ controller }: { controller: AppController }) {
     backendReady,
     bootstrap,
     hasProject: (projectId) => navigation.projects.some((project) => project.projectId === projectId),
-    openNewTask: callbacks.navigation.openNewTask,
-    openTask: callbacks.navigation.openTask,
+    openNewTask: (id) => callbacks.navigation.openNewTask(id, true),
+    openTask: (id) => callbacks.navigation.openTask(id, true),
     snapshot: computers,
   });
   const computerSwitchConfirm = switchComputer ? <ComputerSwitchConfirm snapshot={computers} switcher={switchComputer} /> : null;

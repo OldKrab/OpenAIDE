@@ -754,7 +754,7 @@ async fn open_on_shared_process(
             .expect("ACP session trace map lock poisoned")
             .insert(session_id.clone(), trace.clone());
     }
-    let active_session_ids_for_task = active_session_ids.clone();
+    let lifetime_on_exit = process_lifetime.clone();
     let current_prompts_for_task = current_prompts.clone();
     let load_replay_for_task = Arc::clone(load_replay);
     let session_event_sinks_for_task = Arc::clone(session_event_sinks);
@@ -787,10 +787,7 @@ async fn open_on_shared_process(
         })
         .await;
         let _ = tokio::task::spawn_blocking(move || terminal_owner.close()).await;
-        active_session_ids_for_task
-            .lock()
-            .expect("ACP active session id set poisoned")
-            .remove(&session_id);
+        lifetime_on_exit.session_ended(&session_id);
         {
             let mut session_traces = session_traces_for_task
                 .lock()

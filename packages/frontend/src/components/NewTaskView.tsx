@@ -1,3 +1,4 @@
+import { newTaskPreparationKey } from "../state/newTaskPreparationContext";
 import { CircleAlert, FolderOpen, FolderPlus, FolderX, GitBranch, LoaderCircle, ShieldOff } from "lucide-react";
 import { useState } from "react";
 import type { AppPreferencesRecord, ConfigOptionCurrentValue } from "@openaide/app-shell-contracts";
@@ -28,6 +29,7 @@ export type ProjectContextMode = "fixed" | "selectable";
 
 export type NewTaskViewState = {
   newTask: NewTaskState;
+  taskIntent?: ReturnType<typeof import("./useTaskIntent").useTaskIntent>;
   preparedTaskInput?: TaskComposerInput;
   projects: AppState["projects"];
   tasks: AppState["tasks"];
@@ -132,6 +134,10 @@ export function NewTaskView({
     ? selectedWorktree?.name ?? state.newTask.selection.workspaceLabel ?? "Workspace unavailable"
     : "No isolation";
   const preparedTaskId = state.snapshot && !state.snapshot.task.has_messages ? state.snapshot.task.task_id : undefined;
+  const intent = state.taskIntent;
+  const suspended = state.snapshot?.preparation?.kind === "preparing" && state.snapshot.preparation.suspended;
+  const draftKey = newTaskPreparationKey(state);
+  const cold = intent && !intent.requested && (!preparedTaskId || suspended);
   const preparedConfigOptions = preparedTaskId ? state.snapshot?.agent_config : undefined;
   // Only the currently leased session can supply displayed controls.
   const currentConfigOptions = preparedConfigOptions ?? {
@@ -182,10 +188,10 @@ export function NewTaskView({
   });
   // Keep local drafting available while capability discovery is pending; block only
   // when the selected prepared Task explicitly reports that Images are unsupported.
-  const imageAttachmentsAllowed = state.snapshot?.input_capabilities?.image !== false;
+  const imageAttachmentsAllowed = suspended || state.snapshot?.input_capabilities?.image !== false;
   // Unknown until a prepared Task reports it: the mic waits for true, and a draft voice
   // message blocks Send only once the prepared Task reports false.
-  const voiceMessagesAllowed = state.snapshot?.input_capabilities?.audio;
+  const voiceMessagesAllowed = suspended ? undefined : state.snapshot?.input_capabilities?.audio;
   const baseAvailability = composerAvailability({
     allowEditingWhileSendBlocked: true,
     ...composerAttachmentReadiness(composerAttachments, {
@@ -212,7 +218,7 @@ export function NewTaskView({
   // Context and option blockers already render beside the control that resolves
   // them. Keep Send disabled without repeating a generic preparation label.
   const availability = contextOwnsBlocker
-    ? { ...baseAvailability, submissionBlockedMessage: undefined }
+    ? { ...baseAvailability, submissionBlockedMessage: undefined, ...(cold ? { placeholder: "Describe the task." } : {}) }
     : baseAvailability;
   const canSubmit = composerCanSubmit(availability, composerPrompt, composerAttachments.length);
   const composerFocusKey = `${focusRequestKey ?? 0}:${canSubmit ? "ready" : "waiting"}`;
@@ -246,7 +252,16 @@ export function NewTaskView({
       autoFocus
       availability={availability}
       configLocked={configOptionsLoading || !configOptionsMutable(currentConfigOptions)}
-      configOptions={composerConfigOptions}
+      configOptions={cold ? undefined : composerConfigOptions}
+      onRequestOptions={cold ? intent?.request : undefined}
+      onBusyChange={intent?.setBusy}
+      preparationKey={intent?.ready && !needsProject && !needsWorkspace && !projectUnavailable && !worktreeUnavailable
+        && !worktreeLoading && !loadingProjects && !state.newTask.error && !composerConfigOptionsError
+        && (!preparedTaskId || state.snapshot?.preparation?.kind === "preparing")
+        ? draftKey
+        : undefined}
+      draftKey={draftKey}
+      preparationFailed={Boolean(intent && (!intent.ready || recoveryKind || composerConfigOptionsError || state.newTask.error))}
       onResolveConfigPreferences={onResolveConfigPreferences}
       commandCatalog={preparedTaskId ? state.snapshot?.agent_commands : undefined}
       error={state.newTask.error}
@@ -259,7 +274,10 @@ export function NewTaskView({
       loadComposerHistory={onLoadComposerHistory}
       focusRequestKey={composerFocusKey}
       onCancel={state.newTask.submitting ? onCancelTask : undefined}
-      onChange={intents.changePrompt}
+      onChange={(value) => {
+        intent?.request();
+        intents.changePrompt(value);
+      }}
       onDismissError={state.newTask.error ? intents.dismissError : undefined}
       onUnsupportedImageAttachment={intents.reportAttachmentError}
       onMoveAttachment={onOrderAttachments ? (attachmentId, targetIndex) => {
@@ -274,7 +292,11 @@ export function NewTaskView({
       onRetryConfigOptions={composerConfigOptionsError && selectedAgent && agentRecoveryActions
         ? () => { void agentRecoveryActions.onRetry(selectedAgent.id); }
         : undefined}
-      onRetryError={state.newTask.error && state.newTask.errorRetryable ? onRetryPreparation : undefined}
+      onRetryError={state.newTask.error && state.newTask.errorRetryable ? onRetryPreparation
+        : state.newTask.error && !preparedTaskId && intent?.requested ? () => {
+          intents.dismissError?.();
+          intent.retry();
+        } : undefined}
       onSelectIsolation={intents.selectIsolation}
       onSubmit={submit}
       prompt={composerPrompt}
@@ -456,7 +478,8 @@ export function NewTaskView({
             kind={recoveryKind}
             returnToNewTask
           />
-        ) : composer}
+        ) : null}
+        {!recoveryKind || !selectedAgent || !agentRecoveryActions || intent ? composer : null}
         {!recoveryKind && waitStatus && !state.newTask.submitting ? (
           <div className="inline-status" role="status" aria-live="polite">
             <span className="working-status-dots" aria-hidden="true">

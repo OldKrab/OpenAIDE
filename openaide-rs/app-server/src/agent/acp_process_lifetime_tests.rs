@@ -229,3 +229,20 @@ async fn pending_agent_request_suspends_expiration_until_the_client_responds() {
     lifetime.observe(&response(7), true);
     assert_eq!(expiry.await.unwrap(), LONG);
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_the_last_session_ending_resets_the_short_deadline() {
+    let lifetime = lifetime();
+    lifetime.observe(&request(1, "session/new"), true);
+    lifetime.observe(&response(1), false);
+    lifetime
+        .active_session_ids()
+        .lock()
+        .unwrap()
+        .extend(["a".into(), "b".into()]);
+    lifetime.session_ended("a");
+    assert!(lifetime.0.state.lock().unwrap().last_session_work.is_some());
+    tokio::time::advance(SHORT).await;
+    lifetime.session_ended("b");
+    assert_eq!(expires_after(&lifetime).await, SHORT);
+}

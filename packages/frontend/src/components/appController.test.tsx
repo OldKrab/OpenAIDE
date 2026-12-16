@@ -1941,6 +1941,36 @@ describe("app controller mounted lifecycle", () => {
     expect(latestController?.state.snapshot?.task.title).toBe("Opened Task");
   });
 
+  it("waits for deliberate input on a 5.6 start page, then acquires once for slash commands", async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === TASK_ACQUIRE) return { task: {
+        ...protocolTaskSnapshot("task_new", "New task", { hasMessages: false }),
+        lifecycle: "prepared",
+      } };
+      throw new Error(method);
+    });
+    const snapshot = clientSnapshot({ includeActiveTask: false });
+    snapshot.server.protocolVersion = { major: 5, minor: 6 };
+    backendConnection = {
+      initialize: vi.fn(async () => ({ snapshot })),
+      request: request as unknown as BackendConnection["request"],
+      close: vi.fn(),
+    };
+    bootstrap = webTaskBootstrap(undefined, "project_1");
+    let mounted: ReturnType<typeof create>;
+    await act(async () => { mounted = create(<ControllerProbe />); });
+    expect(latestController?.taskIntent?.requested).toBe(false);
+    expect(request.mock.calls.filter(([method]) => method === TASK_ACQUIRE)).toHaveLength(0);
+    await act(async () => {
+      latestController?.taskIntent?.request();
+      latestController?.taskIntent?.request();
+      latestController?.dispatch({ type: "prompt", prompt: "/" });
+    });
+    expect(request.mock.calls.filter(([method]) => method === TASK_ACQUIRE)).toHaveLength(1);
+    expect(latestController?.state.newTask.prompt).toBe("/");
+    await act(async () => mounted.unmount());
+  });
+
   it("prepares a new Task with slash commands before the first send", async () => {
     const request = vi.fn(async (method: string) => {
       if (method === AGENT_LIST_SESSIONS) {

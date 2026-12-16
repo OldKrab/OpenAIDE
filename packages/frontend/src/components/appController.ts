@@ -1,3 +1,5 @@
+import { useDraftRecovery } from "./useDraftRecovery";
+import { useTaskIntent } from "./useTaskIntent";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { Dispatch } from "react";
 import type { AppPreferencesRecord, TaskSnapshot, TaskSummary } from "@openaide/app-shell-contracts";
@@ -77,6 +79,7 @@ export type AppControllerTestHarness = {
   callbacks: AppControllerCallbacks;
   createSnapshotRequestId: (taskId?: string, intent?: SnapshotIntent) => number;
   dispatch: Dispatch<AppAction>;
+  taskIntent?: ReturnType<typeof useTaskIntent>;
   newTaskSnapshot?: import("@openaide/app-shell-contracts").TaskSnapshot;
   preferences: AppPreferencesRecord;
   retryTaskOpen: () => void;
@@ -241,6 +244,8 @@ function useAppControllerCore({
     [dispatch, replicaEpoch],
   );
   useRestoredDrafts({ backendReady, capability: currentFrontendShell()?.computers, dispatch: replicaDispatch, latestState });
+  useDraftRecovery(backendReady, clientInstanceId, state, replicaDispatch, newTaskSnapshot?.task.task_id);
+  const taskIntent = useTaskIntent(backendConnectionRef, backendReady, bootstrap, newTaskController);
   const newTaskWorkspace = useNewTaskWorkspace({
     agents,
     asyncOperations,
@@ -344,6 +349,7 @@ function useAppControllerCore({
     createSnapshotRequestId,
     dispatch: newTaskDispatch,
     newTaskSnapshot,
+    taskIntent,
     preferences,
     retryNativeSessionOpen,
     retryTaskOpen,
@@ -636,6 +642,7 @@ export function useAppController(options: AppControllerOptions = {}): AppControl
         liveTextPresentations: state.taskLiveTextPresentation,
         subagentChats: state.subagentChats,
         newTask: {
+          taskIntent: core.taskIntent,
           newTask: state.newTask,
           preparedTaskInput: preparedTaskId ? state.taskInputs[preparedTaskId] : undefined,
           projects: state.projects,

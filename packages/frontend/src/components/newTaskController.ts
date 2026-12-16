@@ -38,9 +38,16 @@ export class NewTaskController {
   private replacementRequired?: { taskId: TaskId; revision: number };
   private generation = 0;
   private preparationReset = 0;
+  private requested = false;
+
+  preparationRequested = () => this.requested;
+  requestPreparation = () => {
+    if (this.requested) return;
+    this.requested = true;
+    this.emit();
+  };
   private readonly listeners = new Set<() => void>();
-  // Settled IDs deduplicate late disposal work until the App Server explicitly
-  // leases that pooled Task identity to this client again.
+  // Settled IDs deduplicate late disposal work within this client.
   private readonly disposals = new Map<TaskId, Promise<void>>();
   // Send protection is independent of the current controller lease. A newer New Task
   // must not make an older in-flight Send disposable before its one request settles.
@@ -90,6 +97,10 @@ export class NewTaskController {
       this.cachedSnapshot
       && snapshot.revision < this.cachedSnapshot.revision
     ) return true;
+    if (snapshot.preparation?.kind === "preparing" && snapshot.preparation.suspended) {
+      this.requested = false;
+      this.settledConfigOptions = undefined;
+    }
     if (settledConfigOptions(snapshot.agent_config)) {
       this.settledConfigOptions = snapshot.agent_config;
     } else if (
@@ -156,8 +167,7 @@ export class NewTaskController {
       attachmentResources?.claimNewTaskController(taskId);
       return this.current;
     }
-    // Prepared Tasks return to a server pool, so a later acquire may legitimately
-    // reuse the same Task id. Disposal ownership is per lease, not per identity.
+    // A legacy App Server can return a previous identity on a new lease.
     this.disposals.delete(taskId);
     const lease = { generation: ++this.generation, preparationKey, taskId };
     this.current = lease;
@@ -189,6 +199,7 @@ export class NewTaskController {
 
   /** Requests the retained New Task context be prepared again after recovery. */
   retryPreparation() {
+    this.requested = true;
     this.preparationReset += 1;
     this.emit();
   }
@@ -212,6 +223,7 @@ export class NewTaskController {
   }
 
   confirmSentTask(taskId: TaskId | string) {
+    if (this.cachedSnapshot?.task.task_id === taskId) this.requested = false;
     if (this.current?.taskId === taskId) this.current = undefined;
     if (this.cachedSnapshot?.task.task_id === taskId) {
       this.cachedSnapshot = undefined;
@@ -258,6 +270,7 @@ export class NewTaskController {
 
   /** Drops identities that are not comparable after the state root changes. */
   replaceStateRoot() {
+    this.requested = false;
     const hadSnapshot = this.cachedSnapshot !== undefined;
     this.generation += 1;
     this.current = undefined;
@@ -273,6 +286,7 @@ export class NewTaskController {
 
   /** Forgets only a still-leased Prepared Task after the App Server expires this client. */
   expireClientLease() {
+    this.requested = false;
     const lease = this.current;
     if (!lease) return undefined;
     this.generation += 1;

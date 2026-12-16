@@ -36,6 +36,9 @@ const reportToHost: SendAfterUploadsReport = (event, fields) => {
  */
 export function useSendAfterUploads({
   canSubmit,
+  draftKey,
+  preparing = false,
+  blocked = false,
   failedUploadIds,
   report = reportToHost,
   submit,
@@ -43,6 +46,9 @@ export function useSendAfterUploads({
 }: {
   /** Full Send readiness, evaluated once no upload is in flight. */
   canSubmit: boolean;
+  preparing?: boolean;
+  blocked?: boolean;
+  draftKey?: string;
   /** Upload rows currently in the failed state; a new one ends the held Send. */
   failedUploadIds: readonly string[];
   report?: SendAfterUploadsReport;
@@ -50,7 +56,7 @@ export function useSendAfterUploads({
   uploadsInFlight: number;
 }) {
   const [waiting, setWaiting] = useState(false);
-  const heldRef = useRef<{ startedAt: number; knownFailures: ReadonlySet<string> } | undefined>(undefined);
+  const heldRef = useRef<{ draftKey?: string; startedAt: number; knownFailures: ReadonlySet<string> } | undefined>(undefined);
   const latest = useRef({ failedUploadIds, report, submit, uploadsInFlight });
   latest.current = { failedUploadIds, report, submit, uploadsInFlight };
 
@@ -68,12 +74,12 @@ export function useSendAfterUploads({
 
   const hold = useCallback(() => {
     if (heldRef.current) return;
-    heldRef.current = { startedAt: performance.now(), knownFailures: new Set(latest.current.failedUploadIds) };
+    heldRef.current = { draftKey, startedAt: performance.now(), knownFailures: new Set(latest.current.failedUploadIds) };
     setWaiting(true);
     latest.current.report("composer_send_after_uploads_start", {
       uploads_in_flight: latest.current.uploadsInFlight,
     });
-  }, []);
+  }, [draftKey]);
 
   const failedKey = failedUploadIds.join("\n");
   useEffect(() => {
@@ -86,7 +92,9 @@ export function useSendAfterUploads({
       return;
     }
     held.knownFailures = new Set(failedUploadIds);
-    if (uploadsInFlight > 0) return;
+    if (held.draftKey !== draftKey) return end("edited");
+    if (blocked) return end("blocked");
+    if (preparing || uploadsInFlight > 0) return;
     if (!canSubmit) {
       end("blocked");
       return;
@@ -95,7 +103,7 @@ export function useSendAfterUploads({
     latest.current.submit();
     // failedKey stands in for the array identity, which changes every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canSubmit, end, failedKey, uploadsInFlight, waiting]);
+  }, [blocked, canSubmit, draftKey, end, failedKey, preparing, uploadsInFlight, waiting]);
 
   useEffect(() => () => end("unmounted"), [end]);
 

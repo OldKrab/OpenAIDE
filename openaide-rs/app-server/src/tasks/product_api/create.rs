@@ -94,26 +94,29 @@ impl TaskProductApi {
         let snapshot = result
             .response_snapshot
             .ok_or_else(super::prepare::missing_prepared_task_snapshot)?;
-        if let TaskCommitOutcome::Committed(facts) = &result.outcome {
-            if facts.task_id == record.task_id {
-                let snapshot = self.project_task_snapshot(snapshot)?;
-                self.spawn_task_preparation(record);
-                return Ok(snapshot);
-            }
-            let reused = self
-                .store
-                .read_task(&facts.task_id)
-                .map_err(protocol_error_from_runtime)?;
-            if self.native_sessions.is_live(&facts.task_id) {
-                return self.project_task_snapshot(snapshot);
-            }
-            return self.reopen_new_task(reused);
+        if matches!(result.outcome, TaskCommitOutcome::Committed(_)) {
+            let snapshot = self.project_task_snapshot(snapshot)?;
+            self.spawn_task_preparation(record);
+            return Ok(snapshot);
         }
-        let existing = self
-            .store
-            .read_task(&snapshot.task.task_id)
-            .map_err(protocol_error_from_runtime)?;
-        self.reopen_new_task(existing)
+        let id = snapshot.task.task_id.as_str().to_owned();
+        self.session_operations.serialize(&id, || {
+            let current = self.read_task_for_client(&id, client_instance_id)?;
+            if !matches!(
+                current.lifecycle,
+                TaskLifecycle::Prepared { lease: Some(_) }
+            ) {
+                return Err(super::conflict_error("The draft has already been sent"));
+            }
+            if matches!(current.preparation, TaskPreparationRecord::Ready)
+                && self.native_sessions.is_live(&id)
+            {
+                return self.project_task_snapshot(
+                    build_snapshot(&self.store, &id, 100).map_err(storage_error)?,
+                );
+            }
+            self.reopen_new_task(current)
+        })
     }
 
     fn reopen_new_task(&self, task: TaskRecord) -> Result<TaskSnapshot, ProtocolError> {

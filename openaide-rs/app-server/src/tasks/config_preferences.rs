@@ -21,17 +21,43 @@ pub(crate) fn for_replacement(
     store: &Store,
     task: &TaskRecord,
 ) -> Result<AgentConfigPreferences, RuntimeError> {
-    let mut options = task
-        .config_options_catalog
-        .as_ref()
-        .map(AgentConfigPreference::all_from)
-        .unwrap_or_default();
+    let mut options = confirmed_draft_options(task);
     for remembered in store.read_agent_config_preferences(&task.agent_id)?.options {
         if !options.iter().any(|shown| shown.id == remembered.id) {
             options.push(remembered);
         }
     }
     Ok(AgentConfigPreferences { options })
+}
+
+pub(crate) fn confirmed_draft_options(task: &TaskRecord) -> Vec<AgentConfigPreference> {
+    if !task.config_mutation.chosen.is_empty() {
+        return task.config_mutation.chosen.clone();
+    }
+    task.config_options_catalog
+        .as_ref()
+        .map(AgentConfigPreference::all_from)
+        .unwrap_or_default()
+}
+
+/// A retired draft choice requires an explicit decision. New Agent defaults are best effort.
+pub(crate) fn validate_draft_options(task: &mut TaskRecord, confirmed: &[AgentConfigPreference]) {
+    use openaide_app_server_protocol::snapshot::{
+        AgentConfigPreferencesSnapshot, AgentConfigPreferencesState,
+    };
+    if confirmed.is_empty() {
+        return;
+    }
+    let desired = AgentConfigPreferences {
+        options: confirmed.to_vec(),
+    };
+    if let Some(remaining) = initial_state(&desired, task.config_options_catalog.as_ref()) {
+        task.config_mutation.chosen = desired.options;
+        task.config_mutation.preferences = Some(AgentConfigPreferencesSnapshot {
+            state: AgentConfigPreferencesState::Failed,
+            skipped_count: remaining.skipped_count,
+        });
+    }
 }
 
 /// Applies a replacement session's options only after ACP has supplied its authoritative

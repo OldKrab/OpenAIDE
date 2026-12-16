@@ -1,6 +1,6 @@
 # Task Native Session Options
 
-OpenAIDE discovers Configuration Options from the Task's real Native Session. Opening a new Task creates a durable OpenAIDE Task first, starts ACP `session/new` for that Task, and returns a renderable `TaskSnapshot` with explicit preparation state instead of blocking the UI until setup finishes.
+OpenAIDE discovers Configuration Options from the Task's real Native Session. Preparing a New Task on user intent ([ADR-0092](0092-prepare-new-tasks-on-user-intent.md)) creates a durable OpenAIDE Task first, starts ACP `session/new` for that Task, and returns a renderable `TaskSnapshot` with explicit preparation state instead of blocking the UI until setup finishes.
 
 `task/create` does not accept Configuration Option values. ACP `session/new` uses the selected Project Context as `cwd`, the Task's allowed roots when supported, and the resolved MCP server list. The Agent returns default `configOptions` during session setup when it has any. After setup returns, OpenAIDE may reconcile the user's last confirmed values for that Agent against the live catalog before the Prepared Task becomes ready.
 
@@ -10,7 +10,7 @@ OpenAIDE stores a per-Agent preference overlay containing only Configuration Opt
 
 Prepared Task setup applies preferences one option at a time. Before every request OpenAIDE validates the saved value against the latest complete Agent catalog; after every response it replaces the catalog and re-evaluates the remaining preferences. Model-like dependencies may therefore change later choices without making a stale snapshot authoritative. Values that already match cause no request. Missing, retired, or type-changed values are skipped with a brief notice. An Agent rejection or other application failure blocks Send and offers explicit Retry or Use current settings; it never silently accepts unexpected settings. Reconciliation is bounded so conflicting Agent options cannot loop forever.
 
-When a confirmed preference changes, OpenAIDE retires free Prepared Tasks for that Agent because their already-live Native Sessions may still hold the prior values. Leased Prepared Tasks are never replaced underneath another client.
+A leased draft’s confirmed choices take precedence over later Agent preferences. If the live catalog can no longer honor a choice, Send waits for explicit resolution.
 
 If Agent session setup, option discovery, command discovery, or authentication is still running, Task snapshots expose loading, preparing, stale, unavailable, blocked, or failed state. Frontend renders those states immediately and disables send when required state is not ready; it must not guess defaults or freeze the new Task page.
 

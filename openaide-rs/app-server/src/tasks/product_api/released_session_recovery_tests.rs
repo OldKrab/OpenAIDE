@@ -251,23 +251,33 @@ fn a_first_message_on_a_released_task_runs_with_the_displayed_options() {
     fixture.api.shutdown().unwrap();
 }
 
-/// A pooled Task whose session ended must not be handed out as ready: Send and options
-/// would each pay the recovery, and the options shown may no longer be real.
 #[test]
-fn acquiring_a_pooled_task_whose_session_ended_prepares_it_again() {
+fn idle_expiry_keeps_the_lease_and_reconciles_its_choices_with_a_fresh_agent() {
     let fixture = ReleasedSession::new();
     let task_id = fixture.prepare();
     fixture.select_model(&task_id, "deep").unwrap();
+    let owner = crate::attachment_runtime::AttachmentOwner::test_client_instance_id();
+    assert_eq!(
+        fixture
+            .api
+            .suspend_draft(&task_id, &"another".into())
+            .unwrap(),
+        "inactive"
+    );
+    let released = fixture.session_id(&task_id);
+    assert_eq!(
+        fixture.api.suspend_draft(&task_id, &owner).unwrap(),
+        "suspended"
+    );
+    let task = fixture.store.read_task(&task_id).unwrap();
+    assert!(matches!(task.preparation, TaskPreparationRecord::Needed));
+    assert_eq!(task.lifecycle, test_new_task_lifecycle());
+    assert_eq!(fixture.requests("session/close").len(), 1);
     fixture
-        .api
-        .release_for_test(TaskReleaseParams {
-            task_id: task_id.clone().into(),
-        })
+        .store
+        .write_agent_config_preferences(&config_catalog("fast"))
         .unwrap();
-    let released = fixture.release(&task_id);
-
-    assert_eq!(fixture.acquire(), task_id, "the pooled Task is reused");
-
+    assert_eq!(fixture.acquire(), task_id);
     fixture.wait_ready(&task_id);
     assert_ne!(fixture.session_id(&task_id), released);
     assert_eq!(fixture.model(&task_id).as_deref(), Some("deep"));

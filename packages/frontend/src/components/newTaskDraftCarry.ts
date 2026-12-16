@@ -63,7 +63,7 @@ export class NewTaskDraftCarry {
     const lost: AttachmentHandleId[] = [];
     for (const carry of carries) {
       if (carry.fromTaskId === toTaskId) {
-        // The pool handed the same Task back; its handles never left.
+        // A legacy server returned the same Task with its handles intact.
         attachmentResources?.completeTransfer(carry.fromTaskId, toTaskId, carry.handleIds, carry.handleIds);
         continue;
       }

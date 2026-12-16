@@ -63,6 +63,8 @@ impl TaskProductApi {
             .release_prepared_task(client_instance_id, task_id.as_str(), &now)
             .map_err(protocol_error_from_runtime)?;
         if disposed.iter().any(|task| task.task_id == task_id.as_str()) {
+            self.cancel_draft_timer(task_id.as_str());
+            self.native_sessions.detach_draft(task_id.as_str());
             self.native_sessions
                 .cancel_task_preparation(task_id.as_str(), "prepared_task_released");
         }
@@ -74,6 +76,8 @@ impl TaskProductApi {
 
     pub(super) fn close_disposed_prepared_tasks(&self, disposed: Vec<TaskRecord>) {
         for task in disposed {
+            self.cancel_draft_timer(&task.task_id);
+            self.native_sessions.detach_draft(&task.task_id);
             let Some(session_id) = task.agent_session_id else {
                 continue;
             };
@@ -83,7 +87,7 @@ impl TaskProductApi {
                     "prepared_task_native_session_close_failed",
                     serde_json::json!({
                         "task_id": task.task_id,
-                        "error": error.to_string(),
+                        "error_kind": error.code(),
                     }),
                 );
             }

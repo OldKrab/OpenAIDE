@@ -27,20 +27,19 @@ OpenAIDE provides no compatibility guarantee for superseded development-only sta
 
 ## Outcome
 
-OpenAIDE maintains a bounded pool of durable zero-message Prepared Tasks keyed by `(Agent, canonical Task Workspace folder)`. A client acquires an exclusive lease on one matching Prepared Task while using New Task. Ordinary navigation retains that lease; changing Project, Agent, or Task Workspace releases it while preserving the Frontend-owned composer. The first accepted Send promotes the same Prepared Task and Native Session into normal visible Task state.
+OpenAIDE prepares a New Task when the user asks for one or starts composing. Each client holds its own exclusive lease. A lease can outlive its Native Session, and ending the lease disposes of the empty Task. See [ADR-0092](adr/0092-prepare-new-tasks-on-user-intent.md).
 
 A Task Workspace is either the selected Project root or one durable worktree identity from the same Git Worktree Repository. App Server owns repository discovery, filesystem resolution, creation, removal, availability, and operation ordering. Frontend selects opaque identities and renders the authoritative inventory without treating worktrees as separate Projects.
 
 ## Vocabulary And Ownership
 
 - **New Task** is the canonical term. `Draft Task`, `Established Task`, and `slot` are not product or interface terms.
-- **Prepared Task** is a durable zero-message New Task with its own Task id and Agent Native Session. It remains excluded from Task Navigation, active and archived Task lists, normal history and session discovery, search, and ordinary Task counts until first Send is accepted, including while setup or authentication blocks preparation.
+- **Prepared Task** is a durable zero-message New Task with its own Task id and an on-demand Agent Native Session. It remains excluded from Task Navigation, active and archived Task lists, normal history and session discovery, search, and ordinary Task counts until first Send is accepted, including while setup or authentication blocks preparation.
 - **Prepared-Task lease** is exclusive use of one Prepared Task by one initialized `clientInstanceId`. One client holds at most one lease, and one Prepared Task is leased to at most one client.
-- **Free Prepared Task** is a ready, unleased, zero-message Prepared Task eligible for reuse by a matching pool key.
 - Project Context, Agent, and Task Workspace form the selected New Task context. Changing any member releases the previous lease before acquiring the new context.
-- Ordinary navigation, view unmount, and switching to Settings or an existing Task retain the lease and Native Session.
+- Ordinary navigation, view unmount, and switching to Settings or an existing Task retain the lease. The live session has a separate idle deadline.
 - The first durably accepted User message atomically makes the same Prepared Task visible through normal Task queries and events.
-- App Server owns Task identity, Prepared-Task leases, pool policy, Native Session state, options, commands, readiness, capabilities, first-Send promotion, and durable Chat.
+- App Server owns Task identity, Prepared-Task leases, Native Session state, options, commands, readiness, capabilities, first-Send promotion, and durable Chat.
 - Frontend owns the unsent composer: prompt text, `@file` mention text, Image bytes and previews, a recording in progress and an unsent voice message's bytes and waveform, opaque file-attachment handles with safe labels, and ephemeral streaming/upload presentation. Raw local paths never enter Frontend state.
 - **Native Session update consumer** is the canonical name for the one session-lifetime listener that projects `session/update` notifications into Task state.
 - **Baseline** is the complete authoritative state a client installs for the global state, one Navigation view, or one subscribed entity. An entity baseline whose content the client already holds at a known version may report that content current or carry only the later changes.
@@ -153,28 +152,27 @@ App Server returns the global defaults in the initialized client snapshot. Front
 - persisted New Task defaults;
 - the rest of the global state (worktrees, settings preferences and runtime settings, devices, and terminals), which later `sync` notifications keep current without a subscription.
 
-Initialization never acquires a Prepared Task or launches an Agent. The Prepared-Task pool adds no initialization field and does not use `requestedSurface` as an ownership or recovery input.
+Initialization never acquires a Prepared Task or launches an Agent. Each client remembers its last place per Computer, including the local Computer before pairing. A specified route takes precedence over remembered navigation.
 
 ### Opening a cached New Task
 
-Frontend renders its cached leased Prepared Task immediately. Clicking New Task, returning through browser history, or switching back from another Task performs no product request while the cache and event subscription remain continuous.
+Frontend shows the draft immediately. Automatic navigation and focus leave New Task unprepared. Explicit New Task, typing (including `/`), opening options or adding an attachment requests preparation. A live lease supplies commands, options and input capabilities immediately. A suspended lease is prepared again on explicit return or interaction. App Server reports suspension as preparing with no running steps.
 
 In shells with browser history, the Task created by first Send takes the place of its New Task entry, and moving from one New Task route to another, the start page included, replaces the entry rather than adding one. Back from a new Task therefore returns to where the New Task was opened from, never to the spent New Task.
 
 ### Acquiring a Prepared Task
 
-When its live New Task composer needs a Prepared Task, Frontend renders the preparation state and calls typed `task/acquire` with the selected Project, Agent, and Task Workspace identity. App Server derives the canonical workspace and pool key; Frontend never supplies a canonical pool key. The protocol gateway supplies initialized client identity from the trusted connection context.
+When its live New Task composer needs a Prepared Task, Frontend renders the preparation state and calls typed `task/acquire` with the selected Project, Agent, and Task Workspace identity. App Server derives the canonical workspace. The protocol gateway supplies initialized client identity from the trusted connection context.
 
 App Server serializes acquisition and:
 
 1. returns the same Prepared Task when that client already leases the requested key;
 2. rejects acquisition of a different key until the client's previous release is acknowledged;
 3. validates Project, Agent, and Task Workspace availability;
-4. atomically leases the ready free Prepared Task for that key when one exists;
-5. otherwise persists and leases a new zero-message Task before slow Agent work starts;
-6. returns its ordinary Task snapshot, with `preparation: preparing` when Native Session acquisition is still running.
+4. persists and exclusively leases a new zero-message Task when the client has no matching lease, before slow Agent work starts, and
+5. returns its ordinary Task snapshot, with `preparation: preparing` when Native Session acquisition is still running.
 
-Concurrent duplicate acquisition requests for one client and key return the same Task id. Only ready, unleased, zero-message Tasks are reusable; a missing free entry creates and prepares another Task.
+Concurrent duplicate acquisition requests for one client and key return the same Task id. A different client receives its own Task.
 
 A Prepared Task whose Native Session is definitively missing keeps its Task id: App Server binds a fresh Native Session to the same Task while it has no Agent history. Native Session loss for a Task with Agent history remains an explicit failure and never changes that Task's binding.
 
@@ -184,7 +182,7 @@ When a Project root is itself Git's reported top-level working tree, App Server 
 
 The Project collection reports root availability and the optional Worktree Repository identity. The repository subscription is the single authoritative projection for durable worktree records and active or queued create, recreate, remove, and refresh operations. Worktree records own opaque identity, canonical path, Managed or External classification, branch or detached revision, Git lock/prunable information, availability, linked and running Task counts, and last use. Tasks store a worktree identity reference and resolve mutable workspace facts through that record.
 
-`task/acquire` accepts a tagged Task Workspace identity. `projectRoot` derives its folder from the selected Project. `worktree` carries only an opaque Worktree id, which App Server validates against the Project's Worktree Repository before resolving the canonical pool key. An unavailable Project root or worktree rejects acquisition without changing the Frontend draft.
+`task/acquire` accepts a tagged Task Workspace identity. `projectRoot` derives its folder from the selected Project. `worktree` carries only an opaque Worktree id, which App Server validates against the Project's Worktree Repository before resolving the canonical workspace. An unavailable Project root or worktree rejects acquisition without changing the Frontend draft.
 
 Opening the Task Workspace chooser or management page refreshes discovery. App Server also refreshes before use, after mutations, and when a terminal worktree-backed turn detects that its root is missing. V1 does not poll or watch Git worktree registrations.
 
@@ -194,17 +192,15 @@ Removing a worktree performs a fresh safety preflight. Running linked Tasks, sta
 
 A workspace-unavailable Task retains its actual runtime status. Saved Chat remains readable, but new Send is rejected and Composer editing is blocked until explicit recreation restores the recorded path. A running turn is not cancelled merely because discovery reports the workspace unavailable; it may finish, fail naturally, or be cancelled by the user.
 
-### Free-pool retention and recovery
+### Lease lifetime and recovery
 
-Releasing a ready Prepared Task retains it only when its key has no other free entry. A second released entry for the same key is disposed and its Native Session is closed. Retained free entries are bounded by one internal global cap. A retained release becomes the newest free entry; when the cap is exceeded, App Server evicts the free entry that has waited longest, using Task id only to break equal-time ties.
+App Server closes a draft's live Native Session after 60 seconds away or five minutes without interaction while visible. Backgrounding and minimizing count as away. Passive visibility does not renew the visible deadline. Typing, interacting with options or command suggestions and managing attachments count as activity. Preparation, uploads, option changes and work in progress prevent expiry. Expiry retains the lease, draft, attachment handles and confirmed choices.
 
-Free entries, pool keys, counts, recency, and eviction decisions are App Server-internal. Normal diagnostics record Task id, lifecycle outcome, reason, and aggregate counts without workspace paths, client ids, prompts, or Agent configuration values.
+Ending a lease disposes of its unpromoted Task and closes the session. Expiry of a disconnected client's reconnect grace period ends the lease immediately. Disabling an Agent or removing the workspace also disposes of affected Prepared Tasks.
 
-App Server restart clears all leases before accepting requests. Durable Prepared Tasks remain; ready zero-message records rebuild the free pool, and their Native Sessions are restored lazily only when leased. Existing legacy zero-message New Tasks are adopted as free candidates with owners cleared; App Server keeps the newest eligible entry per key, applies the global cap, and closes extras. It never restores a pre-restart lease.
+Startup disposes of legacy unleased Prepared Tasks. A returning owner can recover its own draft without allocating an Agent on startup. Recover locally saved unsent text only for the same client and state root. Report unavailable attachments. Never restore a pending Send.
 
-If restoring a zero-message Prepared Task proves that its Agent-owned Native Session no longer exists, App Server creates a fresh Native Session for the same Task, reapplies the Agent's remembered Configuration Options against the new authoritative catalog, and continues preparation without publishing a failure. This narrow recovery may replace the otherwise immutable Native Session binding only while the Task has no Agent history.
-
-Disabling or deleting an Agent disposes its free and leased zero-message Prepared Tasks. Releasing a failed Prepared Task also disposes it because failed entries are never free-pool candidates.
+If the Agent has forgotten a never-prompted session, App Server can bind a replacement to the same Task. Refresh commands and capabilities from the new attachment. Apply the draft's confirmed settings first, then Agent preferences for other options. A conflict blocks Send until resolved.
 
 ### Agent preparation
 
@@ -225,13 +221,13 @@ The first explicit use of built-in Codex, Claude Code or OpenCode installs the n
 
 Background updates leave the current integration usable and do not put Tasks into Installing Agent Status. An update never wakes or stops an Agent process. The next ordinary launch uses the new installation. Session setup refreshes the model picker from the authoritative Configuration Options and preserves supported selections. If the new integration fails to launch or initialize, App Server rolls back to the previous working version without replaying work. Non-blocking update failures appear only in Agent Settings.
 
-When the selected Agent has a known setup blocker, New Task replaces the unavailable Composer with a product explanation and the next useful cause-specific action. When built-in Codex cannot launch its required Node.js tools, the surface says **Codex needs Node.js** and **OpenAIDE can't access the Node.js tools required to start Codex.** It offers **Install Node.js**, **Check again**, and **Setup help** without exposing command names, `PATH`, or raw process errors. **Install Node.js** opens the official Node.js download page; **Setup help** opens the OpenAIDE-maintained [Codex setup guide](codex-setup.md). Authentication blockers explain why work cannot start and open the selected Agent's Authentication Methods in Settings rather than duplicating credential controls in New Task.
+When the selected Agent has a known setup blocker, New Task keeps the draft editable and shows a product explanation and the next useful cause-specific action. When built-in Codex cannot launch its required Node.js tools, the surface says **Codex needs Node.js** and **OpenAIDE can't access the Node.js tools required to start Codex.** It offers **Install Node.js**, **Check again**, and **Setup help** without exposing command names, `PATH`, or raw process errors. **Install Node.js** opens the official Node.js download page; **Setup help** opens the OpenAIDE-maintained [Codex setup guide](codex-setup.md). Authentication blockers explain why work cannot start and open the selected Agent's Authentication Methods in Settings rather than duplicating credential controls in New Task.
 
 When Node.js tools are available but Codex integration download, process launch, or ACP initialization fails, New Task says **Couldn't start Codex** and offers **Try again** and **Open Agent settings**. It does not guess that network access is the cause or expose raw technical details; diagnostics retain the classified failure for support.
 
 An existing saved Task remains openable and its stored Chat remains readable when its Agent has a setup or authentication blocker. The Task page preserves Chat and replaces only the unavailable Composer area with the same cause-specific setup, sign-in, or retry recovery; it never routes away from or hides the Task merely because new Agent work cannot start.
 
-If Native Session preparation returns ACP `auth_required`, App Server keeps the New Task private and unready, publishes Auth Required Agent Status with the Agent-advertised Authentication Methods, and waits for an explicit user choice in Agent Settings. New Task says **Sign in to use Codex**, explains that Codex needs authentication before it can start the Task, and offers **Choose sign-in method** to open the affected Agent Settings entry without duplicating authentication controls. When authentication was launched from New Task, success automatically returns to that preserved New Task, reconnects, and retries the blocked session lifecycle operation; the Composer appears only after the Agent becomes ready. It never automatically replays an accepted prompt, steering message, or other work-producing operation; those failures remain visible and require explicit recovery.
+If Native Session preparation returns ACP `auth_required`, App Server keeps the New Task private and unready, publishes Auth Required Agent Status with the Agent-advertised Authentication Methods, and waits for an explicit user choice in Agent Settings. New Task says **Sign in to use Codex**, explains that Codex needs authentication before it can start the Task, and offers **Choose sign-in method** to open the affected Agent Settings entry without duplicating authentication controls. When authentication was launched from New Task, success automatically returns to that preserved New Task, reconnects, and retries the blocked session lifecycle operation; Send becomes available after the Agent is ready. It never automatically replays an accepted prompt, steering message, or other work-producing operation; those failures remain visible and require explicit recovery.
 
 Task Navigation keeps saved Tasks and its ordinary empty state authoritative when optional Native Session Discovery fails. It renders a separate, non-blocking notice that names the affected Agent. Authentication blockers say **Codex needs sign-in** (using that Agent's label) and offer **Sign in** and **Disable Codex**. **Sign in** opens that Agent's Settings detail without changing the retained New Task context; **Disable Codex** turns the Agent off so discovery stops asking for it. Other discovery failures keep exactly one cause-specific action: **Set up Codex** or **Try again**. Task Navigation never duplicates credential controls and never presents Native Session Discovery failure as an inability to load saved OpenAIDE Tasks.
 
@@ -239,11 +235,13 @@ App Server Send capability contains authoritative readiness and blockers. Fronte
 
 Send never goes out while an upload or inline Image read is still in flight. Pressing Send or the Send shortcut during that wait, for example together with an Image paste, holds the Send instead of dropping it: the Composer shows **Sends after upload** and sends the unchanged draft once every upload finishes. An in-flight Image counts as draft content, so an Image-only paste can be held. Editing the draft, removing an attachment, cancelling an upload, Escape, or clicking the held indicator cancels it; a new upload failure or a Composer that can no longer send ends it without sending. The held Send is Frontend-only presentation and does not survive leaving the Composer.
 
+During preparation the same hold displays **Sends when ready**. Dispatch only once both preparation and uploads succeed. A failed preparation, unresolved choice, edit, cancellation or navigation cancels the hold. Retry never restores a cancelled hold.
+
 ### Navigation and release
 
-Navigation changes only presentation. The client retains the leased Prepared Task snapshot, Frontend-owned composer, and Native Session. Returning renders cached state immediately and does not call `task/acquire` or `task/open` merely to prove that the Task still exists. A lost session installs replacement baselines according to [ADR-0086](adr/0086-state-sync-global-state-navigation-views-and-entity-subscriptions.md); a link that only dropped is replayed without them. When reconnect reveals that product-client liveness expired, Frontend preserves the Composer, invalidates client-scoped attachment handles, forgets the former Prepared-Task lease, and reacquires only after the logical session has installed all active baselines.
+The client retains the lease and Composer across navigation. Explicit return during the grace period reuses the live attachment. Reconnect follows [ADR-0086](adr/0086-state-sync-global-state-navigation-views-and-entity-subscriptions.md). After liveness expires the client keeps text, invalidates attachment handles and waits for user intent before acquiring again.
 
-Changing Project, Agent, or Task Workspace calls typed `task/release` and waits for acknowledgement before acquiring another key. Release clears only the authoritative lease; it never clears the Frontend composer. The draft's attachment handles are held, not released, and typed `attachment/transfer` moves them with their ids to the next acquired Prepared Task of the same client before that Task is published; only rows whose handles could not move show an error. Releasing without a current lease is an idempotent no-op. App Server alone decides whether the released Prepared Task is retained or disposed. The old public `task/discard` operation is removed rather than given release semantics.
+Changing Project, Agent, or Task Workspace calls typed `task/release` and waits for acknowledgement before acquiring another key. Release disposes of the empty Task and preserves the Frontend composer. The draft's attachment handles are held, not released, and typed `attachment/transfer` moves them with their ids to the next acquired Prepared Task of the same client before that Task is published; only rows whose handles could not move show an error. Releasing without a current lease is an idempotent no-op. The old public `task/discard` operation is removed rather than given release semantics.
 
 ## Send
 
@@ -558,17 +556,17 @@ Accepted prompts are never replayed automatically after termination. Their User 
 
 ### Idle Native Session release
 
-App Server releases an inactive Native Session after 30 minutes without session activity when the Agent advertises ACP `sessionCapabilities.close`. Never-prompted, loaded and resumed sessions are eligible for idle release. If a newly created session has seen only failed prompts, the worker keeps it open because the Agent may have no durable copy. Explicit Prepared Task disposal and App Server shutdown still close it. Reopening a live Chat leaves its deadline unchanged. Activity is measured by the Native Session worker, not Task Page visibility or subscription count. Session setup, outbound session operations, and inbound `session/update` notifications restart the deadline. A prompt, Configuration Option mutation, permission, question, or other in-flight session operation suspends expiration until that operation settles.
+App Server releases an inactive established Native Session after 30 minutes without session activity when the Agent advertises ACP `sessionCapabilities.close`. Never-prompted, loaded and resumed sessions are eligible for idle release. If a newly created session has seen only failed prompts, the worker keeps it open because the Agent may have no durable copy. Explicit Prepared Task disposal and App Server shutdown still close it. Reopening a live Chat leaves its deadline unchanged. Activity is measured by the Native Session worker, not Task Page visibility or subscription count. Session setup, outbound session operations, and inbound `session/update` notifications restart the deadline. A prompt, Configuration Option mutation, permission, question, or other in-flight session operation suspends expiration until that operation settles.
 
 Expiration sends `session/close`, ends the local worker, and releases its live resources without changing Task status, Chat, cached Configuration Options, or the durable Native Session id. The next Send or Configuration Option mutation restores the binding through `session/resume`, falling back to `session/load` when resume is unsupported, reapplies the Configuration Option values the Task last chose (ADR-0006), and reattaches the Task's permanent update sink. Recovery never replays an accepted prompt.
 
-Agents that do not advertise `sessionCapabilities.close` are not idle-expired because ACP forbids Clients from sending `session/close`; those sessions retain process-lifetime cleanup. Ordinary navigation never closes a Native Session directly.
+For Agents without ACP `sessionCapabilities.close`, expiry of an empty draft releases its local attachment without sending the unsupported method. Established sessions retain process-lifetime cleanup.
 
 ### Agent process idle retention
 
 When starting, loading or resuming a Native Session times out, App Server cancels that request. A request timeout must preserve other live sessions on the shared Agent process, including idle conversations and background work. When the process is safe to stop, App Server may retire it so a retry can launch a fresh one.
 
-App Server shares one process per Agent launch identity. The idle timeout starts at one minute from launch. Session work, including creation, loading, resuming and Agent session updates, starts or renews a thirty-minute idle period. Listing sessions, checking status and reading Account Limits leave both deadlines unchanged. In-flight requests, unanswered Agent questions and active background work protect the process from expiry. Request deadlines and cancellation remain independent of process retention.
+App Server shares one process per Agent launch identity. The idle timeout starts at one minute from launch. Session work, including creation, loading, resuming and Agent session updates, starts or renews a thirty-minute idle period. Listing sessions, checking status and reading Account Limits leave both deadlines unchanged. In-flight requests, unanswered Agent questions and active background work protect the process from expiry. Request deadlines and cancellation remain independent of process retention. Ending the last local session starts a fresh one-minute idle window. A remaining conversation keeps the longer retention period.
 
 Idle process termination releases its attachments and process resources as expected cleanup, without publishing an Agent failure, altering Task history, or losing a Composer draft. It applies even when an Agent does not support session close or retains an empty session only in memory. Existing confirmed-missing empty-session recovery handles preparation and initial Send; established sessions retain their history and identity recovery rules. Termination does not trigger a reconnect. The next session operation can launch a fresh process and restore the required session on demand.
 
@@ -613,17 +611,17 @@ App Server owns Task Attention meaning, identity, persistence, ordering, and cle
 
 ## Native Session Synchronization
 
-Opening an existing Task marks cached Native Session controls as recovering and returns only an acknowledgement; stored Task and Chat state reach Frontend through the Task subscription ([ADR-0074](adr/0074-task-open-is-an-acknowledgement.md)). A Task without a deferred reload requirement recovers its known binding directly through `session/resume`; `session/list` never gates this resume. When resume is unsupported, recovery may use `session/load` as the one restore operation for that attachment. Send never initiates catalog or Native Session synchronization.
+With protocol 5.6, `task/visit` distinguishes automatic restore, explicit reading and Composer interaction. The Task subscription supplies stored Chat immediately. Restore preserves unread and attention. Explicit selection, scrolling or clicking in Chat, and typing acknowledge the Task. Reading leaves inactive Agents asleep. Composer interaction requests the existing binding through resume or load when required, without waiting for session discovery. The legacy `task/open` acknowledgement remains available for earlier clients ([ADR-0074](adr/0074-task-open-is-an-acknowledgement.md)).
 
 App Server persists a deferred reload requirement only when a complete Native Session Catalog observation carries valid, comparable activity that is newer, by the accepted tolerance, than both the Task's local replayed Chat activity and App Server's last own operation on that session: opening it, changing a Configuration Option, or closing it, including the idle close. Agent activity within the tolerance of either is that Agent's bookkeeping for App Server's own work; it creates no requirement and does not reorder Task Navigation. The timestamp is a possible-external-change hint, not proof of new Chat. Listing omission, failure, invalid activity, or equal-or-older activity changes nothing. A later observation may advance the requirement monotonically, but it never closes, resumes, or loads an already live attachment.
 
-While the Task remains open, Frontend presents a persistent inline notice directly above Composer: **This Task may have changed elsewhere.** It explains **Reload to refresh Chat and Agent options.** and offers **Reload**. Composer and Configuration Options remain usable until the user selects that action. The click is explicit approval for a whole-session replacement; no confirmation dialog is required. The user action shares one per-Task lifecycle gate with prompts, steering, Configuration Option mutations, commands, cancellation, Archive, and other session operations. If another operation owns that gate first, Reload does not touch the attachment.
+While the Task remains open, Frontend presents a persistent inline notice directly above Composer: **This Task may have changed elsewhere.** It explains **Reload to refresh Chat and Agent options.** and offers **Reload**. The draft remains editable. An inactive Task requires successful Reload before Send. The click is explicit approval for a whole-session replacement; no confirmation dialog is required. The user action shares one per-Task lifecycle gate with prompts, steering, Configuration Option mutations, commands, cancellation, Archive, and other session operations. If another operation owns that gate first, Reload does not touch the attachment.
 
 Reload marks controls recovering, detaches the current attachment, sends ACP `session/close` when supported, and creates one replacement attachment through `session/load`. The Agent-returned Chat replay, Configuration Options, commands, title, capabilities, and other session metadata are authoritative and become visible in one Task update. While load runs, Frontend keeps stored Chat visible, hides unconfirmed option controls, locks session controls, and shows **Reloading session**. A successful load clears only the deferred requirement captured when it began and briefly shows `History updated`. A failed load preserves stored Chat and the requirement, marks controls stale when needed, and leaves an explicit retry available.
 
 A Chat written by a newer App Server, which this one cannot read, is set aside and replaced by an empty Chat with a deferred reload requirement ([ADR-0078](adr/0078-older-app-servers-rebuild-a-newer-chat-from-its-native-session.md)).
 
-On a later Task open with a deferred reload requirement, App Server uses `session/load` before exposing editable controls. That recovery attempt does not resume first, so it still performs exactly one restore operation. A failed or unsupported load preserves the requirement and never silently falls through to a misleading resume.
+When local history is unavailable, initial adoption or recovery of a set-aside Chat still uses `session/load`. Otherwise the deferred requirement stays visible until explicit Reload. Failed recovery preserves the requirement.
 
 After a successful replay replacement, App Server checks measured Chat and Tool-artifact reclaim just as it does after a completed turn. Periodic storage maintenance provides the same check for idle Tasks this App Server process has loaded, so repeated passive Native Session refreshes cannot leave lifetime-sized replacement journals. It skips a Task the process has not loaded, which gained no reclaimable bytes, so startup migrates no stored Chat ([ADR-0078](adr/0078-older-app-servers-rebuild-a-newer-chat-from-its-native-session.md)).
 
@@ -638,7 +636,7 @@ Task title mutation is an OpenAIDE product capability, not an ACP Session operat
 ## Query And Authorization
 
 - Task lists, Task Navigation, Archive, search, ordinary support-facing Task counts, and cross-client subscriptions exclude New Tasks.
-- Only the leasing client may receive or subscribe to its acquired Prepared Task. Free Prepared Tasks and the internal pool inventory are never exposed through client snapshots.
+- Only the leasing client may receive or subscribe to its acquired Prepared Task.
 - Non-lessee open, Send, configure, reveal, release, and subscribe intents return one stable authorization or not-found error without revealing existence.
 - Explicitly internal cleanup and support diagnostics may inspect New Tasks.
 - After promotion, normal visible-Task authorization and subscription rules apply.
@@ -727,7 +725,7 @@ value remains visible alongside the explicitly pending target (`Medium → High`
 selector and Send stays locked, and the row says `Applying your preferences…`. If all values
 already match, the applying stage is skipped.
 
-Unsupported saved options or values are skipped silently; session preparation continues using the current settings.
+Unsupported Agent defaults may be skipped. An unavailable or rejected choice already confirmed for this draft blocks Send and requires explicit resolution.
 A genuine application failure preserves the live confirmed catalog, blocks Send, and offers
 `Retry` or `Use current settings`. These are explicit App Server intents scoped to the client's
 leased Prepared Task; Retry applies only remaining differences, while Use current settings accepts
@@ -755,7 +753,7 @@ Slash-command catalogs use the same snapshot and event ordering. Slash commands 
 
 An implementation conforms to this specification only when all of these are true:
 
-1. One stable client leases at most one Prepared Task, one Prepared Task is leased to at most one client, and only a ready matching free entry is reused.
+1. A client leases at most one Prepared Task. Only that client can use it. Ending the lease disposes of the empty Task.
 2. First-Send message acceptance, lease consumption, and Prepared-Task promotion are one durable atomic mutation.
 3. Each Send mutation is issued once and is never automatically replayed.
 4. One Native Session update consumer survives prompt completion and accepts later updates until session close or replacement.

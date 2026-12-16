@@ -141,3 +141,45 @@ fn a_chosen_value_the_agent_no_longer_offers_is_skipped() {
     });
     assert!(agent.session_config_updates.lock().unwrap().is_empty());
 }
+
+#[test]
+fn restoring_and_reading_stored_chat_do_not_attach_the_agent() {
+    use openaide_app_server_protocol::task::{TaskVisitIntent, TaskVisitParams};
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut record = task_record("task-visit", "/tmp/openaide-unit-workspace/app");
+    record.unread = true;
+    record.agent_session_id = Some("native-session".into());
+    store.write_task(&record).unwrap();
+    let agent = Arc::new(RecordingAgent::default());
+    let api = api_for(&store, agent.clone());
+    let visit = |intent| {
+        api.visit_task(
+            &"client".into(),
+            TaskVisitParams {
+                task_id: "task-visit".into(),
+                intent,
+            },
+        )
+        .unwrap()
+    };
+    visit(TaskVisitIntent::Restore);
+    assert!(store.read_task("task-visit").unwrap().unread);
+    visit(TaskVisitIntent::Read);
+    assert!(!store.read_task("task-visit").unwrap().unread);
+    assert_eq!(agent.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.loads.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.resumes.load(Ordering::SeqCst), 0);
+    visit(TaskVisitIntent::Compose);
+    assert_eq!(agent.resumes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_unavailable_draft_choice_requires_explicit_resolution() {
+    let mut record = task_record("task-conflict", "/tmp/openaide-unit-workspace/app");
+    record.lifecycle = test_new_task_lifecycle();
+    record.config_options_catalog = Some(config_catalog("gpt-5"));
+    crate::tasks::config_preferences::validate_draft_options(&mut record, &chosen_model("retired"));
+    assert!(super::super::prepare::reject_if_preparation_not_ready(&record).is_err());
+    assert_eq!(record.config_mutation.chosen, chosen_model("retired"));
+}

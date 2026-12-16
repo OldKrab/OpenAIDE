@@ -24,7 +24,8 @@ const ICON_LEAVE_MS = 200;
  * The arrow flies up only when the message really went (a press on Send); a draft emptied by
  * backspace turns the arrow into Stop with the ordinary swap.
  */
-export function ComposerSendButton({ disabled, label, mode, onMouseDown, onPress }: {
+export function ComposerSendButton({ disabled, label, mode, onMouseDown, onPress, preparing }: {
+  preparing?: boolean;
   disabled: boolean;
   label: string;
   mode: SendButtonMode;
@@ -56,7 +57,7 @@ export function ComposerSendButton({ disabled, label, mode, onMouseDown, onPress
       }}
       onMouseDown={onMouseDown}
       // The ring and the cross alone do not say the message is still going to go.
-      title={mode === "waiting" ? "Sends when the upload finishes. Click to cancel." : undefined}
+      title={mode === "waiting" ? (preparing ? "Sends when ready. Click to cancel." : "Sends when the upload finishes. Click to cancel.") : undefined}
       type="button"
     >
       {current.was ? (

@@ -382,7 +382,7 @@ function mapTaskPreparation(
         ? { kind: "failed", recovery: "replaceTask" }
         : { kind: "failed" };
     case "preparing":
-      return { kind: "preparing" };
+      return preparation.steps.length ? { kind: "preparing" } : { kind: "preparing", suspended: true };
     case "ready":
       return { kind: "ready" };
   }

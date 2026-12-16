@@ -1,3 +1,4 @@
+import { supportsVisit } from "../intents/taskReadIntents";
 import { useEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject } from "react";
 import {
   TASK_ACQUIRE,
@@ -93,6 +94,9 @@ export function useNewTaskPreparation({
     completedPreparationKey.current = undefined;
   }
   const retainedSnapshot = newTaskController.getSnapshot();
+  const requested = useSyncExternalStore(newTaskController.subscribe, newTaskController.preparationRequested);
+  const suspended = retainedSnapshot?.preparation?.kind === "preparing" && retainedSnapshot.preparation.suspended;
+  const shouldPrepare = requested || !supportsVisit(backendConnection);
   const replacementTaskId = newTaskController.taskRequiringReplacement();
   // A reset can arrive with no snapshot change, such as after an awaited discard,
   // so it must schedule its own render and re-run the acquire effect.
@@ -111,6 +115,7 @@ export function useNewTaskPreparation({
       && retainedSnapshot.task.agent_id === state.newTask.selection.agentId
       && retainedSnapshot.task.worktree_id === state.newTask.selection.worktreeId,
   );
+  if (preparationWasReset) failedPreparationKey.current = undefined;
   if (replacementTaskId && preparationKey) {
     completedPreparationKey.current = undefined;
     failedPreparationKey.current = undefined;
@@ -120,7 +125,10 @@ export function useNewTaskPreparation({
       pendingPreparation.current = undefined;
     }
   }
-  if (isNewTaskRoute && preparedTaskMatches && preparationKey) {
+  if (suspended && !requested) {
+    completedPreparationKey.current = undefined;
+    if (pendingPreparation.current?.settled) pendingPreparation.current = undefined;
+  } else if (isNewTaskRoute && preparedTaskMatches && !suspended && preparationKey) {
     completedPreparationKey.current = preparationKey;
   } else if (preparationWasReset) {
     completedPreparationKey.current = undefined;
@@ -134,7 +142,8 @@ export function useNewTaskPreparation({
       || !backendReady
       || !backendConnection?.request
       || !preparationKey
-      || preparedTaskMatches
+      || !shouldPrepare
+      || (preparedTaskMatches && !suspended)
       || completedPreparationKey.current === preparationKey
       || failedPreparationKey.current === preparationKey
       || pendingPreparation.current?.key === preparationKey
@@ -306,6 +315,8 @@ export function useNewTaskPreparation({
     preparationResetKey,
     newTaskController,
     preparedTaskMatches,
+    shouldPrepare,
+    suspended,
     replicaEpoch,
     replacementTaskId,
     retainedSnapshot,

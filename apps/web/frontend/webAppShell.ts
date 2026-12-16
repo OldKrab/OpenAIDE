@@ -445,6 +445,7 @@ function webBootstrapForLocation(): WebviewBootstrap {
     const projectId = search.get("projectId") ?? undefined;
     return {
       surface: "task",
+      newTaskRoute: true,
       projectId,
       ...(projectId && search.get("view") === "files" ? { projectFiles: true } : {}),
       ...shared,

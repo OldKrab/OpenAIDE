@@ -40,6 +40,8 @@ export type WebviewBootstrap = {
   taskId?: string;
   agentId?: string;
   nativeSessionId?: string;
+  /** The shell explicitly routed to New Task rather than the generic start page. */
+  newTaskRoute?: boolean;
   projectId?: string;
   /**
    * With `surface: "task"` and `projectId` but no `taskId`: that Project's files page, shown over

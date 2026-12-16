@@ -38,6 +38,7 @@ test.afterEach(async ({}, testInfo) => {
 test("keeps Desktop New Task controls in the workspace without a title strip", async ({ page }) => {
   await page.setViewportSize({ width: 1_440, height: 900 });
   await page.goto(`${harness.baseUrl}/new-task`);
+  await page.getByRole("button", { name: "Options", exact: true }).click();
 
   await expect(page.getByLabel("New task")).toBeVisible();
   await expect(page.locator(".desktop-title-bar-macos")).toBeVisible();
@@ -123,6 +124,7 @@ test("merges an active Task header into Windows chrome", async ({ page }) => {
 test("explains when a Native Session is already open in another window", async ({ page }) => {
   await page.setViewportSize({ width: 1_440, height: 900 });
   await page.goto(`${harness.baseUrl}/new-task`);
+  await page.getByRole("button", { name: "Options", exact: true }).click();
 
   await page.getByRole("button", { name: "Refresh tasks" }).click();
   const openExternalSession = page.getByRole("button", {

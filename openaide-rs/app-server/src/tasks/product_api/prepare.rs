@@ -20,17 +20,10 @@ impl TaskProductApi {
                     serde_json::json!({
                         "task_id": task.task_id,
                         "agent_id": task.agent_id,
-                        "error": error.to_string(),
+                        "error_kind": error.code(),
                     }),
                 );
                 let _ = api.persist_preparation_failure(&task.task_id, &error);
-            }
-            match api.mutations.reconcile_prepared_task_pool(false) {
-                Ok(disposed) => api.close_disposed_prepared_tasks(disposed),
-                Err(error) => crate::logging::error(
-                    "prepared_task_pool_reconcile_failed",
-                    serde_json::json!({ "task_id": task.task_id, "error": error.to_string() }),
-                ),
             }
         });
     }
@@ -168,10 +161,7 @@ fn is_abandoned_preparation(task: &TaskRecord) -> bool {
     !task.tombstoned
         && matches!(task.lifecycle, TaskLifecycle::Prepared { .. })
         && task.status == LegacyTaskStatus::Inactive
-        && matches!(
-            task.preparation,
-            TaskPreparationRecord::Needed | TaskPreparationRecord::Preparing
-        )
+        && matches!(task.preparation, TaskPreparationRecord::Preparing)
 }
 
 pub(super) fn missing_prepared_task_snapshot() -> ProtocolError {

@@ -29,20 +29,16 @@ A Navigation Entry whose source provides no valid activity timestamp. Unknown Ac
 _Avoid_: treating first observation or refresh time as user activity
 
 **New Task**:
-The pre-history work surface where a user selects Task context, configures an Agent, and composes the first message. It is backed by an exclusively leased Prepared Task but is not visible in Task Navigation, Task lists, or Archive.
+The pre-history work surface where a user selects Task context, configures an Agent, and composes the first message. User intent acquires an exclusive Prepared-Task Lease. New Task stays hidden from Task Navigation, Task lists, or Archive.
 _Avoid_: Draft Task, slot, visible empty Task
 
 **Prepared Task**:
-A durable zero-message New Task with its own Agent-owned Native Session. It may be free for reuse or exclusively leased to one client and becomes a visible Task when its first user message is durably accepted.
+A durable zero-message New Task leased to one client. Its Native Session can expire while the client holds the lease. It becomes a visible Task when its first user message is durably accepted.
 _Avoid_: Bare Native Session, temporary Frontend-only task
 
 **Prepared-Task Lease**:
 Exclusive use of one Prepared Task by one client while that client's New Task composer uses its context and Native Session.
 _Avoid_: Shared session, draft ownership map
-
-**Free Prepared Task**:
-An unleased, ready Prepared Task eligible for reuse by a client selecting the same Agent and Task Workspace.
-_Avoid_: Orphan Task, idle visible Task
 
 **Image**:
 Visual content added to a message through paste, drag and drop, the image picker, or Take photo; those input methods do not create different content kinds. Where the App Shell uploads files, an unsent Image is uploaded when attached and sent by handle.
@@ -433,7 +429,7 @@ _Avoid_: Treating every unread update or status change as an alert
 - VS Code Extension composes the same **Frontend** surfaces into VS Code-specific locations.
 - An idle **Open Task** can enter the read-only **Archive** lifecycle and later be restored to Open.
 - One client holds at most one **Prepared-Task Lease**, and one **Prepared Task** is leased to at most one client.
-- A **Free Prepared Task** may be reused by another client selecting the same Agent and Task Workspace.
+- Ending a **Prepared-Task Lease** disposes of the empty Task. Idle expiry only closes the live Native Session.
 - Changing Project Context, Agent, or Task Workspace releases the current **Prepared-Task Lease** while leaving the Frontend-owned composer unchanged.
 - Removing a worktree releases every **Prepared-Task Lease** for that Task Workspace while leaving affected Frontend-owned composers unchanged.
 - Closing or leaving the **New Task** surface for ordinary navigation retains its **Prepared-Task Lease**.

@@ -118,6 +118,7 @@ pub const TASK_STOP_BACKGROUND_COMMAND: &str = "task/stopBackgroundCommand";
 pub const TASK_STOP_SUBAGENT: &str = "task/stopSubagent";
 pub const TASK_OPEN: &str = "task/open";
 pub const TASK_RELOAD_NATIVE_SESSION: &str = "task/reloadNativeSession";
+pub const TASK_VISIT: &str = "task/visit";
 pub const TASK_MARK_READ: &str = "task/markRead";
 pub const TASK_CHAT_PAGE: &str = "task/chatPage";
 pub const TASK_COMPOSER_HISTORY: &str = "task/composerHistory";
@@ -255,6 +256,7 @@ pub const CLIENT_METHODS: &[&str] = &[
     TASK_STOP_BACKGROUND_COMMAND,
     TASK_STOP_SUBAGENT,
     TASK_OPEN,
+    TASK_VISIT,
     TASK_MARK_READ,
     TASK_CHAT_PAGE,
     TASK_COMPOSER_HISTORY,

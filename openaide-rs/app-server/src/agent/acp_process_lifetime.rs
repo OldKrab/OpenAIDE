@@ -190,6 +190,27 @@ impl AcpProcessLifetime {
         self.0.active_session_ids.clone()
     }
 
+    /// The last detach starts a fresh short idle window. Take locks in admission order.
+    pub(super) fn session_ended(&self, id: &str) {
+        let mut state = self.0.state.lock().expect("ACP lifetime poisoned");
+        let mut active = self
+            .0
+            .active_session_ids
+            .lock()
+            .expect("ACP active session id set poisoned");
+        if active.remove(id) && active.is_empty() {
+            state.last_session_work = None;
+            state.renewed_at = Instant::now();
+            self.0.changed.notify_one();
+            crate::logging::info(
+                "acp_agent_process_idle",
+                serde_json::json!({
+                    "operation":"agent/process_lifetime","operation_id":self.operation_id(),"reason":"last_session_ended"
+                }),
+            );
+        }
+    }
+
     /// Claim retirement under the admission lock. The timed-out caller still owns
     /// one operation. Other opens hold theirs until their session is registered.
     pub(super) fn claim_timeout_stop(&self, install_grace: Duration) -> Result<(), &'static str> {
