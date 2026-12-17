@@ -1,5 +1,10 @@
 /** The text of unsent drafts, which can outlive the page across a computer switch. */
-export type DraftTexts = { newTask?: string; tasks: Record<string, string> };
+export type DraftTexts = {
+  newTask?: string;
+  tasks: Record<string, string>;
+  lostNewTaskAttachments?: boolean;
+  lostTaskAttachments?: string[];
+};
 
 const KEY_PREFIX = "openaide.keptDrafts:";
 /** A computer the user never returns to must not hold their text forever. */
@@ -12,7 +17,7 @@ const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
  */
 export function keepDrafts(computer: string, drafts: DraftTexts, storage = globalStorage()): boolean {
   try {
-    if (draftCount(drafts) === 0) {
+    if (draftCount(drafts) === 0 && !drafts.lostNewTaskAttachments && !drafts.lostTaskAttachments?.length) {
       storage?.removeItem(KEY_PREFIX + computer);
       return true;
     }
@@ -44,6 +49,9 @@ export function takeKeptDrafts(computer: string, storage = globalStorage(), now 
     return {
       ...(typeof value.newTask === "string" ? { newTask: value.newTask } : {}),
       tasks: Object.fromEntries(tasks),
+      ...(value.lostNewTaskAttachments === true ? { lostNewTaskAttachments: true } : {}),
+      ...(Array.isArray(value.lostTaskAttachments)
+        ? { lostTaskAttachments: value.lostTaskAttachments.filter((id) => typeof id === "string") } : {}),
     };
   } catch {
     // Unreadable drafts cannot be restored; the page opens with empty Composers.

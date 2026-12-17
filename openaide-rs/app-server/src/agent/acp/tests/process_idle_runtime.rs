@@ -314,7 +314,10 @@ fn idle_session_close_retains_process_until_its_response() {
     // from there only the close operation retains the process.
     // timing: expiry — the session idles out at once; the fixture holds its close.
     let idle = Duration::from_millis(1);
-    let runtime = expires_once_promoted(&temp, "held_close")
+    // The last detach switches to short retention. Both windows must expire
+    // so only the in-flight close can protect this process.
+    let runtime = fixture_with_host(&temp, "held_close", HostBridge::disabled())
+        .with_process_idle_timeouts(EXPIRES, EXPIRES)
         .with_list_timeout(NEVER)
         .with_session_idle_timeout(idle)
         .with_session_idle_close_timeout(NEVER);

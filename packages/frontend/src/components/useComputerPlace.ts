@@ -11,8 +11,7 @@ const PLACE_KEY_PREFIX = "openaide.computerPlace:";
 /**
  * Remembers, per computer, the last Task or New Task Project, and returns there
  * when the page opens on that computer at the start page (ADR-0070). Presentation
- * state on this device only. It stays off until another computer is paired, so a
- * Desktop that never pairs keeps opening at the start page.
+ * state on this device only, including the local Computer.
  *
  * Returns true while the page may still return to a Task: the start page then shows
  * the Task opening rather than flashing New Task before the jump.
@@ -28,7 +27,7 @@ export function useComputerPlace({ available, backendReady, bootstrap, hasProjec
   snapshot: ComputersSnapshot | undefined;
   storage?: Storage;
 }) {
-  const computer = snapshot?.computers.length ? currentComputer(snapshot)?.id ?? "" : undefined;
+  const computer = snapshot ? currentComputer(snapshot)?.id ?? "" : available ? undefined : "local";
   const openedAt = useRef(bootstrap);
   const mountedAt = useRef(performance.now());
   const settled = useRef(false);
@@ -39,7 +38,7 @@ export function useComputerPlace({ available, backendReady, bootstrap, hasProjec
 
   useEffect(() => {
     // The shell may list its computers after the App Server is ready; the place depends on both.
-    if (!backendReady || settled.current || !snapshot) return;
+    if (!backendReady || settled.current || (available && !snapshot)) return;
     settled.current = true;
     setRestoreSettled(true);
     reportComputerSwitchArrival();
@@ -52,7 +51,7 @@ export function useComputerPlace({ available, backendReady, bootstrap, hasProjec
     // A Task that no longer exists falls back to the start page through the Task route itself.
     // `waited_ms` is how long the start page held "Opening task" for the App Server and the computers.
     console.info(`computer_place_restore outcome=${place ? place.kind : "none"} waited_ms=${Math.round(performance.now() - mountedAt.current)}`);
-  }, [backendReady, bootstrap, computer, snapshot, storage]);
+  }, [available, backendReady, bootstrap, computer, snapshot, storage]);
 
   useEffect(() => {
     if (!settled.current || computer === undefined) return;
@@ -60,15 +59,15 @@ export function useComputerPlace({ available, backendReady, bootstrap, hasProjec
     if (place) writePlace(storage, computer, place);
   }, [bootstrap, computer, storage]);
 
-  if (!available || restoreSettled || bootstrap !== openedAt.current || !isStartPage(bootstrap)) return false;
+  if (restoreSettled || bootstrap !== openedAt.current || !isStartPage(bootstrap)) return false;
   // Until the shell lists its computers the computer in use is unknown; a device that ever
   // saved a Task place has paired, so it waits rather than flash New Task.
-  if (!snapshot) return hasTaskPlace(storage);
+  if (available && !snapshot) return hasTaskPlace(storage);
   return computer !== undefined && readPlace(storage, computer)?.kind === "task";
 }
 
 function isStartPage(bootstrap: WebviewBootstrap) {
-  return bootstrap.surface === "task" && !bootstrap.taskId && !bootstrap.projectId;
+  return bootstrap.surface === "task" && !bootstrap.taskId && !bootstrap.projectId && !bootstrap.newTaskRoute;
 }
 
 function placeOf(bootstrap: WebviewBootstrap): ComputerPlace | undefined {

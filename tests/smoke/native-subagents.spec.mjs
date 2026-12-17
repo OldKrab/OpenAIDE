@@ -26,10 +26,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("menu", { name: "Agent" })
         .getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click({ force: true });
     }
+    await page.getByRole("textbox", { name: "Message" }).fill("smoke:native-subagents");
     // A phone keeps every option behind one chip that counts them.
     const mode = page.getByRole("button", { name: /^(Balanced|Verbose|Options · 1)$/ });
     await expect(mode).toBeEnabled();
-    await page.getByRole("textbox", { name: "Message" }).fill("smoke:native-subagents");
     await page.getByLabel("Send message").click();
     const chat = page.getByLabel("Task chat");
     await expect(chat.getByText("Main review result", { exact: true })).toBeVisible();
@@ -106,8 +106,8 @@ test("follows released-form Subagents and stops a running one", async ({ page })
     await page.getByRole("menu", { name: "Agent" })
       .getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click({ force: true });
   }
-  await expect(page.getByRole("button", { name: /^(Balanced|Verbose)$/ })).toBeEnabled();
   await page.getByRole("textbox", { name: "Message" }).fill("smoke:released-subagents");
+  await expect(page.getByRole("button", { name: /^(Balanced|Verbose)$/ })).toBeEnabled();
   await page.getByLabel("Send message").click();
   const chat = page.getByLabel("Task chat");
   await expect(chat.getByText("Main delegation result", { exact: true })).toBeVisible();

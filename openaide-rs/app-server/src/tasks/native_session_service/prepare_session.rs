@@ -50,22 +50,14 @@ impl NativeSessionService {
             None => (self.start_new_session(task, cancellation.clone())?, None),
         };
         let session_start = TaskSessionStartGuard::new(&self.agent_gateway, session);
-        let preferences = if missing_session_id.is_some() {
-            Some(crate::tasks::config_preferences::for_replacement(
-                &self.store,
-                task,
-            )?)
-        } else if task.agent_session_id.is_none() {
-            Some(self.store.read_agent_config_preferences(&task.agent_id)?)
-        } else {
-            None
-        };
-        let preference_state = preferences.as_ref().and_then(|preferences| {
-            crate::tasks::config_preferences::initial_state(
-                preferences,
-                session_start.session().config_catalog.as_ref(),
-            )
-        });
+        let preferences = crate::tasks::config_preferences::for_replacement(&self.store, task)?;
+        let preference_state = crate::tasks::config_preferences::initial_state(
+            &preferences,
+            session_start.session().config_catalog.as_ref(),
+        );
+        // User-confirmed draft values must survive a reset, even if the Agent now
+        // omits a value or applying a dependent option replaces the entire catalog.
+        let confirmed = crate::tasks::config_preferences::confirmed_draft_options(task);
         let _ownership = PreparingSessionOwnership::reserve(
             self.preparing_session_ids.clone(),
             session_start.session().key(),
@@ -96,27 +88,14 @@ impl NativeSessionService {
                 task.supports_image_input = prompt_capabilities.image;
                 task.supports_audio_input = prompt_capabilities.audio;
             }
-            if replacement_metadata_is_authoritative {
-                task.config_options_catalog = config_catalog.clone();
-                task.agent_commands_catalog = commands_catalog.clone();
+            // Every acquisition refreshes both catalogs. Never offer commands from
+            // a previous attachment while waiting for fresh Agent updates.
+            task.config_options_catalog = config_catalog.clone();
+            task.agent_commands_catalog = commands_catalog.clone();
+            if replacement_metadata_is_authoritative || config_catalog.is_some() {
                 task.model_id = model_id.clone();
-                // A newly started replacement session defines the complete
-                // process-local catalog state, including an authoritative
-                // absence of options or commands.
-                task.native_session_data_freshness = Default::default();
-            } else {
-                if config_catalog.is_some() {
-                    task.config_options_catalog = config_catalog.clone();
-                    task.native_session_data_freshness.mark_config_fresh();
-                    task.model_id = model_id.clone();
-                }
-                if commands_catalog.is_some() {
-                    if task.agent_commands_catalog.is_none() {
-                        task.agent_commands_catalog = commands_catalog.clone();
-                    }
-                    task.native_session_data_freshness.mark_commands_fresh();
-                }
             }
+            task.native_session_data_freshness = Default::default();
             task.updated_at = now.clone();
             Ok(TaskMutationResult::Changed)
         };
@@ -150,7 +129,7 @@ impl NativeSessionService {
         }
 
         // Keep preparation pending while the live catalog is already observable.
-        if let Some(preferences) = preferences {
+        {
             // Sink attachment can synchronously deliver a newer complete catalog.
             // Re-evaluate before deciding that a saved value is unavailable or already matches.
             self.mutations.commit_existing_task(
@@ -176,7 +155,7 @@ impl NativeSessionService {
                     Ok(TaskMutationResult::Changed)
                 },
             )?;
-            self.apply_initial_preferences(&task.task_id, &session_id, &preferences)?;
+            self.apply_initial_preferences(&task.task_id, &session_id, &preferences, &confirmed)?;
         }
         let ready_at = now_string();
         let completion = self.mutations.commit_existing_task(
@@ -190,6 +169,7 @@ impl NativeSessionService {
                     return Ok(TaskMutationResult::Rejected);
                 }
                 let task = ctx.task_mut();
+                crate::tasks::config_preferences::validate_draft_options(task, &confirmed);
                 task.preparation = TaskPreparationRecord::Ready;
                 task.updated_at = ready_at;
                 Ok(TaskMutationResult::Changed)

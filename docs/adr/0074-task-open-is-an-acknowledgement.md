@@ -2,6 +2,8 @@
 
 Status: accepted
 
+[ADR-0092](0092-prepare-new-tasks-on-user-intent.md) adds `task/visit` for clients using protocol 5.6. Passive restore and reading use the same acknowledgement and subscription model. Composer interaction triggers session recovery. Earlier clients keep the `task/open` behavior below.
+
 `task/open` performs the open and returns only an acknowledgement. The Task subscription is the only source of the Task state Frontend shows. Before this change, every Task switch built, serialized, sent, and mapped a complete Task snapshot twice, once from `task/open` and once from the subscription baseline. That second copy also cancelled the saving from [ADR-0073](0073-task-subscription-resumes-from-a-known-revision.md). This amends [ADR-0023](0023-task-state-publication-and-replica-recovery.md): opening an existing Task no longer returns stored state.
 
 ## Choice

@@ -458,7 +458,7 @@ fn concurrent_create_for_one_client_resolves_one_new_task() {
 }
 
 #[test]
-fn released_prepared_task_is_reused_by_another_client() {
+fn released_prepared_task_is_never_reused_by_another_client() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     store
@@ -504,9 +504,9 @@ fn released_prepared_task_is_reused_by_another_client() {
         .acquire_for_client(&ClientInstanceId::from("client-b"), params)
         .unwrap();
 
-    assert_eq!(first.task.task_id, second.task.task_id);
+    assert_ne!(first.task.task_id, second.task.task_id);
     assert!(
-        !store
+        store
             .read_task(first.task.task_id.as_str())
             .unwrap()
             .tombstoned
@@ -610,7 +610,7 @@ fn preparation_that_starts_after_release_does_not_contact_the_agent() {
 }
 
 #[test]
-fn restart_clears_prepared_task_lease_and_preserves_the_task_for_reuse() {
+fn restart_does_not_lend_another_clients_draft() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     store
@@ -661,7 +661,7 @@ fn restart_clears_prepared_task_lease_and_preserves_the_task_for_reuse() {
         .acquire_for_client(&ClientInstanceId::from("client-after-restart"), params)
         .unwrap();
 
-    assert_eq!(reused.task.task_id, first.task.task_id);
+    assert_ne!(reused.task.task_id, first.task.task_id);
 }
 
 #[test]
@@ -811,14 +811,14 @@ fn corrupt_last_byte(path: &std::path::Path) {
 }
 
 #[test]
-fn create_reactivates_the_reused_draft_native_session() {
+fn create_reactivates_the_leased_draft_native_session() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let mut draft = task_record("task-draft", "/tmp/openaide-unit-workspace/app");
     draft.lifecycle = test_new_task_lifecycle();
     draft.agent_session_id = Some("session-draft".to_string());
     draft.preparation = TaskPreparationRecord::Ready;
-    draft.config_options_catalog = Some(mode_config_catalog("agent"));
+    draft.config_options_catalog = Some(config_catalog("gpt-5"));
     store.write_task(&draft).unwrap();
     let agent = Arc::new(RecordingAgent {
         config_catalog: Some(config_catalog("gpt-5")),
@@ -1135,7 +1135,7 @@ fn new_task_skips_a_remembered_value_the_agent_no_longer_offers() {
 }
 
 #[test]
-fn changing_a_preference_retires_a_free_prepared_task_with_stale_options() {
+fn a_new_draft_after_release_receives_current_agent_preferences() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let workspace = "/tmp/openaide-unit-workspace/app";
@@ -1188,7 +1188,7 @@ fn changing_a_preference_retires_a_free_prepared_task_with_stale_options() {
         task_id: visible.task.task_id.clone(),
         config_id: "mode".into(),
         value: protocol_config_id("agent-full-access"),
-        client_mutation_id: "replace-stale-pool".into(),
+        client_mutation_id: "change-preference-after-release".into(),
     })
     .unwrap();
     let fresh = api.create_for_test(acquire()).unwrap();
@@ -1224,7 +1224,7 @@ fn reopened_prepared_task_keeps_agent_options_after_runtime_restart() {
         .write_agent_config_preferences(&mode_config_catalog("agent-full-access"))
         .unwrap();
     let mut prepared = task_record("task-prepared", workspace);
-    prepared.lifecycle = TaskLifecycle::Prepared { lease: None };
+    prepared.lifecycle = test_new_task_lifecycle();
     prepared.preparation = TaskPreparationRecord::Ready;
     prepared.agent_session_id = Some("session-task-prepared".to_string());
     prepared.config_options_catalog = Some(mode_config_catalog("agent"));
@@ -2452,7 +2452,7 @@ fn send_projects_agent_command_catalog_metadata() {
 }
 
 #[test]
-fn startup_marks_abandoned_preparation_failed_and_removes_it_from_the_pool() {
+fn startup_marks_abandoned_preparation_failed_for_its_owner() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let mut task = task_record("task-preparing", "/tmp/openaide-unit-workspace/app");
@@ -2477,7 +2477,7 @@ fn startup_marks_abandoned_preparation_failed_and_removes_it_from_the_pool() {
         record.preparation,
         TaskPreparationRecord::Failed { .. }
     ));
-    assert!(record.tombstoned);
+    assert!(!record.tombstoned);
     assert_eq!(
         record.agent_session_id.as_deref(),
         Some("bound-before-attach")
@@ -2488,7 +2488,7 @@ fn startup_marks_abandoned_preparation_failed_and_removes_it_from_the_pool() {
     let rejected = api
         .send(send_params("task-preparing", "hello"))
         .unwrap_err();
-    assert_eq!(rejected.code, ProtocolErrorCode::NotFound);
+    assert_eq!(rejected.code, ProtocolErrorCode::Internal);
     assert!(store.read_messages("task-preparing").unwrap().is_empty());
 }
 
@@ -9550,7 +9550,7 @@ fn set_config_option_preserves_agent_catalog_that_arrives_after_its_response_cat
 }
 
 #[test]
-fn release_keeps_one_free_prepared_task_for_reuse() {
+fn release_disposes_the_lease_and_preserves_conversations() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let mut draft = task_record("task-draft", "/tmp/openaide-unit-workspace/app");
@@ -9589,7 +9589,7 @@ fn release_keeps_one_free_prepared_task_for_reuse() {
     .unwrap();
 
     let released = store.read_task("task-draft").unwrap();
-    assert!(!released.tombstoned);
+    assert!(released.tombstoned);
     assert_eq!(released.lifecycle, TaskLifecycle::Prepared { lease: None });
     assert!(!store.read_task("task-existing").unwrap().tombstoned);
 }

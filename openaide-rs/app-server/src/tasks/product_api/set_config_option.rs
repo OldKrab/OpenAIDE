@@ -214,8 +214,7 @@ impl TaskProductApi {
             .store
             .write_agent_config_preferences(&confirmed_catalog)
         {
-            Ok(true) => self.retire_stale_prepared_tasks(&confirmed_catalog.agent_id, task_id),
-            Ok(false) => {}
+            Ok(_) => {}
             Err(error) => crate::logging::warn(
                 "agent_config_preferences_write_failed",
                 serde_json::json!({
@@ -297,23 +296,6 @@ impl TaskProductApi {
             RuntimeError::NotReady("Prepared Task has no Native Session after recovery".to_string())
         })?;
         Ok(AgentSessionKey::new(recovered.agent_id, session_id))
-    }
-
-    fn retire_stale_prepared_tasks(&self, agent_id: &str, source_task_id: &str) {
-        match self
-            .mutations
-            .dispose_free_prepared_tasks_for_agent(agent_id)
-        {
-            Ok(disposed) => self.close_disposed_prepared_tasks(disposed),
-            Err(error) => crate::logging::warn(
-                "stale_prepared_tasks_retire_failed",
-                serde_json::json!({
-                    "agent_id": agent_id,
-                    "source_task_id": source_task_id,
-                    "error": error.to_string(),
-                }),
-            ),
-        }
     }
 
     fn begin_live_config_mutation(

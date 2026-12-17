@@ -529,7 +529,7 @@ impl TaskMutations {
         self.create_task_with_validation(task, initial_messages, options, |_| Ok(()))
     }
 
-    /// Leases a matching free Prepared Task or creates one under the same storage lock.
+    /// Returns the client’s lease or creates a new Prepared Task under the same storage lock.
     /// Task lifecycle records remain the only authoritative ownership representation.
     pub(crate) fn acquire_prepared_task(
         &self,
@@ -540,7 +540,7 @@ impl TaskMutations {
         commit::acquire_prepared_task(self, task, initial_messages, options)
     }
 
-    /// Releases only the named lease and applies free-pool retention atomically.
+    /// Releases only the named lease and disposes of the empty Task atomically.
     pub(crate) fn release_prepared_task(
         &self,
         client_instance_id: &openaide_app_server_protocol::ids::ClientInstanceId,
@@ -550,12 +550,8 @@ impl TaskMutations {
         commit::release_prepared_task(self, client_instance_id, task_id, now)
     }
 
-    /// Repairs the derived free pool from durable Task records.
-    pub(crate) fn reconcile_prepared_task_pool(
-        &self,
-        clear_leases: bool,
-    ) -> Result<Vec<TaskRecord>, RuntimeError> {
-        commit::reconcile_prepared_task_pool(self, clear_leases)
+    pub(crate) fn dispose_unleased_prepared_tasks(&self) -> Result<Vec<TaskRecord>, RuntimeError> {
+        commit::dispose_unleased_prepared_tasks(self)
     }
 
     pub(crate) fn dispose_prepared_tasks_for_agent(
@@ -565,15 +561,7 @@ impl TaskMutations {
         commit::dispose_prepared_tasks_for_agent(self, agent_id)
     }
 
-    /// Retires cached New Tasks whose live options predate a new Agent preference.
-    pub(crate) fn dispose_free_prepared_tasks_for_agent(
-        &self,
-        agent_id: &str,
-    ) -> Result<Vec<TaskRecord>, RuntimeError> {
-        commit::dispose_free_prepared_tasks_for_agent(self, agent_id)
-    }
-
-    /// Removes invisible leased/free Tasks before their worktree directory is deleted.
+    /// Removes invisible Prepared Tasks before their worktree directory is deleted.
     pub(crate) fn dispose_prepared_tasks_for_worktree(
         &self,
         worktree_id: &str,

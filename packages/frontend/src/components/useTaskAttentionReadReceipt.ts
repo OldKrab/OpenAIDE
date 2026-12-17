@@ -25,9 +25,11 @@ export function useTaskAttentionReadReceipt({
       ? window.location.pathname
       : undefined;
     let cancelled = false;
-    let deferredReceipt: ReturnType<typeof setTimeout> | undefined;
 
-    const acknowledge = () => {
+
+    const acknowledge = (event: Event) => {
+      if (typeof Element !== "undefined" && (!(event.target instanceof Element)
+        || !event.target.closest(".task-conversation, .task-work-stack .composer"))) return;
       if (cancelled) return;
       if (ownerPath !== undefined && window.location.pathname !== ownerPath) return;
       if (ownerDocument?.visibilityState === "hidden") return;
@@ -42,27 +44,18 @@ export function useTaskAttentionReadReceipt({
       });
     };
 
-    const deferAcknowledge = () => {
-      if (deferredReceipt !== undefined) return;
-      // Notification activation focuses the old route before its click opens the new Task.
-      // Deferring lets route cleanup cancel a receipt that no longer belongs to this Task.
-      deferredReceipt = setTimeout(() => {
-        deferredReceipt = undefined;
-        acknowledge();
-      }, 0);
-    };
-
-    window.addEventListener("focus", deferAcknowledge);
+    window.addEventListener("wheel", acknowledge, true);
+    window.addEventListener("touchmove", acknowledge, true);
     window.addEventListener("pointerdown", acknowledge, true);
     window.addEventListener("keydown", acknowledge, true);
-    ownerDocument?.addEventListener("visibilitychange", deferAcknowledge);
+
     return () => {
       cancelled = true;
-      if (deferredReceipt !== undefined) clearTimeout(deferredReceipt);
-      window.removeEventListener("focus", deferAcknowledge);
+      window.removeEventListener("wheel", acknowledge, true);
+      window.removeEventListener("touchmove", acknowledge, true);
       window.removeEventListener("pointerdown", acknowledge, true);
       window.removeEventListener("keydown", acknowledge, true);
-      ownerDocument?.removeEventListener("visibilitychange", deferAcknowledge);
+
     };
   }, [backendConnection, revision, taskId, unread]);
 }

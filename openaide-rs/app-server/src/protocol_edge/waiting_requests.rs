@@ -45,6 +45,13 @@ impl RpcGateway {
             }
             TASK_IMAGE => self.handle_task_image(request, params),
             TASK_AUDIO => self.handle_task_audio(request, params),
+            TASK_VISIT => {
+                let open = self.task_open.clone();
+                self.outside(request, params, move |client, params| {
+                    open.visit_for_client(client, params)
+                        .map(|()| TaskVisitResult {})
+                })
+            }
             TASK_OPEN => {
                 let open = self.task_open.clone();
                 self.outside(request, params, move |client, params| {

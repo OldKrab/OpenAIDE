@@ -569,7 +569,7 @@ for line in sys.stdin:
             env = {item["name"]: item["value"] for item in server.get("env", [])}
             log("mcp:" + server.get("name", "") + ":" + env.get("TOKEN", ""))
         next_session_number += 1
-        if prompt_mode == "hang_second_new" and next_session_number >= 2:
+        if (prompt_mode == "hang_second_new" or session_id == "timeout-isolation") and next_session_number >= 2:
             continue
         elif exit_on_second_new and next_session_number >= 2:
             sys.exit(1)
@@ -687,7 +687,12 @@ for line in sys.stdin:
         if log_details:
             log("prompt:" + json.dumps(message.get("params", {}), sort_keys=True))
         prompt_request_count += 1
-        if prompt_mode.startswith("exit_on_prompt:"):
+        if session_id == "timeout-isolation":
+            def finish_prompt(request):
+                await_release(".release-prompt")
+                respond(request, {"stopReason": "end_turn"})
+            threading.Thread(target=finish_prompt, args=(message,), daemon=True).start()
+        elif prompt_mode.startswith("exit_on_prompt:"):
             sys.exit(int(prompt_mode.split(":", 1)[1]))
         elif prompt_mode.startswith("signal_on_prompt:"):
             os.kill(os.getpid(), int(prompt_mode.split(":", 1)[1]))
@@ -4630,6 +4635,97 @@ fn active_session_start_timeout_reports_stable_error() {
     };
 
     assert_eq!(error, "runtime not ready: ACP session start timed out");
+}
+
+#[test]
+fn session_start_timeout_preserves_idle_attachment() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let Some((mut manager, log_path)) = fixture_manager(&temp, "timeout-isolation") else {
+        return;
+    };
+    let first = manager
+        .start_session(start_request("existing-task", cwd_string()))
+        .unwrap();
+    let logs = crate::logging::capture_test_logs();
+    manager.with_start_timeout(crate::test_sync::EXPIRES);
+    let result = manager.start_session(start_request("empty-task", cwd_string()));
+    assert!(
+        matches!(result, Err(RuntimeError::NotReady(ref reason)) if reason == "ACP session start timed out")
+    );
+    manager
+        .close_session(&first.key())
+        .expect("original session still usable");
+    assert_eq!(
+        read_fixture_methods(&log_path),
+        [
+            "initialize",
+            "session/new",
+            "session/new",
+            "$/cancel_request",
+            "session/close"
+        ]
+    );
+    assert!(logs.snapshot().iter().any(|entry| {
+        entry["event"] == "acp_agent_process_stop_deferred"
+            && entry["fields"]["stop_reason"] == "session_start_timeout"
+            && entry["fields"]["outcome_kind"] == "live_session"
+            && entry["fields"]["stopped"] == false
+    }));
+}
+
+#[test]
+fn session_start_timeout_preserves_unrelated_prompt() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let Some((mut manager, log_path)) = fixture_manager(&temp, "timeout-isolation") else {
+        return;
+    };
+    let first = manager
+        .start_session(start_request("existing-task", cwd_string()))
+        .expect("first session");
+    manager.with_start_timeout(crate::test_sync::EXPIRES);
+
+    std::thread::scope(|scope| {
+        let prompt = scope.spawn(|| {
+            manager.prompt(
+                AgentPrompt {
+                    agent_id: "codex".into(),
+                    task_id: "existing-task".into(),
+                    session_id: first.session_id.clone(),
+                    text: "keep working".into(),
+                    attachments: Vec::new(),
+                    cancellation: TurnCancellation::new(),
+                },
+                Arc::new(CapturingEventSink::default()),
+            )
+        });
+        wait_for_method(&log_path, "session/prompt");
+        let result = manager.start_session(start_request("empty-task", cwd_string()));
+        release_fixture(&log_path, ".release-prompt");
+        assert!(
+            matches!(result, Err(RuntimeError::NotReady(ref reason)) if reason == "ACP session start timed out")
+        );
+        assert_eq!(
+            prompt
+                .join()
+                .unwrap()
+                .expect("the original prompt must finish"),
+            AgentPromptOutcome::EndTurn
+        );
+    });
+    manager
+        .close_session(&first.key())
+        .expect("original session still usable");
+    assert_eq!(
+        read_fixture_methods(&log_path),
+        [
+            "initialize",
+            "session/new",
+            "session/prompt",
+            "session/new",
+            "$/cancel_request",
+            "session/close"
+        ]
+    );
 }
 
 #[test]

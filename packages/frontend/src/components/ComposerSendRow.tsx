@@ -30,6 +30,7 @@ export function ComposerSendRow({
   sendLabel,
   sendingLabel,
   submitting,
+  preparing,
   waiting,
 }: {
   /** Sits directly left of Send, such as the voice mic. */
@@ -52,6 +53,7 @@ export function ComposerSendRow({
   sendingLabel: string;
   submitting: boolean;
   /** Send was pressed while files upload; the message goes when they finish. */
+  preparing?: boolean;
   waiting: boolean;
 }) {
   const mode: SendButtonMode = waiting ? "waiting" : submitting ? "sending" : phone && onCancel && !sendable ? "stop" : "send";
@@ -72,7 +74,8 @@ export function ComposerSendRow({
       <span className="composer-send-anchor">
         <ComposerSendButton
           disabled={mode === "sending" || (mode === "send" && !sendable)}
-          label={mode === "waiting" ? "Cancel sending after upload" : mode === "sending" ? sendingLabel : mode === "stop" ? cancelLabel : sendLabel}
+          preparing={preparing}
+          label={mode === "waiting" ? (preparing ? "Cancel sending when ready" : "Cancel sending after upload") : mode === "sending" ? sendingLabel : mode === "stop" ? cancelLabel : sendLabel}
           mode={mode}
           onMouseDown={mode === "stop" || mode === "waiting" ? keepTextEntryFocusOnTap : undefined}
           onPress={mode === "waiting" ? onCancelWaiting : mode === "stop" ? () => onCancel?.() : onSend}

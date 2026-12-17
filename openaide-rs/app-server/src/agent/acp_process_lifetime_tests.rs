@@ -40,6 +40,22 @@ async fn expires_after(lifetime: &AcpProcessLifetime) -> Duration {
 }
 
 #[test]
+fn timeout_retirement_is_exclusive_with_other_admitted_work() {
+    let lifetime = lifetime();
+    lifetime.mark_initialized();
+    let _timed_out = lifetime.acquire().unwrap();
+    let other = lifetime.acquire().unwrap();
+    assert_eq!(
+        lifetime.claim_timeout_stop(SHORT),
+        Err("concurrent_operation")
+    );
+    assert!(!lifetime.is_stopping());
+    drop(other);
+    lifetime.claim_timeout_stop(SHORT).unwrap();
+    assert!(lifetime.acquire().is_none());
+}
+
+#[test]
 fn listing_alone_keeps_a_process_one_minute_and_session_work_thirty() {
     let timeouts = ProcessIdleTimeouts::default();
     assert_eq!(timeouts.short, Duration::from_secs(60));
@@ -212,4 +228,21 @@ async fn pending_agent_request_suspends_expiration_until_the_client_responds() {
 
     lifetime.observe(&response(7), true);
     assert_eq!(expiry.await.unwrap(), LONG);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_last_session_ending_resets_the_short_deadline() {
+    let lifetime = lifetime();
+    lifetime.observe(&request(1, "session/new"), true);
+    lifetime.observe(&response(1), false);
+    lifetime
+        .active_session_ids()
+        .lock()
+        .unwrap()
+        .extend(["a".into(), "b".into()]);
+    lifetime.session_ended("a");
+    assert!(lifetime.0.state.lock().unwrap().last_session_work.is_some());
+    tokio::time::advance(SHORT).await;
+    lifetime.session_ended("b");
+    assert_eq!(expires_after(&lifetime).await, SHORT);
 }

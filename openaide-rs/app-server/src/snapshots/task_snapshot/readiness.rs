@@ -19,22 +19,21 @@ use crate::storage::records::{
 
 pub(super) fn preparation_snapshot(preparation: &TaskPreparationRecord) -> TaskPreparationSnapshot {
     match preparation {
-        TaskPreparationRecord::Needed | TaskPreparationRecord::Preparing => {
-            TaskPreparationSnapshot::Preparing {
-                steps: vec![
-                    TaskPreparationStep {
-                        kind: TaskPreparationStepKind::CreatingNativeSession,
-                        status: TaskPreparationStepStatus::Running,
-                        label: "Creating Agent session".to_string(),
-                    },
-                    TaskPreparationStep {
-                        kind: TaskPreparationStepKind::LoadingConfigOptions,
-                        status: TaskPreparationStepStatus::Pending,
-                        label: "Loading Agent options".to_string(),
-                    },
-                ],
-            }
-        }
+        TaskPreparationRecord::Needed => TaskPreparationSnapshot::Preparing { steps: Vec::new() },
+        TaskPreparationRecord::Preparing => TaskPreparationSnapshot::Preparing {
+            steps: vec![
+                TaskPreparationStep {
+                    kind: TaskPreparationStepKind::CreatingNativeSession,
+                    status: TaskPreparationStepStatus::Running,
+                    label: "Creating Agent session".to_string(),
+                },
+                TaskPreparationStep {
+                    kind: TaskPreparationStepKind::LoadingConfigOptions,
+                    status: TaskPreparationStepStatus::Pending,
+                    label: "Loading Agent options".to_string(),
+                },
+            ],
+        },
         TaskPreparationRecord::Ready => TaskPreparationSnapshot::Ready,
         TaskPreparationRecord::Blocked { reason, message } => TaskPreparationSnapshot::Blocked {
             blocker: TaskSetupBlocker {

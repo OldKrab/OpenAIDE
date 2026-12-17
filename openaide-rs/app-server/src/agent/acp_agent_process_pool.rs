@@ -467,9 +467,8 @@ impl AcpAgentProcessPool {
         })
     }
 
-    /// A request timeout leaves a process that has not answered `initialize` running for
-    /// the startup install grace: the caller still fails, and a retry reuses the process
-    /// once its launcher finishes installing. Explicit stops always apply.
+    /// A request deadline can retire a stuck process only when it is safe to
+    /// abandon it. Explicit stops still apply to the entire generation.
     fn stop_process(
         &self,
         agent_id: &str,
@@ -478,9 +477,15 @@ impl AcpAgentProcessPool {
     ) {
         let initialized = process.lifetime.is_initialized();
         let age = process.lifetime.age();
-        let deferred =
-            reason.is_request_timeout() && !initialized && age < self.startup_install_grace;
-        let stopped = !deferred && self.remove_process_if_current(agent_id, process);
+        let deferred = if reason.is_request_timeout() {
+            process
+                .lifetime
+                .claim_timeout_stop(self.startup_install_grace)
+                .err()
+        } else {
+            None
+        };
+        let stopped = deferred.is_none() && self.remove_process_if_current(agent_id, process);
         if stopped {
             let _ = process.shutdown_tx.send(true);
             // Only reject an initialization that actually exhausted its grace.
@@ -494,7 +499,7 @@ impl AcpAgentProcessPool {
             }
         }
         logging::info(
-            if deferred {
+            if deferred.is_some() {
                 "acp_agent_process_stop_deferred"
             } else {
                 "acp_agent_process_stop_requested"
@@ -504,6 +509,7 @@ impl AcpAgentProcessPool {
                 "operation_id": process.lifetime.operation_id(),
                 "agent_id": agent_id,
                 "stop_reason": reason.as_str(),
+                "outcome_kind": deferred,
                 "initialized": initialized,
                 "process_age_ms": age.as_millis(),
                 "stopped": stopped,

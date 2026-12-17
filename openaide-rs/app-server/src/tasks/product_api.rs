@@ -73,6 +73,7 @@ mod set_pinned;
 mod set_title;
 mod stop_subagent;
 mod support_recovery;
+mod visit;
 mod workflows;
 
 pub(crate) use queue::queued_attachment_paths_are_available;
@@ -93,6 +94,7 @@ pub(crate) struct TaskProductApi {
     turn_runner: TurnRunner,
     native_sessions: crate::tasks::native_session_service::NativeSessionService,
     turn_acceptance: crate::tasks::turn_acceptance::TurnAcceptanceCoordinator,
+    draft_timers: visit::DraftTimers,
     session_operations: crate::tasks::task_operation::TaskOperationCoordinator,
     // ACP may expose a newly started session before its Task metadata commit finishes.
     // Keep that session reserved so external-session listing never leaks a New Task.
@@ -264,6 +266,7 @@ impl TaskProductApi {
             native_catalog,
             native_catalog_refresh: Default::default(),
             storage_maintenance: Default::default(),
+            draft_timers: Default::default(),
             scheduled_queue: Default::default(),
             native_adoption: Arc::new(Mutex::new(())),
             server_requests,
@@ -272,9 +275,8 @@ impl TaskProductApi {
         TaskTransitions::new(api.mutations.clone(), api.server_requests.clone())
             .recover_volatile_runtime_state()?;
         api.recover_abandoned_preparations()?;
-        // A process epoch never inherits client ownership. Rebuild the bounded free pool
-        // directly from durable zero-message Tasks before accepting protocol requests.
-        api.mutations.reconcile_prepared_task_pool(true)?;
+        // The owning client can recover its draft. No unleased pool survives upgrade.
+        api.mutations.dispose_unleased_prepared_tasks()?;
         Ok(api)
     }
 
@@ -315,6 +317,7 @@ impl TaskProductApi {
     }
 
     pub(crate) fn shutdown(&self) -> Result<(), RuntimeError> {
+        self.stop_draft_timers();
         self.turn_runner.shutdown()?;
         self.store.mark_clean_shutdown()
     }

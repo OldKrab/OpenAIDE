@@ -4,6 +4,7 @@ import {
   CLIENT_USER_ACTIVITY,
   FILE_VIEWER_RESOLVE_REFERENCES,
   TASK_AUDIO,
+  TASK_VISIT,
   type ClientNotificationMethod,
   type ProtocolMethod,
   type ProtocolVersion,
@@ -22,6 +23,7 @@ type Method = ProtocolMethod | ClientNotificationMethod;
 const introduced: Partial<Record<Method, number>> = {
   [FILE_VIEWER_RESOLVE_REFERENCES]: 1,
   [TASK_AUDIO]: 2,
+  [TASK_VISIT]: 6,
   [CLIENT_USER_ACTIVITY]: 4,
   [AGENT_CHECK_FOR_UPDATES]: 5,
 };

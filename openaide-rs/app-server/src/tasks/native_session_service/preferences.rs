@@ -6,7 +6,7 @@ use openaide_app_server_protocol::snapshot::{
 
 use super::*;
 use crate::agent::AgentSessionSetConfigOptionRequest;
-use crate::storage::agent_config_preferences::AgentConfigPreferences;
+use crate::storage::agent_config_preferences::{AgentConfigPreference, AgentConfigPreferences};
 use crate::tasks::config_options::{
     apply_task_config_mutation_result, begin_task_config_mutation, clear_task_config_mutation,
 };
@@ -20,6 +20,7 @@ impl NativeSessionService {
         task_id: &str,
         session_id: &str,
         preferences: &AgentConfigPreferences,
+        confirmed: &[AgentConfigPreference],
     ) -> Result<(), RuntimeError> {
         let task = self.store.read_task(task_id)?;
         if !task
@@ -38,7 +39,13 @@ impl NativeSessionService {
                 "task_id": task_id, "operation_id": operation_id, "attempt": 1,
             }),
         );
-        let result = self.apply_preferences_inner(task_id, session_id, preferences, &operation_id);
+        let result = self.apply_preferences_inner(
+            task_id,
+            session_id,
+            preferences,
+            confirmed,
+            &operation_id,
+        );
         crate::logging::info(
             "task_preferences_apply_completed",
             serde_json::json!({
@@ -66,6 +73,7 @@ impl NativeSessionService {
         task_id: &str,
         session_id: &str,
         preferences: &AgentConfigPreferences,
+        confirmed: &[AgentConfigPreference],
         operation_id: &str,
     ) -> Result<bool, RuntimeError> {
         // A preceding option can reset a dependent value. One bounded second pass
@@ -163,6 +171,12 @@ impl NativeSessionService {
                 },
                 skipped_count: remaining.map_or(0, |state| state.skipped_count),
             });
+            crate::tasks::config_preferences::validate_draft_options(task, confirmed);
+            failed |= task
+                .config_mutation
+                .preferences
+                .as_ref()
+                .is_some_and(|s| s.state == AgentConfigPreferencesState::Failed);
             Ok(())
         })?;
         Ok(!failed)

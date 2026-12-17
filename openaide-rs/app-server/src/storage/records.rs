@@ -147,11 +147,11 @@ pub enum TaskPreparationBlockerRecord {
     NodeJsRequired,
 }
 
-/// Controls whether a Task belongs to normal product history or the Prepared-Task pool.
+/// Separates ordinary Task history from a private Prepared Task.
 ///
 /// A New Task is visible only to its optional lessee until the first user message is accepted.
 /// `owner_client_instance_id` is accepted as a migration alias for records written before #17;
-/// process startup clears every persisted lease before serving clients.
+/// startup disposes of unleased records left by older versions.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum TaskLifecycle {

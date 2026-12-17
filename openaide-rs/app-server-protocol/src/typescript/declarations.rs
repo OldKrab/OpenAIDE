@@ -185,8 +185,8 @@ use crate::task::{
     TaskSetPinnedParams, TaskSetPinnedResult, TaskSetTitleParams, TaskSetTitleResult,
     TaskStopBackgroundCommandParams, TaskStopBackgroundCommandResult, TaskStopSubagentParams,
     TaskStopSubagentResult, TaskTitleSelection, TaskToolImagePreviewParams,
-    TaskToolImagePreviewResult, TerminalOutputSnapshot, ToolDetailSnapshot, ToolImagePreview,
-    WorkspaceFileSearchState,
+    TaskToolImagePreviewResult, TaskVisitIntent, TaskVisitParams, TaskVisitResult,
+    TerminalOutputSnapshot, ToolDetailSnapshot, ToolImagePreview, WorkspaceFileSearchState,
 };
 use crate::terminals::{
     TerminalAttach, TerminalCollectionSnapshot, TerminalStatus, TerminalSummary, TerminalTarget,
@@ -637,6 +637,9 @@ pub(super) fn push_protocol_declarations(output: &mut String, config: &Config) {
     push_decl::<TaskOpenResult>(output, config);
     push_decl::<TaskReloadNativeSessionParams>(output, config);
     push_decl::<TaskReloadNativeSessionResult>(output, config);
+    push_decl::<TaskVisitIntent>(output, config);
+    push_decl::<TaskVisitParams>(output, config);
+    push_decl::<TaskVisitResult>(output, config);
     push_decl::<TaskMarkReadParams>(output, config);
     push_decl::<TaskMarkReadResult>(output, config);
     push_decl::<TaskListParams>(output, config);

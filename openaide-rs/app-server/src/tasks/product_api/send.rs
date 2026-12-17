@@ -45,6 +45,11 @@ impl TaskProductApi {
         let task_id = params.task_id.as_str().to_string();
         let mut existing_task =
             self.read_interactive_task_for_client(&task_id, client_instance_id)?;
+        if existing_task.active_turn_id.is_none()
+            && existing_task.native_session_reload_requirement.is_some()
+        {
+            return Err(conflict_error("Reload the Native Session before sending."));
+        }
         if existing_task
             .message_queue
             .items
@@ -233,6 +238,7 @@ impl TaskProductApi {
         // Handles remain retryable until the user message is durably accepted.
         let attachments = attachment_reservation.commit_with(attachments);
         if promoted_new_task {
+            self.cancel_draft_timer(&task_id);
             let project = ProjectIdentity::from_workspace_root(&committed_task.workspace_root);
             let defaults = NewTaskDefaultsSnapshot {
                 project_id: Some(project.project_id),

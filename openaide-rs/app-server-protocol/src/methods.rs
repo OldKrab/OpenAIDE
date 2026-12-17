@@ -74,7 +74,7 @@ use crate::task::{
     TaskSendResult, TaskSetConfigOptionParams, TaskSetConfigOptionResult,
     TaskSetPermissionPolicyParams, TaskSetPermissionPolicyResult, TaskSetPinnedParams,
     TaskSetPinnedResult, TaskSetTitleParams, TaskSetTitleResult, TaskToolImagePreviewParams,
-    TaskToolImagePreviewResult,
+    TaskToolImagePreviewResult, TaskVisitParams, TaskVisitResult,
 };
 use crate::workspace::{
     WorkspaceCreateDirectoryParams, WorkspaceListDirectoryParams, WorkspaceListDirectoryResult,
@@ -647,6 +647,7 @@ protocol_method!(
     TaskReloadNativeSessionParams,
     TaskReloadNativeSessionResult
 );
+protocol_method!(TaskVisit, TASK_VISIT, TaskVisitParams, TaskVisitResult);
 protocol_method!(
     TaskMarkRead,
     TASK_MARK_READ,

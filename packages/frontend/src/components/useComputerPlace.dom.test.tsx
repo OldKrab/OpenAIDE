@@ -84,12 +84,12 @@ describe("place per computer", () => {
     expect(openTask).not.toHaveBeenCalled();
   });
 
-  it("stays off until another computer is paired", () => {
+  it("remembers the local Computer before any pairing", () => {
     remember("", { kind: "task", taskId: "task-here" });
     render({ backendReady: true, bootstrap: startPage, snapshot: { device: "computer", computers: [] } });
     render({ backendReady: true, bootstrap: { ...startPage, taskId: "task-3" }, snapshot: { device: "computer", computers: [] } });
-    expect(openTask).not.toHaveBeenCalled();
-    expect(localStorage.getItem("openaide.computerPlace:")).toBe(JSON.stringify({ kind: "task", taskId: "task-here" }));
+    expect(openTask).toHaveBeenCalledWith("task-here");
+    expect(localStorage.getItem("openaide.computerPlace:")).toBe(JSON.stringify({ kind: "task", taskId: "task-3" }));
   });
 
   it("remembers Tasks and New Task Projects per computer, but never Settings", () => {

@@ -974,7 +974,7 @@ fn stale_release_from_an_old_client_does_not_unlock_a_newer_lease() {
 }
 
 #[test]
-fn releasing_a_second_task_for_the_same_key_disposes_the_extra() {
+fn releasing_two_leases_disposes_both_tasks() {
     let (_dir, store, mutations, _notifications) = test_mutations(0);
     for (task_id, client_id) in [("task-a", "client-a"), ("task-b", "client-b")] {
         let mut task = task_record(task_id);
@@ -984,48 +984,21 @@ fn releasing_a_second_task_for_the_same_key_disposes_the_extra() {
         store.write_task(&task).unwrap();
     }
 
-    assert!(mutations
-        .release_prepared_task(&"client-a".into(), "task-a", "2")
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        mutations
+            .release_prepared_task(&"client-a".into(), "task-a", "2")
+            .unwrap()
+            .len(),
+        1
+    );
     let disposed = mutations
         .release_prepared_task(&"client-b".into(), "task-b", "3")
         .unwrap();
 
     assert_eq!(disposed.len(), 1);
     assert_eq!(disposed[0].task_id, "task-b");
-    assert!(!store.read_task("task-a").unwrap().tombstoned);
+    assert!(store.read_task("task-a").unwrap().tombstoned);
     assert!(store.read_task("task-b").unwrap().tombstoned);
-}
-
-#[test]
-fn free_pool_evicts_the_oldest_entry_after_the_global_cap() {
-    let (_dir, store, mutations, _notifications) = test_mutations(0);
-    for index in 0..=8 {
-        let mut task = task_record(&format!("task-{index}"));
-        task.workspace_root = format!("/tmp/workspace-{index}");
-        task.lifecycle = TaskLifecycle::Prepared {
-            lease: Some(format!("client-{index}").into()),
-        };
-        store.write_task(&task).unwrap();
-        mutations
-            .release_prepared_task(
-                &format!("client-{index}").into(),
-                &format!("task-{index}"),
-                &format!("{index:02}"),
-            )
-            .unwrap();
-    }
-
-    assert!(store.read_task("task-0").unwrap().tombstoned);
-    for index in 1..=8 {
-        assert!(
-            !store
-                .read_task(&format!("task-{index}"))
-                .unwrap()
-                .tombstoned
-        );
-    }
 }
 
 #[test]
@@ -1063,37 +1036,23 @@ fn disabling_an_agent_disposes_its_leased_and_free_prepared_tasks_only() {
 }
 
 #[test]
-fn changed_agent_preferences_dispose_only_free_prepared_tasks() {
+fn upgrade_disposes_only_unleased_prepared_tasks() {
     let (_dir, store, mutations, _notifications) = test_mutations(0);
-    for (task_id, lifecycle, agent_id) in [
-        (
-            "leased",
-            TaskLifecycle::Prepared {
-                lease: Some("client-a".into()),
-            },
-            "codex",
-        ),
-        ("free", TaskLifecycle::Prepared { lease: None }, "codex"),
-        (
-            "other-agent",
-            TaskLifecycle::Prepared { lease: None },
-            "opencode",
-        ),
-    ] {
-        let mut task = task_record(task_id);
-        task.lifecycle = lifecycle;
-        task.agent_id = agent_id.to_string();
+    for (id, lease) in [("leased", Some("client".into())), ("free", None)] {
+        let mut task = task_record(id);
+        task.lifecycle = TaskLifecycle::Prepared { lease };
         store.write_task(&task).unwrap();
     }
-
-    let disposed = mutations
-        .dispose_free_prepared_tasks_for_agent("codex")
-        .unwrap();
-
+    store.write_task(&task_record("real")).unwrap();
+    let disposed = mutations.dispose_unleased_prepared_tasks().unwrap();
     assert_eq!(disposed.len(), 1);
+    assert_eq!(disposed[0].task_id, "free");
+    assert!(!store.read_task("real").unwrap().tombstoned);
     assert!(!store.read_task("leased").unwrap().tombstoned);
-    assert!(store.read_task("free").unwrap().tombstoned);
-    assert!(!store.read_task("other-agent").unwrap().tombstoned);
+    assert!(mutations
+        .dispose_unleased_prepared_tasks()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

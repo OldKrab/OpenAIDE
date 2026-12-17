@@ -36,6 +36,7 @@ test("keeps the way back on screen while a Settings page scrolls on a phone", as
 test("shows live preferences and explicit recovery at wide and narrow widths", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${harness.baseUrl}/new-task`);
+  await page.getByRole("button", { name: "Options", exact: true }).click();
   await expect(page.getByRole("button", { name: "Balanced", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Balanced", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Balanced", exact: true }).click();
@@ -50,6 +51,7 @@ test("shows live preferences and explicit recovery at wide and narrow widths", a
     await harness.hold("session-new");
     await harness.hold("preference-failure");
     await page.goto(`${harness.baseUrl}/new-task`);
+    await page.getByRole("button", { name: "Options", exact: true }).click();
     await expect(page.getByText("Connecting to OpenAIDE Test Agent…", { exact: true })).toBeVisible();
     const editor = page.getByRole("textbox", { name: "Message", exact: true });
     await editor.fill("smoke:basic");
@@ -85,4 +87,20 @@ test("shows live preferences and explicit recovery at wide and narrow widths", a
     await page.getByLabel("Send message", { exact: true }).click();
     await expect(page.getByLabel("Task chat", { exact: true })).toBeVisible();
   }
+});
+
+test("holds a first Send until preparation finishes and never replays it", async ({ page }) => {
+  await harness.hold("session-new");
+  try {
+    await page.goto(`${harness.baseUrl}/new-task`);
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    await editor.fill("hold this first message");
+    await editor.press("Enter");
+    await expect(page.getByText("Sends when ready", { exact: true })).toBeVisible();
+    await expect(editor).toHaveText("hold this first message");
+  } finally {
+    await harness.release("session-new");
+  }
+  await expect(page.getByLabel("Task chat", { exact: true })).toBeVisible();
+  await expect(page.locator("p.chat-user")).toHaveText(["hold this first message"]);
 });

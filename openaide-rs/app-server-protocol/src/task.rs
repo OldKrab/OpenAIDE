@@ -33,7 +33,7 @@ pub struct TaskAcquireParams {
     pub workspace_root: Option<String>,
 }
 
-/// Acquires from the same prepared pool as `task/acquire`, resolving an opaque Worktree first.
+/// Acquires a client lease like `task/acquire`, resolving an opaque Worktree first.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAcquireInWorktreeParams {
@@ -446,6 +446,30 @@ pub struct TaskMarkReadParams {
 /// Acknowledges a committed mark-read (ADR-0074). Cleared unread and attention reach
 /// the client on the Task subscription.
 pub struct TaskMarkReadResult {}
+
+/// A passive restore must not acknowledge unread or attach an inactive Agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskVisitIntent {
+    Restore,
+    Read,
+    Compose,
+    Visible,
+    Active,
+    Away,
+    Busy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskVisitParams {
+    pub task_id: TaskId,
+    pub intent: TaskVisitIntent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskVisitResult {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -75,8 +75,14 @@ impl NativeSessionService {
         }
     }
 
-    /// Reports whether this process still owns the Prepared Task's live update subscription
-    /// and the Native Session behind it has not ended. A subscription outlives its session.
+    /// Drop the subscription before closing the live draft attachment.
+    pub(crate) fn detach_draft(&self, task_id: &str) {
+        self.subscriptions
+            .lock()
+            .expect("native session subscriptions poisoned")
+            .remove(task_id);
+    }
+
     pub(crate) fn is_live(&self, task_id: &str) -> bool {
         let session = self
             .subscriptions

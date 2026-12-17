@@ -74,7 +74,7 @@ export type TaskSnapshot = {
   agent_config?: ConfigOptionsCatalog;
   agent_commands?: AgentCommandsCatalog;
   preparation?:
-    | { kind: "preparing" }
+    | { kind: "preparing"; suspended?: boolean }
     | { kind: "ready" }
     | {
         kind: "blocked";

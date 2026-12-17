@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSendAfterUploads, type SendAfterUploadsReport } from "./useSendAfterUploads";
 
 type Props = {
+  preparing?: boolean;
+  draftKey?: string;
   canSubmit: boolean;
   failedUploadIds: string[];
   report: SendAfterUploadsReport;
@@ -33,6 +35,29 @@ describe("useSendAfterUploads", () => {
       unmount: () => act(() => renderer?.unmount()),
     };
   }
+
+  it("holds across both preparation and uploads and dispatches once", () => {
+    const submit = vi.fn();
+    const view = render({ preparing: true, canSubmit: false, failedUploadIds: [], report: vi.fn(), submit, uploadsInFlight: 1 });
+    act(() => controls?.hold());
+    view.update({ uploadsInFlight: 0 });
+    expect(controls?.waiting).toBe(true);
+    view.update({ preparing: false, uploadsInFlight: 0, canSubmit: true });
+    view.update({ preparing: false, uploadsInFlight: 0, canSubmit: true });
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("never revives a held Send after a failure or context switch", () => {
+    for (const change of [{ preparing: false }, { draftKey: "other" }]) {
+      const submit = vi.fn();
+      const view = render({ draftKey: "original", preparing: true, canSubmit: false, failedUploadIds: [], report: vi.fn(), submit, uploadsInFlight: 0 });
+      act(() => controls?.hold());
+      view.update(change);
+      view.update({ preparing: false, canSubmit: true });
+      expect(submit).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
 
   it("sends once uploads finish and logs the wait with its outcome", () => {
     const report = vi.fn<SendAfterUploadsReport>();

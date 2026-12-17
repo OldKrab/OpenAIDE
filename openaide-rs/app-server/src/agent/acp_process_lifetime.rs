@@ -36,6 +36,8 @@ pub(super) struct AcpProcessLifetime(Arc<Lifetime>);
 
 struct Lifetime {
     state: Mutex<State>,
+    // The connection registers a session before the caller drops its startup guard.
+    active_session_ids: super::acp_session_connection::AcpActiveSessionIds,
     changed: Notify,
     timeouts: watch::Receiver<ProcessIdleTimeouts>,
     operation_id: String,
@@ -149,6 +151,7 @@ impl AcpProcessLifetime {
                 agent_requests: HashSet::new(),
             }),
             changed: Notify::new(),
+            active_session_ids: Arc::default(),
             timeouts,
             operation_id: uuid::Uuid::new_v4().to_string(),
             launched_at: Instant::now(),
@@ -181,6 +184,57 @@ impl AcpProcessLifetime {
 
     pub(super) fn is_stopping(&self) -> bool {
         self.0.state.lock().expect("ACP lifetime poisoned").stopping
+    }
+
+    pub(super) fn active_session_ids(&self) -> super::acp_session_connection::AcpActiveSessionIds {
+        self.0.active_session_ids.clone()
+    }
+
+    /// The last detach starts a fresh short idle window. Take locks in admission order.
+    pub(super) fn session_ended(&self, id: &str) {
+        let mut state = self.0.state.lock().expect("ACP lifetime poisoned");
+        let mut active = self
+            .0
+            .active_session_ids
+            .lock()
+            .expect("ACP active session id set poisoned");
+        if active.remove(id) && active.is_empty() {
+            state.last_session_work = None;
+            state.renewed_at = Instant::now();
+            self.0.changed.notify_one();
+            crate::logging::info(
+                "acp_agent_process_idle",
+                serde_json::json!({
+                    "operation":"agent/process_lifetime","operation_id":self.operation_id(),"reason":"last_session_ended"
+                }),
+            );
+        }
+    }
+
+    /// Claim retirement under the admission lock. The timed-out caller still owns
+    /// one operation. Other opens hold theirs until their session is registered.
+    pub(super) fn claim_timeout_stop(&self, install_grace: Duration) -> Result<(), &'static str> {
+        let mut state = self.0.state.lock().expect("ACP lifetime poisoned");
+        if !state.initialized {
+            if self.age() < install_grace {
+                return Err("startup_install_grace");
+            }
+        } else {
+            if !self
+                .0
+                .active_session_ids
+                .lock()
+                .expect("ACP active session id set poisoned")
+                .is_empty()
+            {
+                return Err("live_session");
+            }
+            if state.admitted_operations > 1 {
+                return Err("concurrent_operation");
+            }
+        }
+        state.stopping = true;
+        Ok(())
     }
 
     /// Admission and idle retirement share a lock. A caller either owns the

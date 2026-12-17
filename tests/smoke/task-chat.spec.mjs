@@ -1369,6 +1369,10 @@ test("quotes selected rendered Chat text into the Composer at desktop and narrow
   const quote = page.getByRole("button", { name: "Quote selected text" });
   const lastLine = agent.getByText("Final paragraph ends here");
   const position = { x: 10, y: 10 };
+  // Task idle can precede the final text reveal. Select only after Chat
+  // finishes replacing the streaming Markdown with its completed rendering.
+  await expect(lastLine).toBeVisible();
+  await expect(chat.locator('[aria-busy="true"]').filter({ hasText: "Final paragraph ends here" })).toHaveCount(0);
   await lastLine.dblclick({ position });
   await expect(quote).toBeVisible();
   await page.keyboard.press("Escape");
@@ -1647,7 +1651,8 @@ test("applies Agent options and inserts prepared slash commands", async ({ page 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 440 }]) {
   test(`opens the slash-command list where it fits on the New task page at ${viewport.width}×${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await openPreparedNewTask(page);
+    await page.goto(`${harness.baseUrl}/new-task`);
+    await expect(page.getByRole("button", { name: "Options", exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Message" }).fill("/");
     const commands = page.getByRole("listbox", { name: "Slash commands" });
     await expect(commands.getByRole("option")).toHaveCount(3);
@@ -2033,6 +2038,8 @@ async function openPreparedNewTask(page) {
   }
   await expect(page.getByRole("textbox", { name: "Message" }))
     .toHaveAttribute("contenteditable", "plaintext-only");
+  const options = page.getByRole("button", { name: "Options", exact: true });
+  if (await options.isVisible()) await options.click();
   // Drafting is allowed before preparation finishes. Wait for the fixture's live
   // session catalog before clicking controls whose capabilities are still loading.
   // A computer shows the mode itself; a phone keeps every option behind one chip that counts them.
@@ -2232,3 +2239,32 @@ async function taskSubscriptionResolutions(taskId) {
     .filter((line) => line.event === "task_subscription_resolved" && line.fields.task_id === taskId)
     .map((line) => ({ outcome: line.fields.outcome, fullReason: line.fields.full_reason ?? null }));
 }
+
+test("restores a private draft without starting a session and opens stored Chat on two clients", async ({ page, browser }) => {
+  const preparations = async () => (await harness.appServerLog())
+    .filter((entry) => entry.event === "native_session_prepare_started").length;
+  await page.goto(`${harness.baseUrl}/new-task`);
+  const options = page.getByRole("button", { name: "Options", exact: true });
+  await expect(options).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "Message" });
+  await editor.fill("private unsent message");
+  await expect(page.getByRole("button", { name: /^(Balanced|Verbose)$/ })).toBeVisible();
+  const before = await preparations();
+  await page.reload();
+  await expect(editor).toHaveText("private unsent message");
+  await expect(options).toBeVisible();
+  expect(await preparations()).toBe(before);
+  await send(page, "stored chat for two clients");
+  await waitForReply(page, "stored chat for two clients");
+  const after = await preparations();
+  const other = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await other.goto(page.url());
+    await expect(other.locator("p.chat-user")).toHaveText(["stored chat for two clients"]);
+    await page.reload();
+    await expect(page.locator("p.chat-user")).toHaveText(["stored chat for two clients"]);
+    expect(await preparations()).toBe(after);
+  } finally {
+    await other.close();
+  }
+});

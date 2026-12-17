@@ -191,6 +191,19 @@ describe("ChatRow", () => {
     expect(completedHtml).toContain('class="agent-mermaid"');
   });
 
+  it("offers the Mermaid preview when the last text update also closes the turn", async () => {
+    const { ChatRow } = await import("./ChatMessageView");
+    const message = agentMessage("final", "```mermaid\nflowchart LR\n  A --> B\n```");
+    if (message.message.kind !== "agent_message") throw new Error("Agent fixture is invalid.");
+    message.message.closed_turn = { started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:00:01Z" };
+    const render = (streaming: boolean) => renderToStaticMarkup(
+      <ChatRow message={message} onPermissionRespond={vi.fn()} presentLiveText showStreamingCaret={streaming} taskId="task_1" />,
+    );
+
+    expect(render(true)).toContain("Copy code");
+    expect(render(false)).toContain("Copy source");
+  });
+
   it("keeps a running activity group collapsed even when its source requests expansion", async () => {
     const { ChatRow } = await import("./ChatMessageView");
     const html = renderToStaticMarkup(

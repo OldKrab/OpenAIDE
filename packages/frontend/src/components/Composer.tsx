@@ -1,3 +1,4 @@
+import { composerBlockedStatus } from "./composerBlockedStatus";
 import { ComposerPreferencesStatus } from "./ComposerPreferencesStatus";
 import { ComposerContextUsageControl } from "./ContextUsageIndicator";
 import { ComposerSendRow } from "./ComposerSendRow";
@@ -56,6 +57,11 @@ type ComposerProps = {
   commandCatalog?: AgentCommandsCatalog;
   configLocked?: boolean;
   configOptions?: ConfigOptionsCatalog;
+  onRequestOptions?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  preparationKey?: string;
+  preparationFailed?: boolean;
+  draftKey?: string;
   error?: string;
   /** A failed option change, also shown inside the phone's Options panel. */
   optionError?: string;
@@ -103,6 +109,7 @@ export function Composer({
   availability,
   commandCatalog,
   configLocked = false,
+  preparationKey, preparationFailed, draftKey, onRequestOptions, onBusyChange,
   configOptions,
   error,
   optionError,
@@ -202,13 +209,20 @@ export function Composer({
   const hasDraftContent = hasComposerContent(editorText, attachments.length);
   const uploadsInFlight = fileUploads.filter((upload) => upload.state !== "error").length + inlineImagesPending + voice.uploadsInFlight;
   const uploadPending = uploadsInFlight > 0;
+  useEffect(() => {
+    onBusyChange?.(uploadPending);
+    return () => onBusyChange?.(false);
+  }, [onBusyChange, uploadPending]);
   const settingsSettled = !presentedConfigChange
     && (!configOptions?.preferences || configOptions.preferences.state === "settled");
   const canSubmit = composerCanSubmit(availability, editorText, attachments.length) && !uploadPending
     && settingsSettled && !voice.holdsSend;
   // Send pressed while only uploads block it is held until they finish; an
   // in-flight Image counts as draft content so an Image-only paste can be sent.
-  const canSendAfterUploads = uploadPending && settingsSettled && !voice.holdsSend
+  const canWaitForAgent = Boolean(preparationKey && availability.canEdit && !availability.submitting
+    && !voice.holdsSend && !preparationFailed && settingsSettled
+    && (hasDraftContent || uploadPending));
+  const canSendAfterUploads = canWaitForAgent || uploadPending && settingsSettled && !voice.holdsSend
     && composerCanSubmit(availability, editorText, attachments.length + uploadsInFlight);
   const canAddToQueue = availability.canEdit
     && hasDraftContent
@@ -253,6 +267,7 @@ export function Composer({
   }, [error]);
 
   const selectConfigOption = (configId: string, value: ConfigOptionCurrentValue) => {
+    sendAfterUploads.cancel("edited");
     if (!onSelectConfigOption) return;
     configMutationSequenceRef.current += 1;
     // Frontend owns this immediate feedback only until an authoritative snapshot arrives.
@@ -293,6 +308,7 @@ export function Composer({
       && submittedDraftRef.current !== undefined
       && prompt === "";
     const externallyChanged = promptChanged && prompt !== draftRef.current;
+    if (externallyChanged) sendAfterUploads.cancel("edited");
     if (externallyChanged || acceptedWithoutIntermediateRender) {
       draftRef.current = prompt;
       renderEditorText(prompt);
@@ -366,6 +382,9 @@ export function Composer({
     onSubmit(draft);
   };
   const sendAfterUploads = useSendAfterUploads({
+    preparing: Boolean(preparationKey),
+    blocked: preparationFailed || configOptions?.preferences?.state === "failed",
+    draftKey,
     canSubmit,
     failedUploadIds: [...fileUploads.filter((upload) => upload.state === "error").map((upload) => upload.id), ...voice.failedUploadIds],
     submit: submitDraft,
@@ -377,7 +396,10 @@ export function Composer({
   };
   /** The user's Send: immediate when ready, otherwise held until uploads finish. */
   const requestSend = () => {
-    if (canSendAfterUploads) sendAfterUploads.hold();
+    if (canSendAfterUploads) {
+      onRequestOptions?.();
+      sendAfterUploads.hold();
+    }
     else submitDraft();
   };
   /** Reads Images into the draft inline (VS Code), keeping Send blocked until they land. */
@@ -506,7 +528,10 @@ export function Composer({
         attachments={attachments}
         disabled={disabled}
         imageAttachmentsAllowed={imageAttachmentsAllowed}
-        onMoveAttachment={onMoveAttachment}
+        onMoveAttachment={onMoveAttachment && ((id, index) => {
+          sendAfterUploads.cancel("edited");
+          onMoveAttachment(id, index);
+        })}
         onRemoveAttachment={removeAttachment}
         onRevealAttachment={onRevealAttachment}
         uploads={sendAfterUploads.waiting ? fileUploads.map((upload) => ({
@@ -536,6 +561,7 @@ export function Composer({
           setFileMentionToken(undefined);
         }}
         onPaste={(event) => {
+          sendAfterUploads.cancel("edited");
           if (disabled) return;
           const images = pastedImageFiles(event.clipboardData);
           if (images.length > 0) {
@@ -695,6 +721,8 @@ export function Composer({
         onResolve={onResolveConfigPreferences}
       />
       <div className="composer-footer">
+        {onRequestOptions ? <button type="button" className="composer-pill" onClick={onRequestOptions}>Options</button> : null}
+        {sendAfterUploads.waiting && preparationKey ? <span role="status">Sends when ready</span> : null}
         <ComposerControls
           agentLocked={agentLocked}
           agents={agents}
@@ -768,6 +796,7 @@ export function Composer({
             sendLabel={availability.submitActionLabel}
             sendingLabel={availability.submitPendingLabel ?? "Sending"}
             submitting={availability.submitting}
+            preparing={Boolean(preparationKey)}
             waiting={sendAfterUploads.waiting}
           />
         </div>
@@ -794,32 +823,3 @@ const CONFIG_CHANGE_STATUS_STAGES = [
   { afterMs: 10_000 },
   { afterMs: 15_000 },
 ] as const;
-
-type ComposerBlockedStatus = {
-  delayed?: boolean;
-  label: string;
-  placement: "action" | "footer";
-  secondary?: string;
-};
-
-function composerBlockedStatus(message: string): ComposerBlockedStatus | undefined {
-  const normalized = message.trim().replace(/[.]$/, "");
-  if (normalized.startsWith("Disconnected")) {
-    return { label: "Disconnected", placement: "footer", secondary: "Draft saved" };
-  }
-  if (normalized === "Moving queued message to Composer") {
-    return { label: "Moving…", placement: "action" };
-  }
-  if (normalized.startsWith("Reconnecting")) {
-    // Most reconnects end before this could be read, so the stylesheet holds it back.
-    return { delayed: true, label: "Reconnecting", placement: "footer", secondary: "Draft saved" };
-  }
-  if (normalized === "Connecting to App Server") {
-    return { label: "Connecting…", placement: "footer", secondary: "Draft saved" };
-  }
-  if (normalized === "Preparing task") {
-    return { label: "Preparing task…", placement: "footer" };
-  }
-  // Context and attachment blockers render at their owning boundary.
-  return undefined;
-}

@@ -14,10 +14,15 @@ impl TaskProductApi {
     ) -> Result<TaskSnapshot, ProtocolError> {
         let task_id = params.task_id.as_str();
         let original = self.read_task_for_client(task_id, client)?;
-        let preferences = self
-            .store
-            .read_agent_config_preferences(&original.agent_id)
-            .map_err(runtime_error)?;
+        let confirmed = original.config_mutation.chosen.clone();
+        let preferences = if confirmed.is_empty() {
+            self.store
+                .read_agent_config_preferences(&original.agent_id)
+                .map_err(runtime_error)?
+        } else {
+            crate::tasks::config_preferences::for_replacement(&self.store, &original)
+                .map_err(runtime_error)?
+        };
         let result = self
             .mutations
             .commit_existing_task(task_id, super::response_snapshot_options(), |ctx| {
@@ -43,6 +48,9 @@ impl TaskProductApi {
                         AgentConfigPreferencesState::Settled
                     }
                 };
+                if params.action == ConfigPreferencesResolution::UseCurrentSettings {
+                    task.config_mutation.chosen=task.config_options_catalog.as_ref().map(crate::storage::agent_config_preferences::AgentConfigPreference::all_from).unwrap_or_default();
+                }
                 task.updated_at = crate::time::now_string();
                 Ok(TaskMutationResult::Changed)
             })
@@ -57,9 +65,12 @@ impl TaskProductApi {
                 .agent_session_id
                 .ok_or_else(|| conflict_error("No active session"))?;
             std::thread::spawn(move || {
-                if let Err(error) =
-                    sessions.apply_initial_preferences(&task_id, &session_id, &preferences)
-                {
+                if let Err(error) = sessions.apply_initial_preferences(
+                    &task_id,
+                    &session_id,
+                    &preferences,
+                    &confirmed,
+                ) {
                     crate::logging::warn(
                         "task_preferences_retry_failed",
                         serde_json::json!({

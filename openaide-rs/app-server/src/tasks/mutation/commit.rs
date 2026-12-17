@@ -1,6 +1,5 @@
 use openaide_app_server_protocol::events::{TaskChanges, TaskChatChange};
 use openaide_app_server_protocol::ids::ClientInstanceId;
-use std::collections::HashSet;
 
 use crate::chat_history::ChatHistoryPolicy;
 use crate::protocol::errors::RuntimeError;
@@ -250,35 +249,6 @@ pub(super) fn acquire_prepared_task(
         });
     }
 
-    if let Some(existing) = records.into_iter().find(|candidate| {
-        is_reusable_prepared_task(target, candidate)
-            && candidate.agent_id == task.agent_id
-            && candidate.workspace_root == task.workspace_root
-    }) {
-        let original = existing.clone();
-        let mut leased = existing;
-        leased.lifecycle = TaskLifecycle::Prepared {
-            lease: Some(requesting_client.clone()),
-        };
-        let facts = persist_changed_task(
-            target,
-            &original,
-            &mut leased,
-            options,
-            Vec::new(),
-            Vec::new(),
-        )?;
-        notify_task_changed(target, &facts);
-        let response_snapshot = match options.response_snapshot_tail_limit {
-            Some(limit) => Some(build_snapshot(&target.store, &leased.task_id, limit)?),
-            None => None,
-        };
-        return Ok(TaskCommitResult {
-            outcome: TaskCommitOutcome::Committed(facts),
-            response_snapshot,
-        });
-    }
-
     let task_id = task.task_id.clone();
     match target.store.read_task(&task_id) {
         Ok(_) => return Err(RuntimeError::InvalidParams("task_id".to_string())),
@@ -297,31 +267,6 @@ pub(super) fn acquire_prepared_task(
         response_snapshot,
     })
 }
-
-fn is_reusable_prepared_task(target: &TaskMutations, task: &TaskRecord) -> bool {
-    !task.tombstoned
-        && matches!(task.lifecycle, TaskLifecycle::Prepared { lease: None })
-        && matches!(
-            task.preparation,
-            crate::storage::records::TaskPreparationRecord::Ready
-        )
-        && task
-            .config_mutation
-            .preferences
-            .as_ref()
-            .is_none_or(|preferences| {
-                preferences.state
-                    == openaide_app_server_protocol::snapshot::AgentConfigPreferencesState::Settled
-            })
-        && task.status == crate::protocol::model::TaskStatus::Inactive
-        && task.active_turn_id.is_none()
-        && target
-            .store
-            .read_messages(&task.task_id)
-            .is_ok_and(|messages| messages.is_empty())
-}
-
-const FREE_PREPARED_TASK_CAP: usize = 8;
 
 pub(super) fn release_prepared_task(
     target: &TaskMutations,
@@ -355,27 +300,7 @@ pub(super) fn release_prepared_task(
     task.lifecycle = TaskLifecycle::Prepared { lease: None };
     task.updated_at = now.to_string();
     task.last_activity = now.to_string();
-    let same_key_already_free = target
-        .store
-        .list_all_task_records()?
-        .iter()
-        .any(|candidate| {
-            candidate.task_id != task.task_id
-                && candidate.agent_id == task.agent_id
-                && candidate.workspace_root == task.workspace_root
-                && is_reusable_prepared_task(target, candidate)
-        });
-    let failed = matches!(
-        task.preparation,
-        crate::storage::records::TaskPreparationRecord::Failed { .. }
-    );
-    let preparation_incomplete = !matches!(
-        task.preparation,
-        crate::storage::records::TaskPreparationRecord::Ready
-    );
-    if preparation_incomplete || same_key_already_free {
-        task.tombstoned = true;
-    }
+    task.tombstoned = true;
     let facts = persist_changed_task(
         target,
         &original,
@@ -385,162 +310,22 @@ pub(super) fn release_prepared_task(
         Vec::new(),
     )?;
     notify_task_changed(target, &facts);
-    let released_task_id = task.task_id.clone();
-    let release_outcome = if task.tombstoned {
-        "disposed"
-    } else {
-        "retained"
-    };
-    let release_reason = if failed {
-        "preparation_failed"
-    } else if preparation_incomplete {
-        "preparation_incomplete"
-    } else if same_key_already_free {
-        "duplicate_pool_key"
-    } else {
-        "free_pool_entry"
-    };
-    let mut disposed = task
-        .tombstoned
-        .then_some(task)
-        .into_iter()
-        .collect::<Vec<_>>();
-
-    let mut free = target
-        .store
-        .list_all_task_records()?
-        .into_iter()
-        .filter(|candidate| is_reusable_prepared_task(target, candidate))
-        .collect::<Vec<_>>();
-    free.sort_by(|left, right| {
-        left.updated_at
-            .cmp(&right.updated_at)
-            .then_with(|| left.task_id.cmp(&right.task_id))
-    });
-    let free_count = free.len();
-    let overflow = free_count.saturating_sub(FREE_PREPARED_TASK_CAP);
-    for mut evicted in free.into_iter().take(overflow) {
-        let original = evicted.clone();
-        evicted.tombstoned = true;
-        let facts = persist_changed_task(
-            target,
-            &original,
-            &mut evicted,
-            TaskCommitOptions::metadata(),
-            Vec::new(),
-            Vec::new(),
-        )?;
-        notify_task_changed(target, &facts);
-        crate::logging::info(
-            "prepared_task_evicted",
-            serde_json::json!({
-                "task_id": evicted.task_id,
-                "reason": "global_free_lru_cap",
-                "free_count_before": free_count,
-            }),
-        );
-        disposed.push(evicted);
-    }
     crate::logging::info(
         "prepared_task_released",
         serde_json::json!({
-            "task_id": released_task_id,
-            "outcome": release_outcome,
-            "reason": release_reason,
-            "free_count_after": free_count - overflow,
+            "task_id":task.task_id,"outcome":"disposed","reason":"lease_ended"
         }),
     );
-    Ok(disposed)
+    Ok(vec![task])
 }
 
-pub(super) fn reconcile_prepared_task_pool(
+/// Older versions left unowned empty sessions in a reusable pool.
+pub(super) fn dispose_unleased_prepared_tasks(
     target: &TaskMutations,
-    clear_leases: bool,
 ) -> Result<Vec<TaskRecord>, RuntimeError> {
-    let _guard = target.lock();
-    let mut disposed = Vec::new();
-    for mut task in target.store.list_all_task_records()? {
-        let TaskLifecycle::Prepared { lease } = &task.lifecycle else {
-            continue;
-        };
-        if task.tombstoned {
-            continue;
-        }
-        let original = task.clone();
-        let invalid = task.status != crate::protocol::model::TaskStatus::Inactive
-            || task.active_turn_id.is_some()
-            || !target.store.read_messages(&task.task_id)?.is_empty();
-        let failed_and_free = (lease.is_none() || clear_leases)
-            && matches!(
-                task.preparation,
-                crate::storage::records::TaskPreparationRecord::Failed { .. }
-            );
-        if clear_leases {
-            task.lifecycle = TaskLifecycle::Prepared { lease: None };
-        }
-        if invalid || failed_and_free {
-            task.tombstoned = true;
-        }
-        if task.lifecycle == original.lifecycle && task.tombstoned == original.tombstoned {
-            continue;
-        }
-        let facts = persist_changed_task(
-            target,
-            &original,
-            &mut task,
-            TaskCommitOptions::metadata(),
-            Vec::new(),
-            Vec::new(),
-        )?;
-        notify_task_changed(target, &facts);
-        if task.tombstoned {
-            disposed.push(task);
-        }
-    }
-
-    let mut free = target
-        .store
-        .list_all_task_records()?
-        .into_iter()
-        .filter(|candidate| is_reusable_prepared_task(target, candidate))
-        .collect::<Vec<_>>();
-    free.sort_by(|left, right| {
-        right
-            .updated_at
-            .cmp(&left.updated_at)
-            .then_with(|| right.task_id.cmp(&left.task_id))
-    });
-    let mut kept_keys = HashSet::new();
-    let mut kept_count = 0usize;
-    for mut candidate in free {
-        let key = (candidate.agent_id.clone(), candidate.workspace_root.clone());
-        let duplicate_key = kept_keys.contains(&key);
-        if kept_count < FREE_PREPARED_TASK_CAP && !duplicate_key {
-            kept_keys.insert(key);
-            kept_count += 1;
-            continue;
-        }
-        let original = candidate.clone();
-        candidate.tombstoned = true;
-        let facts = persist_changed_task(
-            target,
-            &original,
-            &mut candidate,
-            TaskCommitOptions::metadata(),
-            Vec::new(),
-            Vec::new(),
-        )?;
-        notify_task_changed(target, &facts);
-        crate::logging::info(
-            "prepared_task_evicted",
-            serde_json::json!({
-                "task_id": candidate.task_id,
-                "reason": if duplicate_key { "duplicate_pool_key" } else { "global_free_lru_cap" },
-            }),
-        );
-        disposed.push(candidate);
-    }
-    Ok(disposed)
+    dispose_prepared_tasks_matching(target, |task| {
+        matches!(task.lifecycle, TaskLifecycle::Prepared { lease: None })
+    })
 }
 
 pub(super) fn dispose_prepared_tasks_for_agent(
@@ -548,16 +333,6 @@ pub(super) fn dispose_prepared_tasks_for_agent(
     agent_id: &str,
 ) -> Result<Vec<TaskRecord>, RuntimeError> {
     dispose_prepared_tasks_matching(target, |task| task.agent_id == agent_id)
-}
-
-pub(super) fn dispose_free_prepared_tasks_for_agent(
-    target: &TaskMutations,
-    agent_id: &str,
-) -> Result<Vec<TaskRecord>, RuntimeError> {
-    dispose_prepared_tasks_matching(target, |task| {
-        task.agent_id == agent_id
-            && matches!(task.lifecycle, TaskLifecycle::Prepared { lease: None })
-    })
 }
 
 pub(super) fn dispose_prepared_tasks_for_worktree(

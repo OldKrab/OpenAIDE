@@ -145,7 +145,8 @@ export function createNavigationCallbacks({
       asyncOperations.beginNavigation(nativeSessionNavigationTarget(agentId, session.session_id));
       openNativeSessionSurface(agentId, session.session_id, session.project_id);
     },
-    openNewTask: (projectId) => {
+    openNewTask: (projectId, restore) => {
+      if (!restore) newTaskController.requestPreparation();
       asyncOperations.beginNavigation(newTaskNavigationTarget(projectId));
       openNewTaskSurface(projectId);
     },
@@ -176,7 +177,8 @@ export function createNavigationCallbacks({
         return false;
       }
     },
-    openTask: (taskId) => {
+    openTask: (taskId, restore) => {
+      if (!restore) asyncOperations.selectTask(taskId);
       asyncOperations.beginNavigation(taskNavigationTarget(taskId));
       const task = state.tasks.find((item) => item.task_id === taskId);
       dispatch({ type: "selection:set", taskId });

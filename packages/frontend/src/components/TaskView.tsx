@@ -294,7 +294,9 @@ export function TaskView({
     contextReady: workspaceAvailable,
     contextPlaceholder: "Task workspace is unavailable. Restore it before sending.",
     readyPlaceholder: "Send follow-up",
-    sendCapability: snapshot.send_capability,
+    sendCapability: snapshot.history_sync.state === "reloadAvailable"
+      ? { state: "blocked", blockers: [{ message: "Reload the Native Session before sending." }] }
+      : snapshot.send_capability,
     submitPendingLabel: "Sending message",
     submitting: inputPending,
   });

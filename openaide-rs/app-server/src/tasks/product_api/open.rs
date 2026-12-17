@@ -1,7 +1,7 @@
 use openaide_app_server_protocol::errors::ProtocolError;
 use openaide_app_server_protocol::ids::ClientInstanceId;
 use openaide_app_server_protocol::task::{
-    TaskMarkReadParams, TaskOpenParams, TaskReloadNativeSessionParams,
+    TaskMarkReadParams, TaskOpenParams, TaskReloadNativeSessionParams, TaskVisitParams,
 };
 
 use crate::logging;
@@ -18,6 +18,13 @@ use crate::tasks::native_session_service::OpenSessionResumeOutcome;
 use super::{protocol_error_from_runtime, TaskProductApi};
 
 pub(crate) trait TaskOpenWorkflow: Send + Sync {
+    fn visit_for_client(
+        &self,
+        _client: &ClientInstanceId,
+        _params: TaskVisitParams,
+    ) -> Result<(), ProtocolError> {
+        Err(super::conflict_error("Task visit unavailable"))
+    }
     /// Commits the open and acknowledges it (ADR-0074). The Task subscription carries
     /// every state change the open makes, so no Task copy is built here.
     fn open_for_client(
@@ -119,7 +126,7 @@ impl TaskProductApi {
 
     /// Task opening acknowledges first, then restores the known binding directly.
     /// Catalog observation is discovery work and must never gate `session/resume`.
-    fn spawn_adopted_task_refresh(&self, task: TaskRecord) {
+    pub(super) fn spawn_adopted_task_refresh(&self, task: TaskRecord) {
         if !task_allows_history_recovery(&task) {
             return;
         }
@@ -443,6 +450,13 @@ fn task_allows_history_recovery(task: &TaskRecord) -> bool {
 }
 
 impl TaskOpenWorkflow for TaskProductApi {
+    fn visit_for_client(
+        &self,
+        client: &ClientInstanceId,
+        params: TaskVisitParams,
+    ) -> Result<(), ProtocolError> {
+        self.visit_task(client, params)
+    }
     fn open_for_client(
         &self,
         client_instance_id: &ClientInstanceId,

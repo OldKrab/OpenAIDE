@@ -21,6 +21,17 @@ export type AsyncOperationLease = Readonly<{
 export class AsyncOperationOwner {
   private nextId = 0;
   private navigation = 0;
+  private explicitTask?: string;
+
+  selectTask(taskId: string) {
+    this.explicitTask = taskId;
+  }
+
+  takeTaskSelection(taskId: string) {
+    const explicit = this.explicitTask === taskId;
+    this.explicitTask = undefined;
+    return explicit;
+  }
   private replica = 0;
   private currentNavigationTarget: string | undefined;
   private pendingNavigationTarget: string | undefined;
