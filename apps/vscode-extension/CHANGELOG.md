@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.12.0 - 2026-12-17
+
+### Upgrading from 0.11.0
+- **Update your phone, desktop app and every computer you connect to together.** OpenAIDE 0.12.0 uses App Server Protocol 5.7. It cannot connect to 0.11.0, which uses Protocol 3.0. If a connection fails, check the two versions shown on the connection page.
+- Setting, changing or clearing a computer’s relay removes its paired devices. Pair them again using the new code.
+
+### Remote access
+- Connect to other computers from the Web App. Each browser tab remembers its own computer when you reload it.
+- To pair, open **Settings → Remote → Give another device access** on the computer. Choose **Use another computer** on the connecting device and scan or enter the code.
+- See whether a device is connected directly, through a relay or offline. You can also [run your own Linux relay](https://github.com/OldKrab/OpenAIDE/blob/v0.12.0/docs/own-relay.md) and manage access from Settings.
+
+### Chat and Composer
+- Record up to 10 minutes of audio on supported devices with a compatible model. Listen back and add text before sending. Recording is unavailable in VS Code.
+- Attach photos while you write. Press Send during an upload and the message goes out when the upload finishes. Chat loads smaller previews and opens the original on demand.
+- Open files, line numbers and folders from Agent replies. Pick from matching files when a name is ambiguous, wrap long code lines and return to your reading position after switching Tasks.
+
+### Tasks and Agents
+- Swipe right anywhere on a phone to open the Task drawer. The sidebar brings active, unread and waiting work to the top. When several devices are active, Task alerts go to the one you used most recently.
+- Built-in Codex, Claude Code and OpenCode can update independently of OpenAIDE. Check Codex usage limits and reset times in the Composer when available.
+- Idle Agents can stop to free resources. A Task stays active while a Subagent is working, and questions stay open until you answer.
+
+### Updates
+- Windows and Android check GitHub Releases for updates. Review local updates in **Settings → General**, where you can also opt in to beta releases.
+- Give your computer a display name and check **Settings → Remote** for help updating a connected computer.
+
 ## 0.11.0 - 2026-11-08
 
 ### Computers
