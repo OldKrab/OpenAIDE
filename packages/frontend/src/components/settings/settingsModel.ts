@@ -98,7 +98,7 @@ export type SettingsSection = {
   value?: string;
   /**
    * Something waiting for the user here, such as an update. The navigation shows it in place
-   * of `value`, in full and in the accent colour, so a phone's section list says where to go.
+   * of `value`, with an accessible label for the accent dot.
    */
   attention?: string;
   info?: InfoText;

@@ -1,4 +1,4 @@
-import { Check, Monitor, SlidersHorizontal, TerminalSquare } from "lucide-react";
+import { Moon, Sun, Monitor, SlidersHorizontal, TerminalSquare } from "lucide-react";
 import { useState } from "react";
 import type { AppPreferencesRecord, ComposerSubmitShortcut } from "@openaide/app-shell-contracts";
 import type { DesktopNotificationSettings } from "../../shells/webTaskNotifications";
@@ -92,7 +92,7 @@ export function useGeneralSection({
   if (runtime) groups.push(runtime);
   const background = backgroundGroup(phone);
   if (background) groups.push(background);
-  if (updates) groups.push(updates);
+  if (updates) groups.unshift(updates);
   return {
     id: "general",
     label: "General",
@@ -102,24 +102,39 @@ export function useGeneralSection({
   };
 }
 
+const themes = [
+  { value: "system", label: "System", Icon: Monitor },
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+] as const;
+
 function ThemePicker({ appearance }: { appearance: FrontendShellAppearance }) {
   const [theme, setTheme] = useState<AppThemePreference>(() => appearance.theme());
   return (
     <div aria-label="Theme" className="settings-themes" role="radiogroup">
-      {(["system", "light", "dark"] as const).map((choice) => (
+      {themes.map(({ value, label, Icon }, index) => (
         <button
-          aria-checked={theme === choice}
-          key={choice}
+          aria-checked={theme === value}
+          key={value}
           onClick={() => {
-            appearance.setTheme(choice);
-            setTheme(choice);
+            appearance.setTheme(value);
+            setTheme(value);
+          }}
+          onKeyDown={(event) => {
+            const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+            if (!delta) return;
+            event.preventDefault();
+            const next = (index + delta + themes.length) % themes.length;
+            const button = event.currentTarget.parentElement?.querySelectorAll("button")[next];
+            button?.focus();
+            button?.click();
           }}
           role="radio"
+          tabIndex={theme === value ? 0 : -1}
           type="button"
         >
-          {/* The choice is shown as the thing it changes: a small window in that theme. */}
-          <span aria-hidden="true" className={`settings-theme-window ${choice}`}><i /><b><u /><u /><u /></b></span>
-          <span>{choice[0].toUpperCase() + choice.slice(1)}{theme === choice ? <Check aria-hidden="true" size={14} /> : null}</span>
+          <Icon aria-hidden="true" size={16} strokeWidth={1.8} />
+          {label}
         </button>
       ))}
     </div>

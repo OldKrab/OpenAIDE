@@ -39,6 +39,7 @@ pub(crate) struct DesktopSshState {
 pub(crate) struct SshStatus {
     computer_id: String,
     running_version: String,
+    target_version: String,
     /// The App Server there is older but compatible; an update may be offered.
     update_available: bool,
     /// Logind would end the App Server when the user's last session closes.
@@ -96,6 +97,7 @@ pub(crate) async fn connect(
     let mode = take_confirmed_update(app, &computer.id)?;
     let broker = ssh_state.askpass(app)?;
     let source = release_source(app, &ssh_state)?;
+    let target_version = source.release.version().to_owned();
     let operation_id = format!("desktop-ssh-connect-{}", uuid::Uuid::new_v4());
     let name = computer.name.clone();
     let progress_app = app.clone();
@@ -147,6 +149,7 @@ pub(crate) async fn connect(
                 Some(SshStatus {
                     computer_id: computer.id.clone(),
                     running_version: ready.app_version.clone(),
+                    target_version,
                     update_available: ready.update_available,
                     suggest_linger: ready.suggest_linger,
                 }),

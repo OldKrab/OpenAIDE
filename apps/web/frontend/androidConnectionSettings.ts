@@ -20,6 +20,7 @@ export type AndroidConnectionSettings = ConnectionSettings & {
 type SwitchCommand =
   | { action: "use_computer"; id: string; operationId?: string }
   | { action: "local"; operationId?: string }
+  | { action: "rename_computer" | "remember_version"; id: string; value: string }
   | { action: "cancel_switch" };
 
 /** Forgetting the computer in use moves to this phone first, so it is answered like a switch. */
@@ -118,6 +119,8 @@ export function androidConnectionSettings(host: Window): AndroidConnectionSettin
       snapshot: () => computers,
       subscribe,
       use: switchTo,
+      rename: async (id, value) => { await request({ action: "rename_computer", id, value }); },
+      rememberVersion: async (id, value) => { await request({ action: "remember_version", id, value }); },
       cancel: async () => { await request({ action: "cancel_switch" }); },
       // Resolves once forgotten, or once a Cancel kept the computer; forgetting the one in use replaces the page.
       forget: async id => { await request({ action: "forget_computer", id }); },

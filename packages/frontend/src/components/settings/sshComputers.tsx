@@ -1,15 +1,17 @@
 import type { ClientReplacementImpactResult, ShellKind } from "@openaide/app-server-client";
 import { useEffect, useState } from "react";
 import type { SshComputerStatus, SshComputersCapability } from "../../services/computers";
+import { UpdateReview } from "./UpdateReview";
+import { updateOperation } from "./updateOperation";
 import { PopupDialog } from "../Popup";
-import { errorSentence, SettingsButton, SettingsConfirm, SettingsField, SettingsInlineError } from "./settingsKit";
+import { errorSentence, SettingsButton, SettingsField, SettingsInlineError } from "./settingsKit";
 
 /** The shell's report on the SSH Computer in use, read once per Settings visit. */
 export function useSshStatus(ssh: SshComputersCapability | undefined): SshComputerStatus | undefined {
   const [status, setStatus] = useState<SshComputerStatus>();
   useEffect(() => {
     let live = true;
-    void ssh?.status().then((next) => { if (live) setStatus(next); }).catch(() => undefined);
+    if (ssh) void updateOperation("ssh_status", ssh.status).then((next) => { if (live) setStatus(next); }).catch(() => undefined);
     return () => { live = false; };
   }, [ssh]);
   return status;
@@ -92,21 +94,22 @@ export function UpdateSshComputerDialog({
     let live = true;
     const unknown = ["OpenAIDE could not tell what else is using it."];
     if (!impact) setLines(unknown);
-    else void impact().then((result) => { if (live) setLines(describeImpact(result)); }).catch(() => { if (live) setLines(unknown); });
+    else void updateOperation("impact", impact).then((result) => { if (live) setLines(describeImpact(result)); }).catch(() => { if (live) setLines(unknown); });
     return () => { live = false; };
   }, [impact]);
   return (
-    <SettingsConfirm
-      confirmLabel="Update and restart"
-      detail={`${computer} runs OpenAIDE ${status.runningVersion}. Updating restarts it there and interrupts:`}
-      label={`Update OpenAIDE on ${computer}?`}
+    <UpdateReview
+      confirmLabel={`Update ${computer}`}
+      disabled={!lines}
+      installed={status.runningVersion}
+      target={status.targetVersion}
       onClose={onClose}
-      onConfirm={onUpdate}
-      pendingLabel="Updating…"
+      onConfirm={() => void onUpdate()}
       title={`Update OpenAIDE on ${computer}?`}
     >
+      <p>OpenAIDE will restart on {computer}. This device will reconnect. Active work there will stop.</p>
       {lines ? <ul className="settings-impact">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul> : <p>Checking what is running…</p>}
-    </SettingsConfirm>
+    </UpdateReview>
   );
 }
 

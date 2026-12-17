@@ -1,3 +1,4 @@
+import { withComputerPreferences } from "../../../packages/frontend/src/shells/computerPreferences";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -275,7 +276,7 @@ export function createDesktopShell(
       void invoke("record_desktop_webview_log", { event, fields }).catch(() => undefined);
     },
   };
-  const computers = createDesktopComputers(invoke, () => leaveForAnotherComputer(session));
+  const computers = withComputerPreferences(createDesktopComputers(invoke, () => leaveForAnotherComputer(session)), window);
   if (remote) {
     watchThisComputerAttention({
       notifications: (storage, openTask) => createDesktopTaskNotifications({

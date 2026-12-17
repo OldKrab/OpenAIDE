@@ -368,18 +368,28 @@ final class ConnectionController extends ContextWrapper {
             && context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    boolean setComputerPreference(JSONObject command) {
+        if (disposed || !command.has("value")) return false;
+        boolean saved = new ConnectionStore(this).setComputerPreference(command.optString("id"),
+            "rename_computer".equals(command.optString("action")), command.optString("value").trim());
+        if (saved) emit();
+        return saved;
+    }
+
     /** Every paired computer, with the one remote work goes to marked. */
     private static org.json.JSONArray computers(ConnectionStore store) throws org.json.JSONException {
         ConnectionStore.PairedServer selected = store.usesPaired() ? store.pairedServer() : null;
         org.json.JSONArray computers = new org.json.JSONArray();
         for (ConnectionStore.PairedServer server : store.pairedServers()) {
             computers.put(new JSONObject().put("id", server.id).put("name", server.name)
+                .put("alias", store.alias(server.id)).put("lastVersion", store.lastVersion(server.id))
                 .put("current", selected != null && selected.id.equals(server.id)));
         }
         // SSH Computers follow, switched to by their prefixed id (ADR-0070).
         SshComputers.Computer ssh = store.sshComputer();
         for (SshComputers.Computer computer : store.sshComputers()) {
             computers.put(new JSONObject().put("id", ComputerSwitch.SSH_PREFIX + computer.id).put("name", computer.name)
+                .put("alias", store.alias(ComputerSwitch.SSH_PREFIX + computer.id)).put("lastVersion", store.lastVersion(ComputerSwitch.SSH_PREFIX + computer.id))
                 .put("ssh", computer.destination()).put("current", ssh != null && ssh.id.equals(computer.id)));
         }
         return computers;
@@ -401,6 +411,7 @@ final class ConnectionController extends ContextWrapper {
         SshServer.Status status = SshServer.status();
         if (selected == null || status == null) return JSONObject.NULL;
         return new JSONObject().put("runningVersion", status.runningVersion)
+            .put("targetVersion", BuildConfig.SSH_APP_SERVER_VERSION)
             .put("updateAvailable", status.updateAvailable).put("suggestLinger", status.suggestLinger);
     }
 

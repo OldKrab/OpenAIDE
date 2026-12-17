@@ -18,6 +18,7 @@ base64.workspace = true
 ring = "0.17"
 semver = "1"
 openaide-app-server-protocol.workspace = true
+openaide-app-release = { path = "../app-release", default-features = false }
 openaide-remote-core.workspace = true
 # The client side, for the gateway the Web App runs (ADR-0082).
 openaide-remote-client = { workspace = true, features = ["pairing"] }

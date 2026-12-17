@@ -13,6 +13,7 @@ import {
   CLIENT_PROBE,
   CLIENT_SECRET_KEYS_CHANGED,
   CLIENT_USER_ACTIVITY,
+  DEVICES_UPDATE_INFO,
   FILE_VIEWER_RESOLVE_REFERENCES,
   SECRET_READ,
   STATE_SUBSCRIBE,
@@ -89,6 +90,8 @@ describe("ReliableBackendConnection", () => {
     });
 
     await expect(initializing).resolves.toEqual(baseline);
+    // Legacy servers never see a request for update guidance.
+    await expect(connection.request(DEVICES_UPDATE_INFO, {})).rejects.toThrow("Update OpenAIDE");
     connection.notify?.(CLIENT_USER_ACTIVITY, { notificationClientId: "notification-1" });
     expect(sent).toHaveLength(1);
     connection.notify?.(CLIENT_SECRET_KEYS_CHANGED, { keyIds: [], unknownHolder: false });

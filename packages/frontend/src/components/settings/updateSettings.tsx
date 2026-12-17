@@ -1,14 +1,15 @@
-import { Download, RotateCw } from "lucide-react";
+import { FlaskConical, RotateCw } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import type { ClientReplacementImpactResult } from "@openaide/app-server-client";
-import Markdown from "react-markdown";
+import { NotesContent, ReleaseNotes, UpdateReview } from "./UpdateReview";
+import { updateOperation } from "./updateOperation";
 import type {
   DesktopUpdateCapability,
   DesktopUpdateRestartResult,
   DesktopUpdateSnapshot,
 } from "../../services/frontendShell";
 import { SettingsButton, SettingsSwitch } from "./settingsKit";
-import type { SettingsGroup, SettingsRow, SettingsTone } from "./settingsModel";
+import type { SettingsGroup, SettingsRow } from "./settingsModel";
 
 const noSubscription = () => () => undefined;
 const noSnapshot = () => undefined;
@@ -41,15 +42,15 @@ export function useUpdateGroup(
 ): SettingsGroup | undefined {
   const snapshot = useDesktopUpdateSnapshot(capability);
   const [actionError, setActionError] = useState(false);
-  const [deferred, setDeferred] = useState(false);
+  const [deferredVersion, setDeferredVersion] = useState<string>();
   const [restartBlocker, setRestartBlocker] = useState<Exclude<DesktopUpdateRestartResult, "started">>();
   const [openTerminals, setOpenTerminals] = useState(0);
   if (!capability || !snapshot) return undefined;
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (operation: Parameters<typeof updateOperation>[0], action: () => Promise<void>) => {
     setActionError(false);
     try {
-      await action();
+      await updateOperation(operation, action);
     } catch {
       setActionError(true);
     }
@@ -57,34 +58,35 @@ export function useUpdateGroup(
   const restart = async (stopActiveWork = false) => {
     setActionError(false);
     try {
-      const result = await capability.restartAndUpdate({ stopActiveWork });
+      const result = await updateOperation("install", () => capability.restartAndUpdate({ stopActiveWork }));
       setRestartBlocker(result === "started" ? undefined : result);
       if (result === "activeWork" && replacementImpact) {
         // Best effort: without the count the note still says that work will stop.
-        setOpenTerminals((await replacementImpact().catch(() => undefined))?.openTerminals ?? 0);
+        setOpenTerminals((await updateOperation("impact", replacementImpact).catch(() => undefined))?.openTerminals ?? 0);
       }
     } catch {
       setActionError(true);
     }
   };
-  const status = updateStatus(snapshot, capability.installation);
+  const progress = snapshot.kind === "downloading" ? snapshot.progress : undefined;
   const offer = snapshot.offer;
   const ready = snapshot.kind === "readyToUpdate";
+  const deferred = Boolean(offer && deferredVersion === offer.version);
 
   const row: SettingsRow = {
     id: "update",
-    label: snapshot.installedVersion ? `OpenAIDE ${snapshot.installedVersion}` : "OpenAIDE",
+    label: "OpenAIDE",
     keywords: "update version release restart download",
     leading: <span aria-hidden="true" className="settings-product-mark" />,
-    status: { tone: status.tone, text: status.label },
-    description: status.detail,
+    description: updateDescription(snapshot, capability.installation),
     control: (
       <UpdateAction
+        key={snapshot.kind === "available" ? snapshot.revision : snapshot.kind}
         capability={capability}
         clearRestartBlocker={() => setRestartBlocker(undefined)}
         deferred={deferred}
-        onDefer={() => setDeferred(true)}
-        onResume={() => setDeferred(false)}
+        onDefer={() => setDeferredVersion(offer?.version)}
+        onResume={() => setDeferredVersion(undefined)}
         restart={restart}
         restartBlocker={restartBlocker}
         run={run}
@@ -94,12 +96,12 @@ export function useUpdateGroup(
     error: actionError ? "OpenAIDE could not complete that update action. Try again." : undefined,
     below: (
       <>
-        {snapshot.kind === "downloading" && snapshot.progress ? (
+        {progress ? (
           <progress
             aria-label={`Downloading OpenAIDE ${offer?.version ?? "update"}`}
             className="settings-progress"
-            max={snapshot.progress.totalBytes}
-            value={snapshot.progress.downloadedBytes}
+            max={progress.totalBytes}
+            value={progress.downloadedBytes}
           />
         ) : null}
         {ready && restartBlocker ? (
@@ -112,28 +114,15 @@ export function useUpdateGroup(
         {snapshot.updatedVersion ? (
           <p className="settings-row-note">
             Updated to version {snapshot.updatedVersion}.{" "}
-            <button onClick={() => void run(() => capability.openReleaseNotes(snapshot.updatedVersion!))} type="button">
+            <button onClick={() => void run("notes", () => capability.openReleaseNotes(snapshot.updatedVersion!))} type="button">
               View what&apos;s new
             </button>
           </p>
         ) : null}
-        {offer && !deferred ? (
-          <details className="settings-release-notes">
+        {ready && offer && !deferred ? (
+          <details className="settings-ready-notes">
             <summary>Release notes</summary>
-            <div>
-              <Markdown
-                allowedElements={["p", "h1", "h2", "h3", "ul", "ol", "li", "pre", "code", "strong", "em", "a"]}
-                components={{
-                  a: ({ children, href }) => (
-                    <a href={href} rel="noreferrer" target="_blank">{children}</a>
-                  ),
-                }}
-                skipHtml
-                unwrapDisallowed
-              >
-                {offer.notes || "No release notes were provided."}
-              </Markdown>
-            </div>
+            <NotesContent notes={offer.notes} />
           </details>
         ) : null}
       </>
@@ -145,22 +134,23 @@ export function useUpdateGroup(
     const busy = snapshot.kind === "checking" || snapshot.kind === "downloading" || snapshot.kind === "applying";
     rows.push({
       id: "beta-releases",
-      label: "Get beta releases",
+      label: "Beta releases",
+      leading: <FlaskConical size={20} aria-hidden="true" />,
       keywords: "beta prerelease preview channel early",
       description: snapshot.betaReleases
-        ? "Beta versions come first and may be less stable."
-        : "Only stable versions are offered.",
+        ? "Early updates may be less stable."
+        : "Stable releases only",
       control: (
         <SettingsSwitch
           checked={snapshot.betaReleases}
           disabled={busy}
-          label="Get beta releases"
-          onChange={(enabled) => void run(() => capability.setBetaReleases(enabled))}
+          label="Beta releases"
+          onChange={(enabled) => void run("beta", () => capability.setBetaReleases(enabled))}
         />
       ),
     });
   }
-  return { id: "updates", title: "Updates", rows };
+  return { id: "updates", title: "App updates", rows };
 }
 
 function UpdateAction({
@@ -181,20 +171,38 @@ function UpdateAction({
   onResume(): void;
   restart(stopActiveWork?: boolean): Promise<void>;
   restartBlocker: Exclude<DesktopUpdateRestartResult, "started"> | undefined;
-  run(action: () => Promise<void>): Promise<void>;
+  run(operation: Parameters<typeof updateOperation>[0], action: () => Promise<void>): Promise<void>;
   snapshot: DesktopUpdateSnapshot;
 }) {
+  const [review, setReview] = useState(false);
   if (snapshot.kind === "unavailable") return null;
   if (snapshot.kind === "checking") return <SettingsButton disabled>Checking…</SettingsButton>;
   if (snapshot.kind === "downloading") {
-    return <SettingsButton onClick={() => void run(capability.cancelDownload)}>Cancel</SettingsButton>;
+    return <SettingsButton onClick={() => void run("cancel", capability.cancelDownload)}>Cancel</SettingsButton>;
   }
   if (snapshot.kind === "applying") return <SettingsButton disabled variant="primary">Applying…</SettingsButton>;
-  if (snapshot.kind === "available") {
+  if (snapshot.kind === "available" && snapshot.offer) {
+    const offer = snapshot.offer;
     return (
-      <SettingsButton icon={<Download aria-hidden="true" size={14} />} onClick={() => void run(capability.download)} variant="primary">
-        Download update
-      </SettingsButton>
+      <>
+        <SettingsButton onClick={() => setReview(true)} variant="primary">Update</SettingsButton>
+        {review && (
+          <UpdateReview
+            title="Update OpenAIDE?"
+            installed={snapshot.installedVersion}
+            target={offer.version}
+            size={formatBytes(offer.sizeBytes)}
+            confirmLabel="Download update"
+            onClose={() => setReview(false)}
+            onConfirm={() => void run("download", capability.download)}
+          >
+            <p>{capability.installation === "systemInstaller"
+              ? "After the download, choose Install update on this phone. Confirm in Android if prompted."
+              : "After the download, choose when to restart OpenAIDE on this computer."} Work on other computers continues.</p>
+            <ReleaseNotes notes={offer.notes} />
+          </UpdateReview>
+        )}
+      </>
     );
   }
   if (snapshot.kind === "readyToUpdate") {
@@ -220,60 +228,35 @@ function UpdateAction({
     );
   }
   return (
-    <SettingsButton onClick={() => void run(capability.check)}>
+    <SettingsButton onClick={() => void run("check", capability.check)}>
       {snapshot.kind === "failed" ? "Retry" : "Check now"}
     </SettingsButton>
   );
 }
 
-export function updateStatus(
-  snapshot: DesktopUpdateSnapshot,
-  installation: DesktopUpdateCapability["installation"] = "restart",
-): { tone: SettingsTone; label: string; detail?: string } {
-  const systemInstaller = installation === "systemInstaller";
-  if (snapshot.kind === "unavailable") {
+/** Show the version pair in place, moving the longer explanation into the review. */
+function updateDescription(snapshot: DesktopUpdateSnapshot, installation: DesktopUpdateCapability["installation"]) {
+  const { installedVersion: installed, kind, progress, offer } = snapshot;
+  const versions = offer ? `${installed} → ${offer.version}` : installed;
+  const installer = installation === "systemInstaller";
+  if (kind === "available") return versions;
+  if (kind === "downloading") {
+    const percent = progress && progress.totalBytes > 0 ? Math.floor(progress.downloadedBytes * 100 / progress.totalBytes) : undefined;
+    return percent === undefined ? "Downloading…" : `Downloading · ${percent}%`;
+  }
+  if (kind === "readyToUpdate") return versions + (installer ? " · OpenAIDE closes while it installs." : " · Ready to restart");
+  if (kind === "applying") return installer ? "Confirm in the installer, then reopen OpenAIDE." : "OpenAIDE will reopen automatically.";
+  if (kind === "failed") return [installed, updateErrorCopy(snapshot.error)].filter(Boolean).join(" · ");
+  if (kind === "unavailable") {
     const reason = snapshot.unavailableReason === "developmentBuild"
       ? "Updates are disabled in development builds."
       : snapshot.unavailableReason === "unsupportedInstallation"
         ? "This installation must be updated with a new installer."
         : "Updates are not configured for this build.";
-    return { tone: "off", label: "No updates", detail: reason };
+    return [installed, reason].filter(Boolean).join(" · ");
   }
-  if (snapshot.kind === "checking") return { tone: "busy", label: "Checking for updates" };
-  if (snapshot.kind === "available" && snapshot.offer) {
-    return {
-      tone: "warn",
-      label: `Version ${snapshot.offer.version} is available`,
-      detail: `${formatBytes(snapshot.offer.sizeBytes)} download`,
-    };
-  }
-  if (snapshot.kind === "downloading" && snapshot.progress) {
-    return {
-      tone: "busy",
-      label: `Downloading version ${snapshot.offer?.version ?? "update"}`,
-      detail: `${formatBytes(snapshot.progress.downloadedBytes)} of ${formatBytes(snapshot.progress.totalBytes)}`,
-    };
-  }
-  if (snapshot.kind === "readyToUpdate") {
-    return {
-      tone: "warn",
-      label: `Version ${snapshot.offer?.version ?? "update"} is ready`,
-      detail: systemInstaller ? "Install it when you are ready. OpenAIDE closes while it installs." : "Restart OpenAIDE to apply it.",
-    };
-  }
-  if (snapshot.kind === "applying") {
-    return {
-      tone: "busy",
-      label: "Applying update",
-      detail: systemInstaller ? "Confirm in the installer if asked, then open OpenAIDE again." : "OpenAIDE will reopen automatically.",
-    };
-  }
-  if (snapshot.kind === "failed") return { tone: "warn", label: "Update needs attention", detail: updateErrorCopy(snapshot.error) };
-  return {
-    tone: "ok",
-    label: "Up to date",
-    detail: snapshot.lastCheckedAtMs ? `Last checked ${new Date(snapshot.lastCheckedAtMs).toLocaleString()}` : undefined,
-  };
+  if (kind === "checking" || !snapshot.lastCheckedAtMs) return installed;
+  return `${installed} · Up to date`;
 }
 
 function updateErrorCopy(error: DesktopUpdateSnapshot["error"]): string {

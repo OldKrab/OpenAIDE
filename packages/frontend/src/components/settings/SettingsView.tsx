@@ -301,7 +301,7 @@ export function SettingsView({
           >
             <section.icon aria-hidden="true" size={16} strokeWidth={1.6} />
             <span>{section.label}</span>
-            {section.attention ? <small className="settings-nav-attention">{section.attention}</small>
+            {section.attention ? <small className="settings-nav-attention" title={section.attention}>{section.attention}</small>
               : section.value ? <small>{section.value}</small> : null}
             <ChevronRight aria-hidden="true" className="settings-nav-chevron" size={16} />
           </button>

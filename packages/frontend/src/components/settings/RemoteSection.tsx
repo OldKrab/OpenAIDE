@@ -1,11 +1,15 @@
 import type { DeviceCollectionSnapshot, RemoteDeviceSummary } from "@openaide/app-server-client";
-import { Laptop, Monitor, Plus, Power, Server, Smartphone, Trash2, Unlink, Wifi } from "lucide-react";
+import { CodeXml, Info, Pencil, Laptop, Monitor, Plus, Power, Server, Smartphone, Trash2, Unlink, Wifi } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RemoteDeviceIntents } from "../../intents/remoteDeviceIntents";
 import { computerName, currentComputer, useComputers, type ComputersCapability, type ComputersSnapshot, type ShellComputer, type SshComputerStatus } from "../../services/computers";
 import { computerSwitch, useComputerSwitch } from "../../services/computerSwitch";
 import type { PhoneSshComputer } from "../../services/connectionSettings";
 import { currentFrontendShell } from "../../services/frontendShell";
+import { useDesktopUpdateSnapshot } from "./updateSettings";
+import { APP_VERSION } from "../../services/appVersion";
+import { ComputerDetails, hostGuidance, RenameComputer, useHostInfo } from "./computerDetails";
+import { updateOperation } from "./updateOperation";
 import { AddDeviceDialog, UseAnotherComputerDialog } from "./devicePairingDialogs";
 import type { PhoneConnection } from "./phoneConnection";
 import { useRelaySettings } from "./relaySettings";
@@ -23,6 +27,7 @@ export type RemoteSectionProps = {
 };
 
 type Dialog =
+  | { kind: "details" | "rename"; computer: ShellComputer }
   | { kind: "use-another-computer" }
   | { kind: "forget"; computer: ShellComputer }
   | { kind: "add-ssh" }
@@ -40,7 +45,9 @@ type Dialog =
  * "Give another device access", and the relay those devices go through (ADR-0085).
  */
 export function useRemoteSection({ active = false, deviceIntents, devices, phone }: RemoteSectionProps): SettingsSection | undefined {
-  const capability = currentFrontendShell()?.computers;
+  const shell = currentFrontendShell();
+  const capability = shell?.computers;
+  const local = useDesktopUpdateSnapshot(shell?.desktopUpdates);
   const computers = useSettingsComputers(capability);
   const ssh = capability?.ssh;
   const sshStatus = useSshStatus(ssh);
@@ -49,11 +56,27 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
   const close = () => setDialog(undefined);
   const inUse = currentComputer(computers.snapshot);
   const phoneSsh = phone?.state?.sshComputers?.find((computer) => computer.current);
+  const [updating, setUpdating] = useState(false);
+  const updateSsh = async (action: () => Promise<void>) => {
+    setUpdating(true);
+    setSshNotice(undefined);
+    try {
+      await updateOperation("ssh_update", action);
+    } catch {
+      setSshNotice("Could not update OpenAIDE over SSH. Check the connection and try again.");
+    } finally {
+      setUpdating(false);
+    }
+  };
+  const status = phone ? phone.state?.ssh ?? undefined : sshStatus;
+  const host = useHostInfo(active, inUse, deviceIntents?.updateInfo, capability, status);
+  const selected = dialog && (dialog.kind === "details" || dialog.kind === "rename")
+    ? computers.snapshot?.computers.find(item => item.id === dialog.computer.id) : undefined;
   const remoteName = inUse ? computerName(inUse) : phoneSsh?.name;
   const device = computers.snapshot?.device === "phone" || phone ? "phone" : "computer";
   const here = `this ${device}`;
   // The App Server names itself; a browser tab on another machine is not "this computer".
-  const owner = devices?.serverName || remoteName || here;
+  const owner = inUse?.alias || devices?.serverName || remoteName || here;
   const relay = useRelaySettings({ active, intents: deviceIntents, devices, owner });
   if (!capability && !deviceIntents) return undefined;
 
@@ -65,7 +88,11 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
         else void computers.openPairing();
       },
       open: setDialog,
-      sshStatus,
+      sshStatus: status,
+      host,
+      localVersion: local?.installedVersion || APP_VERSION,
+      canRename: Boolean(capability.rename),
+      updating,
       sshNotice,
     }));
   }
@@ -79,10 +106,19 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
     label: "Remote",
     icon: Wifi,
     value: remoteName,
+    attention: (inUse?.ssh || phoneSsh ? status?.updateAvailable : hostGuidance(host.info).target)
+      ? "Update available" : undefined,
     groups,
     overlay: dialog || relay.overlay ? (
       <>
         {relay.overlay}
+        {dialog?.kind === "rename" && selected && capability?.rename ? (
+          <RenameComputer computer={selected} save={capability.rename} close={close} />
+        ) : null}
+        {dialog?.kind === "details" && selected ? (
+          <ComputerDetails computer={selected} close={close} info={selected.current ? host.info : undefined}
+            ssh={selected.current && selected.ssh ? status : undefined} />
+        ) : null}
         {dialog?.kind === "use-another-computer" && capability?.pair ? (
           <UseAnotherComputerDialog
             device={device}
@@ -111,7 +147,7 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
             computer={remoteName ?? "The SSH computer"}
             impact={deviceIntents?.replacementImpact}
             onClose={close}
-            onUpdate={() => ssh.update()}
+            onUpdate={() => updateSsh(ssh.update)}
             status={sshStatus}
           />
         ) : null}
@@ -157,10 +193,10 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
         ) : null}
         {dialog?.kind === "update-phone-ssh" && phone?.state?.ssh ? (
           <UpdateSshComputerDialog
-            computer={phoneSsh?.name || "The SSH computer"}
+            computer={remoteName || "The SSH computer"}
             impact={deviceIntents?.replacementImpact}
             onClose={close}
-            onUpdate={() => phone.execute({ action: "update_ssh" })}
+            onUpdate={() => updateSsh(() => phone.execute({ action: "update_ssh" }))}
             status={phone.state.ssh}
           />
         ) : null}
@@ -246,6 +282,10 @@ function useSettingsComputers(capability: ComputersCapability | undefined): Sett
 }
 
 type ComputersView = {
+  localVersion?: string;
+  host: ReturnType<typeof useHostInfo>;
+  updating: boolean;
+  canRename: boolean;
   onUseAnotherComputer(): void;
   open(dialog: Dialog): void;
   /** The shell's report on the SSH Computer in use. */
@@ -265,7 +305,7 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
   const phoneSsh = allPhoneSsh.filter((ssh) => !list.some((computer) => computer.id === `ssh:${ssh.id}`));
   const remote = list.some((computer) => computer.current) || phoneSsh.some((computer) => computer.current);
   const pending = computers.switching;
-  const busy = pending !== undefined || Boolean(phone?.busy);
+  const busy = view.updating || pending !== undefined || Boolean(phone?.busy);
   const onPhone = snapshot?.device === "phone";
   const here = onPhone ? "This phone" : "This computer";
   const rows: SettingsRow[] = [];
@@ -276,9 +316,18 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
     state: pending === id ? "pending" : pending === undefined && current ? "chosen" : "available",
     onChoose,
   });
-  const described = (kind: string | undefined, state: SettingsRowChoice["state"]) => (
-    state === "pending" ? "Connecting…" : [kind, state === "chosen" ? "In use" : undefined].filter(Boolean).join(" · ") || undefined
-  );
+  const described = (kind: string | undefined, state: SettingsRowChoice["state"]) =>
+    state === "pending" ? "Connecting…" : kind;
+  const updateButton = (current: boolean) => current && view.sshStatus?.updateAvailable ? (
+    <SettingsButton disabled={busy} onClick={() => view.open({ kind: phone ? "update-phone-ssh" : "update-ssh" })} variant="primary">
+      {view.updating ? "Updating…" : "Update"}
+    </SettingsButton>
+  ) : undefined;
+  const sshDescription = (current: boolean, destination: string) => {
+    const status = current ? view.sshStatus : undefined;
+    if (!status?.updateAvailable) return `SSH · ${destination}` + (status ? ` · ${status.runningVersion}` : "");
+    return `SSH · OpenAIDE ${status.runningVersion}` + (status.targetVersion ? ` → ${status.targetVersion}` : "");
+  };
   const cancelButton = (id: string) => pending === id && computers.cancellable
     ? <SettingsButton onClick={() => computers.cancel()} variant="quiet">Cancel</SettingsButton>
     : undefined;
@@ -302,7 +351,7 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
     rows.push({
       id: onPhone ? "this-phone" : "this-computer",
       label: here,
-      description: setUpFirst ? "Not set up · Runs in Termux" : described(onPhone ? "Runs in Termux" : undefined, thisChoice.state),
+      description: setUpFirst ? "Not set up · Runs in Termux" : described([onPhone ? "Runs in Termux" : undefined, view.localVersion].filter(Boolean).join(" · "), thisChoice.state),
       keywords: onPhone ? "phone local termux connect switch" : "computer remote connect switch pc local",
       leading: onPhone ? <Smartphone aria-hidden="true" size={18} strokeWidth={1.6} /> : <Monitor aria-hidden="true" size={18} strokeWidth={1.6} />,
       error: computers.failed?.id === "" ? computers.failed.message : undefined,
@@ -316,24 +365,42 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
   for (const computer of list) {
     const name = computerName(computer);
     const picked = choice(computer.id, name, computer.current, () => computers.use(computer.id));
-    const onPhoneSsh = phoneSshFor(computer);
+    const source = phoneSshFor(computer);
+    const onPhoneSsh = source && { ...source, name };
+    const named = { ...computer, name };
+    const info = computer.current ? view.host.info : undefined;
+    const guide = hostGuidance(info);
+    const details = () => view.open({ kind: "details", computer });
+    const actions: SettingsRowAction[] = [];
+    if (view.canRename) actions.push({ label: "Rename", icon: <Pencil />, onSelect: () => view.open({ kind: "rename", computer }) });
+    actions.push({ label: "Computer details", icon: <Info />, onSelect: details });
+    const Icon = computer.ssh ? Server : info?.installation === "vscodeExtension" ? CodeXml : info?.installation === "windows" ? Monitor : Laptop;
+    const version = info?.installedVersion ? ` · OpenAIDE ${info.installedVersion}`
+      : !computer.current && computer.lastVersion ? ` · Last seen ${computer.lastVersion}` : "";
+    const paired = guide.label + version + (guide.target ? ` → ${guide.target}` : "");
     rows.push({
       id: `computer-${computer.id}`,
       label: name,
-      description: described(computer.ssh ? `SSH · ${computer.ssh}` : "Paired computer", picked.state),
-      keywords: computer.ssh ? "computer remote connect switch ssh server linux" : "computer remote connect switch pc",
-      leading: computer.ssh
-        ? <Server aria-hidden="true" size={18} strokeWidth={1.6} />
-        : <Laptop aria-hidden="true" size={18} strokeWidth={1.6} />,
+      description: described(computer.ssh ? sshDescription(computer.current, computer.ssh) + (!computer.current ? version : "") : paired, picked.state),
+      keywords: "computer remote connect switch rename update version details " + (computer.ssh ? "ssh server linux " + computer.ssh : "pc"),
+      leading: <Icon aria-hidden="true" size={21} strokeWidth={1.6} />,
+      below: !computer.ssh && picked.state === "chosen" && !guide.current ? (
+        <p className="host-guidance">
+          {view.host.checking ? "Checking for updates…" : <>
+            {guide.target ? guide.hint : guide.check} <button type="button" onClick={details}>How to update</button>
+          </>}
+        </p>
+      ) : undefined,
       error: computers.failed?.id === computer.id ? computers.failed.message : undefined,
       disabled: busy,
       choice: picked,
-      control: cancelButton(computer.id),
+      control: cancelButton(computer.id) ?? (computer.ssh ? updateButton(computer.current) : undefined),
       menu: {
         label: `${name} actions`,
         disabled: busy,
         groups: [
-          computer.ssh ? [stopAction(name, () => view.open(onPhoneSsh ? { kind: "stop-phone-ssh", computer: onPhoneSsh } : { kind: "stop-ssh", computer }))] : [],
+          actions,
+          computer.ssh ? [stopAction(name, () => view.open(onPhoneSsh ? { kind: "stop-phone-ssh", computer: onPhoneSsh } : { kind: "stop-ssh", computer: named }))] : [],
           [forgetAction(name, () => view.open(onPhoneSsh ? { kind: "forget-phone-ssh", computer: onPhoneSsh } : { kind: "forget", computer }))],
         ],
       },
@@ -345,7 +412,8 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
     rows.push({
       id: `ssh-${computer.id}`,
       label: computer.name,
-      description: described(`SSH · ${computer.destination}`, picked.state),
+      description: described(sshDescription(computer.current, computer.destination), picked.state),
+      control: updateButton(computer.current),
       keywords: "computer remote connect switch ssh server linux",
       leading: <Server aria-hidden="true" size={18} strokeWidth={1.6} />,
       disabled: busy,
@@ -392,12 +460,6 @@ function computersGroup(computers: SettingsComputers, phone: PhoneConnection | u
         {state?.remote && state.notice ? <SettingsNotice>{state.notice}</SettingsNotice> : null}
         {state?.sshNotice ? <SettingsNotice>{state.sshNotice}</SettingsNotice> : null}
         {view.sshNotice ? <SettingsNotice>{view.sshNotice}</SettingsNotice> : null}
-        {sshStatus?.updateAvailable && current ? (
-          <SettingsNotice>
-            {current.name} runs OpenAIDE {sshStatus.runningVersion}, older than this app.{" "}
-            <SettingsButton disabled={busy} onClick={() => view.open({ kind: phone ? "update-phone-ssh" : "update-ssh" })} variant="quiet">Update…</SettingsButton>
-          </SettingsNotice>
-        ) : null}
         {sshStatus?.suggestLinger && current ? (
           <SettingsNotice>
             OpenAIDE on {current.name} stops when you log out there. Run <code>loginctl enable-linger</code> on {current.name} to keep it running.

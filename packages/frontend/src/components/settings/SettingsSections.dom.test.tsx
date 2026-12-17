@@ -378,6 +378,60 @@ it("offers to set up a phone that cannot run its own workspace instead of switch
   expect(computers.use).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["macos", "Apple Silicon DMG"],
+  ["vscodeExtension", "Open Extensions in VS Code"],
+  ["windows", "Settings → General"],
+])("shows %s instructions and the exact release without a remote install action", async (installation, step) => {
+  const computers = { ...desktopComputers([{ ...studio, current: true }]), rememberVersion: vi.fn(async () => undefined) };
+  useShell({ computers });
+  const updateInfo = vi.fn().mockResolvedValue({ installation, checked: true, installedVersion: "1.0.0", availableVersion: "1.1.0" });
+  const intents = { ...deviceIntents(), updateInfo };
+  await mountSettings({ deviceIntents: intents });
+  expect(updateInfo).not.toHaveBeenCalled();
+  await mountSettings({ deviceIntents: intents, state: { activeTab: "remote", loading: false } });
+  await settle();
+  expect(row("Studio").textContent).toContain("1.0.0 → 1.1.0");
+  expect(computers.rememberVersion).toHaveBeenCalledWith(studio.id, "1.0.0");
+  expect(buttons("Update")).toHaveLength(0);
+  await click("How to update");
+  expect(dialog("Studio")?.textContent).toContain(step);
+  expect(dialog("Studio")?.querySelector("a")?.href).toBe("https://github.com/OldKrab/OpenAIDE/releases/tag/v1.1.0");
+});
+
+it("gives older paired computers general instructions without claiming they are current", async () => {
+  useShell({ computers: desktopComputers([{ ...studio, current: true }]) });
+  const updateInfo = vi.fn().mockRejectedValue(new Error("unsupported method"));
+  await mountSettings({ deviceIntents: { ...deviceIntents(), updateInfo }, state: { activeTab: "remote", loading: false } });
+  await settle();
+  expect(row("Studio").textContent).toContain("app or extension on that computer");
+  await click("How to update");
+  expect(dialog("Studio")?.textContent).not.toContain("Up to date");
+  expect(dialog("Studio")?.querySelector("a")?.href).toBe("https://github.com/OldKrab/OpenAIDE/releases");
+});
+
+it("renames locally by id, prevents blank names and restores the original", async () => {
+  const saved = { ...studio, alias: "Office" };
+  const rename = vi.fn().mockRejectedValueOnce(new Error("storage")).mockResolvedValue(undefined);
+  const computers = { ...desktopComputers([saved]), rename };
+  useShell({ computers });
+  await mountSettings({ state: { activeTab: "remote", loading: false } });
+  await click("Office actions");
+  await click("Rename");
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+  await type("Display name", "   ");
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+  await type("Display name", "  Laptop  ");
+  await click("Save");
+  expect(rename).toHaveBeenCalledWith(studio.id, "Laptop");
+  expect(dialog("Rename computer")?.textContent).toContain("Could not save");
+  await click("Use original name “Studio”");
+  await click("Save");
+  expect(rename).toHaveBeenLastCalledWith(studio.id, "");
+  expect(dialog("Rename computer")).toBeNull();
+  expect(computers.use).not.toHaveBeenCalled();
+});
+
 it("forgets a paired computer only after saying what happens", async () => {
   const computers = desktopComputers([{ ...studio, current: true }]);
   useShell({ computers });
@@ -423,7 +477,7 @@ it("ends the computers with Use another computer, which spends a pasted code and
 
 const devbox = { id: "b".repeat(64), name: "devbox", current: true, ssh: "me@devbox" };
 
-function sshComputers(status = { computerId: devbox.id, runningVersion: "0.9.0", updateAvailable: false, suggestLinger: false }) {
+function sshComputers(status = { computerId: devbox.id, runningVersion: "0.9.0", targetVersion: "1.0.0", updateAvailable: false, suggestLinger: false }) {
   return {
     hosts: vi.fn().mockResolvedValue(["devbox", "build-1"]),
     add: vi.fn().mockResolvedValue("switched"),
@@ -474,7 +528,7 @@ it("names an SSH computer by its destination and stops OpenAIDE there only after
 });
 
 it("offers to update an older App Server on the SSH computer and lists what the update interrupts", async () => {
-  const ssh = sshComputers({ computerId: devbox.id, runningVersion: "0.9.0", updateAvailable: true, suggestLinger: true });
+  const ssh = sshComputers({ computerId: devbox.id, runningVersion: "0.9.0", targetVersion: "1.0.0", updateAvailable: true, suggestLinger: true });
   useShell({ computers: { ...desktopComputers([devbox]), ssh } });
   const intents = {
     ...deviceIntents(),
@@ -488,9 +542,9 @@ it("offers to update an older App Server on the SSH computer and lists what the 
   await mountSettings({ deviceIntents: intents, state: { activeTab: "remote", loading: false } });
   await settle();
 
-  expect(pageText()).toContain("devbox runs OpenAIDE 0.9.0, older than this app.");
+  expect(row("devbox").textContent).toContain("OpenAIDE 0.9.0 → 1.0.0");
   expect(pageText()).toContain("loginctl enable-linger");
-  await click("Update…");
+  await click("Update");
   await settle();
   const update = dialog("Update OpenAIDE on devbox?")!;
   expect([...update.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
@@ -500,7 +554,7 @@ it("offers to update an older App Server on the SSH computer and lists what the 
     "3 terminals will close",
   ]);
   expect(ssh.update).not.toHaveBeenCalled();
-  await click("Update and restart");
+  await click("Update devbox");
   await settle();
 
   expect(ssh.update).toHaveBeenCalled();
@@ -564,11 +618,11 @@ it("stops and updates the phone's SSH computer only after their warnings", async
   await settle();
   expect(execute).toHaveBeenCalledWith({ action: "stop_ssh", id: phoneDevbox.id });
 
-  expect(pageText()).toContain("devbox runs OpenAIDE 0.9.0, older than this app.");
-  await click("Update…");
+  expect(row("devbox").textContent).toContain("OpenAIDE 0.9.0");
+  await click("Update");
   await settle();
   expect(dialog("Update OpenAIDE on devbox?")?.textContent).toContain("Agents working in 1 Task");
-  await click("Update and restart");
+  await click("Update devbox");
   await settle();
   expect(execute).toHaveBeenCalledWith({ action: "update_ssh" });
 });
@@ -635,8 +689,12 @@ it("downloads an available update and shows its release notes", async () => {
   useShell({ desktopUpdates: capability });
   await mountSettings();
 
-  expect(row("OpenAIDE 1.0.0").textContent).toContain("Version 1.1.0 is available");
-  expect(row("OpenAIDE 1.0.0").textContent).toContain("Faster startup");
+  expect(row("OpenAIDE").textContent).toContain("1.0.0 → 1.1.0");
+  await click("Update");
+  expect(capability.download).not.toHaveBeenCalled();
+  expect(dialog("Update OpenAIDE?")?.textContent).toContain("42 MB");
+  await click("Release notes");
+  expect(dialog("Update OpenAIDE?")?.textContent).toContain("Faster startup");
   await click("Download update");
 
   expect(capability.download).toHaveBeenCalledOnce();
@@ -676,7 +734,7 @@ it("hands a ready update to the system installer instead of restarting", async (
   useShell({ desktopUpdates: capability });
   await mountSettings();
 
-  expect(row("OpenAIDE 1.0.0").textContent).toContain("OpenAIDE closes while it installs.");
+  expect(row("OpenAIDE").textContent).toContain("OpenAIDE closes while it installs.");
   expect(buttons("Restart and update")).toHaveLength(0);
   await click("Install update");
 
@@ -687,7 +745,7 @@ it("explains why a development build cannot update", async () => {
   useShell({ desktopUpdates: updates({ revision: 1, installedVersion: "1.0.0", kind: "unavailable", unavailableReason: "developmentBuild" }) });
   await mountSettings();
 
-  expect(row("OpenAIDE 1.0.0").textContent).toContain("development builds");
+  expect(row("OpenAIDE").textContent).toContain("development builds");
 });
 
 it("turns beta releases on from the Updates group", async () => {
@@ -695,9 +753,9 @@ it("turns beta releases on from the Updates group", async () => {
   useShell({ desktopUpdates: capability });
   await mountSettings();
 
-  const beta = row("Get beta releases");
-  expect(beta.textContent).toContain("Only stable versions are offered.");
-  await click("Get beta releases");
+  const beta = row("Beta releases");
+  expect(beta.textContent).toContain("Stable releases only");
+  await click("Beta releases");
 
   expect(capability.setBetaReleases).toHaveBeenCalledWith(true);
 });
@@ -705,10 +763,10 @@ it("turns beta releases on from the Updates group", async () => {
 it("holds the beta choice while a download runs and hides it when updates are off", async () => {
   useShell({ desktopUpdates: updates({ revision: 1, installedVersion: "1.0.0", kind: "downloading", betaReleases: true, offer: { version: "1.1.0-beta.1", notes: "", sizeBytes: 10 }, progress: { downloadedBytes: 1, totalBytes: 10 } }) });
   await mountSettings();
-  expect(row("Get beta releases").querySelector<HTMLButtonElement>("[role=switch]")?.disabled).toBe(true);
+  expect(row("Beta releases").querySelector<HTMLButtonElement>("[role=switch]")?.disabled).toBe(true);
   unmount();
 
   useShell({ desktopUpdates: updates({ revision: 1, installedVersion: "1.0.0", kind: "unavailable", unavailableReason: "developmentBuild", betaReleases: false }) });
   await mountSettings();
-  expect(pageText()).not.toContain("Get beta releases");
+  expect(pageText()).not.toContain("Beta releases");
 });

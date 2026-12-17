@@ -1,3 +1,4 @@
+import { withComputerPreferences } from "../../../packages/frontend/src/shells/computerPreferences";
 import {
   settingsTabFromValue,
   type HostToWebviewMessage,
@@ -125,13 +126,13 @@ export function createWebAppShell(): FrontendShell {
     webTaskNotificationEnvironment((taskId) => navigate(`/task/${encodeURIComponent(taskId)}`)),
   );
   // The Android App keeps its computers natively; in a browser the Web App's server keeps them (ADR-0082).
-  const computers = connectionSettings?.computers ?? createWebComputers({
+  const computers = connectionSettings?.computers ?? withComputerPreferences(createWebComputers({
     pinned,
     fetch: (input, init) => window.fetch(input, init),
     // Replaces this history entry, as the reload it stands for did.
     open: (computer) => window.location.replace(addressOn(window.location.pathname + window.location.search, computer)),
     log: (level, event, fields) => logger[level](event, fields),
-  });
+  }), window);
   return {
     appearance,
     connectionSettings,

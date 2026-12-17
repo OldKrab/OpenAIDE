@@ -292,3 +292,38 @@ fn a_relay_that_is_slow_to_answer_does_not_hold_up_other_clients() {
     assert_eq!(people["result"]["people"].as_array().unwrap().len(), 3);
     assert_eq!(people["result"]["people"][1]["thisComputer"], json!(true));
 }
+
+#[test]
+fn paired_client_sees_the_local_extension_and_never_supplies_the_host_kind() {
+    use openaide_app_server_protocol::{
+        devices::DevicesUpdateInfoParams, methods::DEVICES_UPDATE_INFO,
+    };
+    let (mut gateway, _root) = gateway_with_devices();
+    let mut local = init_params("client-1");
+    local.shell.kind = ShellKind::VscodeExtension;
+    gateway.handle_inbound(
+        ConnectionId::new("local"),
+        request("1", CLIENT_INITIALIZE, local),
+        AppServerTime(1),
+    );
+    let remote = ConnectionId::new("local-http:remote-device:phone");
+    let mut phone = init_params("client-2");
+    phone.shell.kind = ShellKind::Desktop;
+    gateway.handle_inbound(
+        remote.clone(),
+        request("2", CLIENT_INITIALIZE, phone),
+        AppServerTime(2),
+    );
+    let result = response_value(gateway.handle_inbound(
+        remote,
+        request("3", DEVICES_UPDATE_INFO, DevicesUpdateInfoParams {}),
+        AppServerTime(3),
+    ));
+    assert_eq!(result["result"]["installation"], "vscodeExtension");
+    assert_eq!(
+        result["result"]["installedVersion"],
+        gateway.probe_facts().app_version
+    );
+    assert_eq!(result["result"]["checked"], false);
+    assert!(result["result"].get("availableVersion").is_none());
+}

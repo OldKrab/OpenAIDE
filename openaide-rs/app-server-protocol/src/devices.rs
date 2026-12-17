@@ -205,3 +205,30 @@ pub struct DevicesRelayRevokePersonParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicesRelayRevokePersonResult {}
+
+/// Reads update guidance for the connected computer. No installation permission is granted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+pub struct DevicesUpdateInfoParams {}
+
+/// The installation that owns the connected App Server, when identifiable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HostInstallation {
+    Windows,
+    Macos,
+    VscodeExtension,
+    Other,
+}
+
+/// Only version identifiers cross the connection. Download addresses stay with each installer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesUpdateInfoResult {
+    pub installation: HostInstallation,
+    pub installed_version: String,
+    /// False when no reliable release comparison is available.
+    pub checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub available_version: Option<String>,
+}

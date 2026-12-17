@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as frontendShell from "../../services/frontendShell";
 import { builtInAgent, button, buttons, click, dialog, field, mountSettings, pageText, settle, type, unmount } from "./settingsTestSupport";
@@ -83,7 +84,12 @@ it("offers a theme choice only when the shell owns appearance", async () => {
 
   const choices = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Theme"] [role="radio"]')];
   expect(choices.map((choice) => choice.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
-  await click("Dark");
+  expect(choices.map((choice) => choice.tabIndex)).toEqual([0, -1, -1]);
+  await act(async () => {
+    choices[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  });
+  expect(document.activeElement).toBe(choices[2]);
+  expect(choices.map((choice) => choice.tabIndex)).toEqual([-1, -1, 0]);
   expect(setTheme).toHaveBeenCalledWith("dark");
 
   unmount();

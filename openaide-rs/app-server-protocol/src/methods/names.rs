@@ -56,6 +56,7 @@ pub const DEVICES_CREATE_INVITE: &str = "devices/createInvite";
 pub const DEVICES_CANCEL_INVITE: &str = "devices/cancelInvite";
 pub const DEVICES_REMOVE: &str = "devices/remove";
 pub const DEVICES_SET_RELAY: &str = "devices/setRelay";
+pub const DEVICES_UPDATE_INFO: &str = "devices/updateInfo";
 pub const DEVICES_RELAY_PEOPLE: &str = "devices/relayPeople";
 pub const DEVICES_RELAY_ADD_PERSON: &str = "devices/relayAddPerson";
 pub const DEVICES_RELAY_REVOKE_PERSON: &str = "devices/relayRevokePerson";
@@ -189,6 +190,7 @@ pub const CLIENT_METHODS: &[&str] = &[
     DEVICES_CANCEL_INVITE,
     DEVICES_REMOVE,
     DEVICES_SET_RELAY,
+    DEVICES_UPDATE_INFO,
     DEVICES_RELAY_PEOPLE,
     DEVICES_RELAY_ADD_PERSON,
     DEVICES_RELAY_REVOKE_PERSON,

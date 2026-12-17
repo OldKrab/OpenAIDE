@@ -22,6 +22,14 @@ public class SetupPagePolicyTest {
             assertFalse(SetupPagePolicy.isConnectionRoute(profile, address));
     }
 
+    @Test public void onlyThePhoneInstallerGetsAppUpdates() {
+        assertTrue(SetupPagePolicy.updatesPhone("update_install"));
+        assertFalse(SetupPagePolicy.updatesPhone("update_ssh"));
+        assertTrue(SetupPagePolicy.allowedWhileRemote("update_ssh"));
+        for (String action : new String[]{"update_ssh", "rename_computer", "remember_version"})
+            assertFalse(SetupPagePolicy.allowedOnEveryPage(action));
+    }
+
     @Test public void onlySwitchingComputersWorksFromEveryPage() {
         assertTrue(SetupPagePolicy.allowedOnEveryPage("use_computer"));
         assertTrue(SetupPagePolicy.allowedOnEveryPage("local"));

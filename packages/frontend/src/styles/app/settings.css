@@ -155,11 +155,14 @@
   white-space: nowrap;
 }
 
-/* A short notice such as "Update available" is read whole; the label gives way instead. */
+/* Keep the label accessible without squeezing the section name on narrow screens. */
 .settings-nav nav > button > small.settings-nav-attention {
-  max-width: none;
-  flex-shrink: 0;
-  color: var(--oa-focus);
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--oa-focus);
+  font-size: 0;
 }
 
 .settings-nav nav > button > svg {

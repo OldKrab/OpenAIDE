@@ -95,6 +95,20 @@ describe("Android connection controls", () => {
     void test.capability!.appUpdates.setBetaReleases(true);
     expect(JSON.parse(test.port.postMessage.mock.calls[2][0]).command).toEqual({ action: "update_beta_releases", enabled: true });
   });
+  it("saves a local name and last version under the same stable SSH id", async () => {
+    const test = harness();
+    test.attach();
+    const computers = test.capability!.computers;
+    const renamed = computers.rename!("ssh:host", "Studio");
+    const saved = computers.rememberVersion!("ssh:host", "1.0.0");
+    const [first, second] = test.port.postMessage.mock.calls.map(([data]) => JSON.parse(data));
+    expect(first.command).toEqual({ action: "rename_computer", id: "ssh:host", value: "Studio" });
+    expect(second.command).toEqual({ action: "remember_version", id: "ssh:host", value: "1.0.0" });
+    test.receive({ type: "result", id: first.id, accepted: true });
+    test.receive({ type: "result", id: second.id, accepted: false });
+    await renamed;
+    await expect(saved).rejects.toThrow("unavailable");
+  });
   it("reports native route rejection", async () => {
     const test = harness();
     test.attach();
