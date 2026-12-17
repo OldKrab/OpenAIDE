@@ -35,8 +35,8 @@ use crate::methods::{
 };
 use crate::methods::{
     DEVICES_CANCEL_INVITE, DEVICES_CREATE_INVITE, DEVICES_RELAY_ADD_PERSON, DEVICES_RELAY_PEOPLE,
-    DEVICES_RELAY_REVOKE_PERSON, DEVICES_REMOVE, DEVICES_SET_RELAY, TASK_ATTENTION_WAIT,
-    TASK_AUDIO, TASK_IMAGE, TERMINALS_ATTACH, TERMINALS_CLOSE, TERMINALS_OPEN,
+    DEVICES_RELAY_REVOKE_PERSON, DEVICES_REMOVE, DEVICES_SET_RELAY, DEVICES_UPDATE_INFO,
+    TASK_ATTENTION_WAIT, TASK_AUDIO, TASK_IMAGE, TERMINALS_ATTACH, TERMINALS_CLOSE, TERMINALS_OPEN,
 };
 use crate::methods::{
     FILE_VIEWER_CHANGES, FILE_VIEWER_DIFF, FILE_VIEWER_EXISTING_FILES, FILE_VIEWER_LIST_DIRECTORY,
@@ -275,6 +275,10 @@ pub(super) fn push_method_constants(output: &mut String) {
     output.push_str(&format!(
         "export const DEVICES_SET_RELAY = {:?} as const;\n",
         DEVICES_SET_RELAY
+    ));
+    output.push_str(&format!(
+        "export const DEVICES_UPDATE_INFO = {:?} as const;\n",
+        DEVICES_UPDATE_INFO
     ));
     output.push_str(&format!(
         "export const DEVICES_RELAY_PEOPLE = {:?} as const;\n",

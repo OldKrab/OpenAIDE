@@ -200,103 +200,83 @@
   border-radius: 50%;
 }
 
-/* Theme: the choice is shown as the thing it changes. */
+/* Keep the Theme label in Settings search. The radio group supplies its accessible name. */
+.settings-card:has(.settings-themes) {
+  background: color-mix(in oklch, var(--oa-text) 6%, transparent);
+  box-shadow: none;
+  border: 0;
+  border-radius: 14px;
+}
+
+.settings-row[data-row-key="theme"] {
+  padding: 4px;
+}
+
+[data-row-key="theme"] .settings-row-line {
+  display: none;
+}
 
 .settings-themes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding: 4px 0 16px;
+  position: relative;
+  isolation: isolate;
+  --theme-thumb: light-dark(white, #41454f);
+}
+
+.settings-themes::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  width: calc(100% / 3);
+  border-radius: 11px;
+  background: var(--theme-thumb);
+  box-shadow: 0 1px 3px #070f201a, 0 0 0 1px #070f2008;
+  transition: transform 200ms cubic-bezier(.2,0,0,1), background-color 160ms ease-out;
+}
+
+.settings-themes:has(button:nth-child(2)[aria-checked="true"])::before {
+  transform: translateX(100%);
+}
+
+.settings-themes:has(button:nth-child(3)[aria-checked="true"])::before {
+  transform: translateX(200%);
 }
 
 .settings-themes button {
-  color: var(--oa-muted);
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  text-align: left;
-}
-
-.settings-themes button > span:last-child {
-  display: flex;
+  justify-content: center;
   align-items: center;
+  min-height: 44px;
   gap: 6px;
-  padding-left: 2px;
+  border-radius: 11px;
+  font-size: clamp(13px, 1.8vw, 14px);
+  font-weight: 520;
+  letter-spacing: -.12px;
+  color: var(--oa-muted);
+  transition: color 140ms ease-out, background-color 140ms ease-out;
 }
 
 .settings-themes button[aria-checked="true"] {
   color: var(--oa-text);
-  font-weight: 500;
 }
 
-.settings-themes button[aria-checked="true"] svg {
-  color: var(--oa-focus);
+@media (hover: hover) {
+  .settings-themes button[aria-checked="false"]:hover {
+    color: var(--oa-text);
+    background: color-mix(in oklch, var(--oa-text) 7%, transparent);
+  }
 }
 
-/* The previews depict the light and dark themes themselves, so their colours are fixed. */
-.settings-theme-window {
-  --window-bg: #f7f8fa;
-  --window-side: #eceef2;
-  --window-line: #cfd3da;
-  height: 92px;
-  overflow: hidden;
-  border-radius: 10px;
-  outline: 1px solid var(--oa-border);
-  background: var(--window-bg);
-  display: grid;
-  grid-template-columns: 30% 1fr;
-  transition: outline-color 150ms ease-out;
-}
+@media (prefers-reduced-motion: reduce) {
+  .settings-themes::before {
+    display: none;
+  }
 
-.settings-theme-window.dark {
-  --window-bg: #1c1d21;
-  --window-side: #25262b;
-  --window-line: #3f4149;
-}
-
-.settings-theme-window.system {
-  --window-side: color-mix(in oklch, #8a8d96 22%, transparent);
-  --window-line: #8a8d96;
-  background: linear-gradient(105deg, #f7f8fa 50%, #1c1d21 50%);
-}
-
-.settings-theme-window i {
-  background: var(--window-side);
-}
-
-.settings-theme-window b {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 12px;
-}
-
-.settings-theme-window u {
-  width: 70%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--window-line);
-}
-
-.settings-theme-window u:nth-child(2) {
-  width: 45%;
-}
-
-.settings-theme-window u:last-child {
-  width: 100%;
-  height: 16px;
-  border-radius: 6px;
-  opacity: 0.6;
-}
-
-.settings-themes button:hover .settings-theme-window {
-  outline-color: var(--oa-border-strong);
-}
-
-.settings-themes button[aria-checked="true"] .settings-theme-window {
-  outline: 2px solid var(--oa-focus);
-  outline-offset: 2px;
+  .settings-themes button[aria-checked="true"] {
+    background: var(--theme-thumb);
+  }
 }
 
 /* Info: nothing visible until asked. */
@@ -351,38 +331,121 @@
   margin: 0;
 }
 
-/* Updates */
+/* The download bar lives in the bottom padding so progress never moves the switch. */
+[data-group="updates"] .settings-row {
+  position: relative;
+}
+
+[data-group="updates"] .settings-row > .settings-row-line {
+  min-height: 78px;
+  padding-block: 10px;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+[data-group="updates"] .settings-row-main {
+  flex: 1 1 0;
+}
+
+[data-group="updates"] .settings-row-end {
+  max-width: 100%;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+[data-group="updates"] .settings-row-line:has(.settings-action + .settings-action) {
+  flex-wrap: wrap;
+}
+
+[data-group="updates"] .settings-row-line:has(.settings-action + .settings-action) .settings-row-main {
+  flex-basis: 200px;
+}
+
+:is([data-group="updates"], [data-group="connected-to"]) .settings-row-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+:is([data-group="updates"], [data-group="connected-to"]) .settings-action:not(.quiet) {
+  min-width: 76px;
+  min-height: 34px;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+:is([data-group="updates"], [data-group="connected-to"]) .settings-action.primary {
+  background: light-dark(#245ed6, #96bdff);
+  color: light-dark(white, #102243);
+}
+
+:is([data-group="updates"], [data-group="connected-to"]) .settings-action.primary:hover:not(:disabled) {
+  background: light-dark(#1f51b9, #b0ceff);
+  opacity: 1;
+}
 
 .settings-progress {
-  width: 100%;
-  height: 5px;
+  position: absolute;
+  inset: auto 16px 6px;
+  width: calc(100% - 32px);
+  height: 4px;
   overflow: hidden;
   border: 0;
-  border-radius: 999px;
-  margin-bottom: 12px;
+  border-radius: 4px;
   accent-color: var(--oa-focus);
 }
 
-.settings-release-notes {
-  margin-bottom: 14px;
+.settings-ready-notes {
+  margin-bottom: 12px;
   color: var(--oa-muted);
   font-size: 13px;
 }
 
-.settings-release-notes summary {
+.settings-ready-notes summary {
   width: fit-content;
-  border-radius: 4px;
-  color: var(--oa-text);
+  cursor: pointer;
 }
 
-.settings-release-notes > :not(summary) {
-  max-height: 240px;
-  overflow: auto;
-  border-radius: 8px;
-  background: var(--oa-bg);
-  color: var(--oa-text);
-  margin: 10px 0 0;
-  padding: 12px 14px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+[data-row-key="beta-releases"] .settings-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 16px;
+}
+
+[data-row-key="beta-releases"] .settings-switch::after {
+  content: "";
+  position: absolute;
+  inset: -9px 0;
+}
+
+[data-row-key="beta-releases"] .settings-switch i {
+  width: 20px;
+  height: 20px;
+}
+
+[data-row-key="beta-releases"] .settings-switch[aria-checked="true"] i {
+  transform: translateX(18px);
+}
+
+@media (max-width: 760px) {
+  :is([data-group="updates"], [data-group="connected-to"]) .settings-action:not(.quiet) {
+    min-height: 42px;
+    min-width: 68px;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 365px) {
+  [data-group="updates"] .settings-row-main { gap: 9px; }
+  [data-group="updates"] .settings-row-copy strong { font-size: 15px; }
+  [data-group="updates"] .settings-row-copy small { font-size: 13px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-row-key="beta-releases"] .settings-switch i { transition: none; }
 }

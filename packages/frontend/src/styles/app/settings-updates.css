@@ -1,0 +1,195 @@
+.settings-group > header h2 { overflow-wrap: anywhere; }
+
+/* The computer picker keeps the update action next to its target, even on a phone. */
+[data-group="connected-to"] [data-choice] .settings-row-line {
+  min-height: 74px;
+  padding-block: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+[data-group="connected-to"] .settings-row-main {
+  flex: 1 1 0;
+}
+
+[data-group="connected-to"] .settings-row-end {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+[data-group="connected-to"] .settings-row-leading {
+  position: relative;
+  width: 24px;
+}
+
+[data-group="connected-to"] [data-choice="chosen"] {
+  background: color-mix(in oklch, var(--oa-focus) 5%, transparent);
+}
+
+[data-group="connected-to"] [data-choice="chosen"] .settings-row-leading {
+  color: var(--oa-focus);
+}
+
+.settings-current, .settings-row-leading .settings-row-check {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: 0;
+  right: -5px;
+  background: var(--oa-success);
+  border: 2px solid var(--oa-panel);
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  color: light-dark(white, #122820);
+}
+
+.settings-row-leading .settings-row-check {
+  background: var(--oa-panel);
+  border-color: var(--oa-border);
+  border-top-color: var(--oa-focus);
+}
+
+.settings-current span {
+  position: absolute;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.host-guidance {
+  color: var(--oa-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: -4px 6px 0 36px;
+  padding-bottom: 14px;
+  max-width: 48ch;
+}
+
+.host-guidance button {
+  position: relative;
+  font-weight: 550;
+  color: var(--oa-focus);
+  white-space: nowrap;
+}
+
+.host-guidance button::after {
+  content: "";
+  position: absolute;
+  inset: -9px -2px;
+}
+
+.host-guidance button:hover { text-decoration: underline; }
+
+.oa-popup-backdrop:has(.update-review) {
+  background: #0c122065;
+  animation: update-dim 160ms ease-out backwards;
+}
+
+.oa-popup-dialog.settings-confirm.update-review {
+  width: 440px;
+  max-width: 100%;
+  padding: 24px;
+  gap: 16px;
+  background: var(--oa-panel);
+  border-radius: 20px;
+  border: 1px solid var(--oa-border-subtle);
+  box-shadow: 0 14px 58px #0002;
+  overflow-wrap: anywhere;
+  animation: update-enter 160ms cubic-bezier(.23,1,.32,1) backwards;
+}
+
+.update-review[data-closing] { pointer-events: none; }
+.update-review > * { flex: none; }
+.update-review header { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+.update-review h2 { font-size: 19px; letter-spacing: -.45px; margin: 0; line-height: 1.35; font-weight: 620; }
+.update-review header button { display: grid; place-items: center; color: var(--oa-muted); flex: none; margin: -8px -8px -8px 0; width: 40px; height: 40px; }
+
+.update-versions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-muted);
+  margin-top: -8px;
+}
+
+.update-versions strong { color: var(--oa-text); font-weight: 550; }
+.settings-confirm.update-review footer { margin: 0; gap: 8px; }
+.settings-confirm.update-review footer button {
+  height: auto;
+  min-height: 42px;
+  border-radius: 10px;
+  padding: 8px 16px;
+  justify-content: center;
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.settings-release-notes button, .restore-name, a.host-release {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 520;
+  color: var(--oa-focus);
+  min-height: 42px;
+}
+
+.settings-release-notes svg { transition: transform 160ms ease-out; }
+.settings-release-notes button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.settings-release-notes > div {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 180ms ease-out, opacity 140ms ease-out;
+}
+.settings-release-notes > div:not([inert]) { grid-template-rows: 1fr; opacity: 1; }
+.settings-release-notes > div > div { overflow: hidden; }
+.settings-release-notes p { margin: 4px 0 8px; color: var(--oa-muted); }
+:is(.settings-ready-notes, .settings-release-notes) pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.settings-ready-notes, .settings-release-notes) :is(h1, h2, h3) { font-size: 15px; margin: 8px 0; }
+
+.host-steps, .update-review .settings-impact {
+  padding: 16px;
+  background: var(--oa-bg);
+  border-radius: 14px;
+}
+.update-review .settings-impact { padding-left: 32px; }
+.host-steps ol { margin: 8px 0 0; padding-left: 19px; color: var(--oa-muted); }
+.host-steps li + li { margin-top: 8px; }
+.host-steps li { padding-left: 4px; }
+.host-steps > p { margin: 6px 0 0; }
+a.host-release { text-decoration: underline; text-underline-offset: 3px; display: flex; width: fit-content; min-height: 44px; }
+.host-release:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.host-release:hover { text-decoration-thickness: 2px; }
+.update-review .settings-field { gap: 9px; font-weight: 520; }
+.update-review .settings-field small { font-size: 13px; line-height: 1.45; }
+.update-review .settings-field input { height: 46px; font-size: 16px; border-radius: 10px; }
+.restore-name { margin-top: 4px; overflow-wrap: anywhere; text-align: left; }
+.restore-name svg { flex: none; }
+
+@keyframes update-enter { from { opacity: 0; transform: translateY(4px) scale(.97); } }
+@keyframes update-sheet { from { opacity: 0; transform: translateY(20px); } }
+@keyframes update-dim { from { background-color: transparent; } }
+@keyframes update-fade { from { opacity: 0; } }
+
+@media (max-width: 760px) {
+  [data-group="connected-to"] .settings-row-copy small { text-wrap: balance; }
+  .oa-popup-backdrop:has(.update-review) { align-items: end; padding: 0; }
+  .oa-popup-dialog.settings-confirm.update-review {
+    animation-name: update-sheet;
+    border-radius: 22px 22px 0 0;
+    width: 100%;
+    padding: 22px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+    max-height: 94dvh;
+  }
+  .settings-confirm.update-review footer button { min-height: 46px; flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-popup-dialog.settings-confirm.update-review { animation: update-fade 120ms ease-out backwards; }
+  .settings-release-notes > div { transition: opacity 120ms ease-out; }
+  .settings-release-notes svg { transition: none; }
+}

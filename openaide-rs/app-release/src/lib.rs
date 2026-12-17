@@ -31,6 +31,10 @@ const RECENT_RELEASES: u32 = 10;
 pub enum Platform {
     Android,
     WindowsX64,
+    MacosArm64,
+    VscodeLinuxX64,
+    VscodeWindowsX64,
+    VscodeMacosArm64,
 }
 
 impl Platform {
@@ -38,13 +42,21 @@ impl Platform {
         match self {
             Self::Android => format!("openaide-android-{version}.apk"),
             Self::WindowsX64 => format!("openaide-desktop-windows-x64-{version}.exe"),
+            Self::MacosArm64 => format!("openaide-desktop-macos-arm64-{version}.dmg"),
+            Self::VscodeLinuxX64 => format!("openaide-vscode-linux-x64-{version}.vsix"),
+            Self::VscodeWindowsX64 => format!("openaide-vscode-win32-x64-{version}.vsix"),
+            Self::VscodeMacosArm64 => format!("openaide-vscode-darwin-arm64-{version}.vsix"),
         }
     }
 
     fn max_installer_bytes(self) -> u64 {
         match self {
             Self::Android => 300 * 1024 * 1024,
-            Self::WindowsX64 => 512 * 1024 * 1024,
+            Self::WindowsX64
+            | Self::MacosArm64
+            | Self::VscodeLinuxX64
+            | Self::VscodeWindowsX64
+            | Self::VscodeMacosArm64 => 512 * 1024 * 1024,
         }
     }
 

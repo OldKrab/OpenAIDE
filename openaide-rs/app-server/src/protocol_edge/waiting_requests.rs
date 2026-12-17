@@ -33,6 +33,7 @@ impl RpcGateway {
     /// The requests that read files or a whole Chat.
     fn waiting_read(&mut self, request: Request, params: Value) -> Claim {
         Claim::Break(match request.method.as_str() {
+            DEVICES_UPDATE_INFO => self.host_update_info(request, params),
             STATE_SUBSCRIBE => self.handle_subscribe(request, params),
             FILE_VIEWER_LIST_DIRECTORY
             | FILE_VIEWER_SEARCH

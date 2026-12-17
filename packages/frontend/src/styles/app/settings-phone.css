@@ -118,10 +118,6 @@
     height: 36px;
   }
 
-  .settings-theme-window {
-    height: 72px;
-  }
-
   /* The popup positions itself beside its trigger; on a phone it becomes a sheet instead. */
   .oa-popup-surface.settings-info-card {
     position: fixed !important;
@@ -139,8 +135,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .settings-switch,
-  .settings-switch i,
-  .settings-theme-window {
+  .settings-switch i {
     transition: none;
   }
 

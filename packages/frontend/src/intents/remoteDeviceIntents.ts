@@ -7,6 +7,8 @@ import {
   DEVICES_RELAY_REVOKE_PERSON,
   DEVICES_REMOVE,
   DEVICES_SET_RELAY,
+  DEVICES_UPDATE_INFO,
+  type DevicesUpdateInfoResult,
   type BackendConnection,
   type ClientReplacementImpactResult,
   type DevicesCreateInviteResult,
@@ -28,6 +30,8 @@ export type RemoteDeviceIntents = {
   createInvite(): Promise<DevicesCreateInviteResult>;
   cancelInvite(): Promise<void>;
   remove(deviceId: string): Promise<void>;
+  /** Read-only details for the paired computer in use, available since protocol 5.7. */
+  updateInfo?(): Promise<DevicesUpdateInfoResult>;
   /** What replacing this App Server would interrupt, other than this client. */
   replacementImpact(): Promise<ClientReplacementImpactResult>;
   /**
@@ -55,6 +59,7 @@ export function createRemoteDeviceIntents(connection?: RemoteDeviceConnection): 
     remove: async (deviceId) => {
       await required().request(DEVICES_REMOVE, { deviceId });
     },
+    updateInfo: async () => required().request(DEVICES_UPDATE_INFO, {}),
     replacementImpact: async () => required().request(CLIENT_REPLACEMENT_IMPACT, {}),
     // An absent relay means the free public relays.
     setRelay: async (relayKey) => required().request(DEVICES_SET_RELAY, relayKey === undefined ? {} : { relay: relayKey }),

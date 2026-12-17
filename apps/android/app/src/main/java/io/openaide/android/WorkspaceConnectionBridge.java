@@ -74,10 +74,16 @@ final class WorkspaceConnectionBridge {
                         diagnostics.record("connection_controls", "switch_requested", id, android.os.SystemClock.elapsedRealtime() - started);
                         return;
                     }
-                    if (command.optString("action").startsWith("update_")) updates.command(activity, command);
-                    else controller.receive(command);
-                    diagnostics.record("connection_controls", "accepted", id, android.os.SystemClock.elapsedRealtime() - started);
-                    reply(id, true);
+                    String action = command.optString("action");
+                    boolean accepted = true;
+                    if (action.equals("rename_computer") || action.equals("remember_version")) {
+                        accepted = controller.setComputerPreference(command);
+                    } else if (SetupPagePolicy.updatesPhone(action)) {
+                        updates.command(activity, command);
+                    } else controller.receive(command);
+                    diagnostics.record("connection_controls", accepted ? "accepted" : "invalid_request", id,
+                        android.os.SystemClock.elapsedRealtime() - started);
+                    reply(id, accepted);
                 } catch (Exception error) { diagnostics.record("connection_controls", "invalid_request", 0, 0); }
             }
         }, new Handler(Looper.getMainLooper()));

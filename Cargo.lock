@@ -3623,6 +3623,7 @@ dependencies = [
  "nix 0.31.3",
  "notify",
  "nucleo-matcher",
+ "openaide-app-release",
  "openaide-app-server-protocol",
  "openaide-remote-client",
  "openaide-remote-core",

@@ -15,6 +15,7 @@ mod device_handlers;
 mod diagnostics_handlers;
 mod file_viewer_handlers;
 mod global_state_publication;
+mod host_updates;
 pub mod local_http;
 mod messages;
 mod navigation_handlers;

@@ -40,6 +40,12 @@ final class SetupPagePolicy {
      */
     private static final java.util.Set<String> SWITCH_ACTIONS = java.util.Set.of("use_computer", "use_ssh", "local", "cancel_switch", "forget_computer");
 
+    // SSH replaces a remote App Server. Only these commands belong to the phone installer.
+    private static final java.util.Set<String> APP_UPDATES = java.util.Set.of("update_check", "update_download",
+        "update_cancel", "update_install", "update_notes", "update_beta_releases");
+
+    static boolean updatesPhone(String action) { return APP_UPDATES.contains(action); }
+
     static boolean switchesComputer(String action) { return SWITCH_ACTIONS.contains(action); }
 
     static boolean allowedOnEveryPage(String action) { return EVERY_PAGE_ACTIONS.contains(action); }

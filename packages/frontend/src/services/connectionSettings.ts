@@ -28,7 +28,7 @@ export type ConnectionSnapshot = {
 /** `destination` is `user@host`, with a port when it is not 22. */
 export type PhoneSshComputer = { id: string; name: string; destination: string; current: boolean };
 
-export type PhoneSshStatus = { runningVersion: string; updateAvailable: boolean; suggestLinger: boolean };
+export type PhoneSshStatus = { runningVersion: string; targetVersion?: string; updateAvailable: boolean; suggestLinger: boolean };
 
 export type ConnectionCommand =
   /** `phone_setup` opens the phone's own setup for working on this phone. */

@@ -70,9 +70,25 @@ final class ConnectionStore {
         return true;
     }
 
+    // One display preference across all three workspace origins on this phone.
+    String alias(String id) { return preferences.getString("alias." + id, null); }
+    String lastVersion(String id) { return preferences.getString("version." + id, null); }
+
+    boolean setComputerPreference(String id, boolean rename, String value) {
+        if (value.length() > 128) return false;
+        if (id.startsWith(ComputerSwitch.SSH_PREFIX)) {
+            if (SshComputers.find(sshComputers(), id.substring(ComputerSwitch.SSH_PREFIX.length())) == null) return false;
+        } else if (PairedServers.find(pairedServers(), id) == null) return false;
+        String key = (rename ? "alias." : "version.") + id;
+        preferences.edit().putString(key, value.isEmpty() ? null : value).apply();
+        return true;
+    }
+
     /** Stops knowing an SSH Computer; forgetting the selected one leaves this phone as the computer in use. */
     void forgetSsh(String id) {
-        SharedPreferences.Editor edit = preferences.edit().putString("ssh_computers", SshComputers.format(SshComputers.without(sshComputers(), id)));
+        SharedPreferences.Editor edit = preferences.edit()
+            .remove("alias." + ComputerSwitch.SSH_PREFIX + id).remove("version." + ComputerSwitch.SSH_PREFIX + id)
+            .putString("ssh_computers", SshComputers.format(SshComputers.without(sshComputers(), id)));
         if (id.equals(preferences.getString("ssh_id", ""))) edit.remove("ssh_id").putBoolean("paired", false);
         edit.remove(LAST_CONNECTED_PREFIX + ConnectionFailure.computerKey(ComputerSwitch.SSH_PREFIX + id)).apply();
     }
@@ -118,7 +134,9 @@ final class ConnectionStore {
      * Forgetting the selected one leaves this phone as the computer in use.
      */
     void forgetPaired(String id) {
-        SharedPreferences.Editor edit = preferences.edit().putString("servers", PairedServers.format(PairedServers.without(pairedServers(), id)));
+        SharedPreferences.Editor edit = preferences.edit()
+            .remove("alias." + id).remove("version." + id)
+            .putString("servers", PairedServers.format(PairedServers.without(pairedServers(), id)));
         PairedServer selected = pairedServer();
         if (selected != null && selected.id.equals(id)) edit.remove("server_id").remove("server_name").putBoolean("paired", false);
         edit.remove(RELAY_PREFIX + id).remove(OWN_RELAY_PREFIX + id)

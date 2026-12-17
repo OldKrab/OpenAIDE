@@ -255,3 +255,31 @@ fn defaults_and_addresses() {
         "openaide-android-0.12.0-beta.1.apk"
     );
 }
+
+#[test]
+fn remote_guidance_requires_the_matching_published_package() {
+    for (platform, file) in [
+        (
+            Platform::MacosArm64,
+            "openaide-desktop-macos-arm64-1.0.0.dmg",
+        ),
+        (
+            Platform::VscodeWindowsX64,
+            "openaide-vscode-win32-x64-1.0.0.vsix",
+        ),
+        (
+            Platform::VscodeLinuxX64,
+            "openaide-vscode-linux-x64-1.0.0.vsix",
+        ),
+        (
+            Platform::VscodeMacosArm64,
+            "openaide-vscode-darwin-arm64-1.0.0.vsix",
+        ),
+    ] {
+        let mut data = release("1.0.0");
+        let check = |data: &Value| choose_update(data.to_string(), "0.9.0".into(), platform, false);
+        assert_eq!(check(&data), Err(ReleaseError::AssetMissing));
+        data["assets"] = json!([asset("v1.0.0", file, 128)]);
+        assert_eq!(check(&data).unwrap().unwrap().version, "1.0.0");
+    }
+}

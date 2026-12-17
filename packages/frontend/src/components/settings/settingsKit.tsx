@@ -16,7 +16,7 @@ export function SettingsGroupView({ group, needle = "" }: { group: SettingsGroup
   const list = useRef<HTMLUListElement>(null);
   useSettingsRowMotion(list, group.rows.map((row) => row.id), `${needle}\u0000${group.title ?? ""}`);
   return (
-    <section className="settings-group">
+    <section className="settings-group" data-group={group.id}>
       {group.title || group.actions ? (
         <header>
           {group.title ? <h2>{mark(group.title, needle)}</h2> : null}
@@ -40,8 +40,14 @@ export function SettingsRowView({ needle = "", row }: { needle?: string; row: Se
   const description = row.statusInline && status
     ? <small className="settings-row-status-line">{status}{row.description ? <> · {mark(row.description, needle)}</> : null}</small>
     : row.description ? <small>{mark(row.description, needle)}</small> : null;
-  const leading = row.leading ? <span className="settings-row-leading">{row.leading}</span> : null;
   const choice = row.choice;
+  const leading = row.leading ? (
+    <span className="settings-row-leading">
+      {row.leading}
+      {choice?.state === "chosen" && <span className="settings-current"><Check aria-hidden="true" size={10} strokeWidth={3} /><span>In use</span></span>}
+      {choice?.state === "pending" && <span aria-hidden="true" className="place-ring settings-row-check" />}
+    </span>
+  ) : null;
   // A row presses as a whole when it opens something or picks something that is not already picked.
   const press = row.onOpen
     ? { label: row.openLabel ?? `Open ${row.label}`, run: row.onOpen }
@@ -81,10 +87,6 @@ export function SettingsRowView({ needle = "", row }: { needle?: string; row: Se
         <span className="settings-row-end">
           {row.statusInline ? null : status}
           {row.control}
-          {/* The ring takes the check's place, so picking moves nothing at the row's end. */}
-          {choice?.state === "chosen" ? <Check aria-hidden="true" className="settings-row-check" size={18} /> : null}
-          {choice?.state === "pending" ? <span aria-hidden="true" className="place-ring settings-row-check" /> : null}
-          {/* A choice without a menu keeps the menu's place, so the checks of one list line up. */}
           {row.menu ? <SettingsRowMenuButton menu={row.menu} /> : choice ? <span aria-hidden="true" className="settings-row-more" /> : null}
           {row.onOpen && !row.action ? <ChevronRight aria-hidden="true" className="settings-row-chevron" size={16} /> : null}
         </span>

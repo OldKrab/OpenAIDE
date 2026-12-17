@@ -5,6 +5,9 @@ export type ShellComputer = {
   id: string;
   name: string;
   current: boolean;
+  /** This client's display name, independent of the pairing or SSH destination. */
+  alias?: string;
+  lastVersion?: string;
   /** The `ssh` destination of an SSH Computer; absent for a paired computer. */
   ssh?: string;
 };
@@ -56,6 +59,9 @@ export type ComputersCapability = {
   cancel?(): Promise<void>;
   /** Forgetting the computer in use moves to this device first. */
   forget(id: string): Promise<void>;
+  /** An empty name restores the original. */
+  rename?(id: string, name: string): Promise<void>;
+  rememberVersion?(id: string, version: string): Promise<void>;
   /**
    * Spends the invite code another computer shows; absent where pairing has its own screen.
    * Rejects with a sentence for the user, including when the code is `inUse`'s own.
@@ -70,6 +76,7 @@ export type ComputersCapability = {
 /** What the shell learned starting the App Server on the SSH Computer in use. */
 export type SshComputerStatus = {
   runningVersion: string;
+  targetVersion?: string;
   /** The App Server there is older than this app but compatible with it. */
   updateAvailable: boolean;
   /** Logind ends the App Server there when the user's last session closes. */
@@ -111,5 +118,5 @@ export function currentComputer(snapshot: ComputersSnapshot | undefined): ShellC
 
 /** Paired computers may report no name; the list still needs a label. */
 export function computerName(computer: ShellComputer): string {
-  return computer.name || "Remote computer";
+  return computer.alias || computer.name || "Remote computer";
 }
