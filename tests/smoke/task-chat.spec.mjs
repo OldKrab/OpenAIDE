@@ -1369,6 +1369,10 @@ test("quotes selected rendered Chat text into the Composer at desktop and narrow
   const quote = page.getByRole("button", { name: "Quote selected text" });
   const lastLine = agent.getByText("Final paragraph ends here");
   const position = { x: 10, y: 10 };
+  // Task idle can precede the final text reveal. Select only after Chat
+  // finishes replacing the streaming Markdown with its completed rendering.
+  await expect(lastLine).toBeVisible();
+  await expect(chat.locator('[aria-busy="true"]').filter({ hasText: "Final paragraph ends here" })).toHaveCount(0);
   await lastLine.dblclick({ position });
   await expect(quote).toBeVisible();
   await page.keyboard.press("Escape");
