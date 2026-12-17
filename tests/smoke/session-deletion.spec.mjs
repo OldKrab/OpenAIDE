@@ -93,11 +93,11 @@ async function prepare(page) {
     await agent.click();
     await page.getByRole("menu", { name: "Agent" }).getByRole("menuitemradio", { name: /OpenAIDE Test Agent/ }).click();
   }
-  // A phone keeps every option behind one chip that counts them.
-  await expect(page.getByRole("button", { name: /^(Balanced|Options · 1)$/ })).toBeEnabled();
 }
 async function send(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
+  // A phone keeps every option behind one chip that counts them.
+  await expect(page.getByRole("button", { name: /^(Balanced|Options · 1)$/ })).toBeEnabled();
   await page.getByLabel("Send message").click();
   await expect(page).toHaveURL(/\/task\/task_/);
 }
