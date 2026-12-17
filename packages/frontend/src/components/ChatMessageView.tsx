@@ -225,12 +225,15 @@ function AgentMessageRow({
   const text = agentMessageText(body.parts);
   // A streaming answer has not closed its turn; the live indicator owns the time until it does.
   const closedTurn = streaming || settledSpanSeconds(body.closed_turn) === undefined ? undefined : body.closed_turn;
+  // The final text and turn closure can arrive together. The live signal then
+  // survives the reveal, and there may be no later snapshot to clear it.
+  const renderDiagrams = !streaming && (!presentLiveText || !!body.closed_turn?.ended_at);
   const content = (
     <AgentMessageParts
       muted={body.role === "thought"}
       onOpenImage={onOpenImage}
       parts={presentation.parts}
-      renderDiagrams={!presentLiveText && !streaming}
+      renderDiagrams={renderDiagrams}
       streaming={streaming}
     />
   );
