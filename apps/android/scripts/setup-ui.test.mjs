@@ -105,6 +105,27 @@ test('a paired computer is named without interpreting its name as HTML', () => {
   } finally { view.close(); }
 });
 
+test('after Forget, Connection offers saved computers and Back returns to the first screen', () => {
+  const view = setup({ initial: 'settings', configured: false, termux: false,
+    computers: [{ id: 'laptop', name: 'Laptop' }, { id: 'ssh:lab', name: 'Lab', ssh: 'dev@lab' }],
+    sshComputers: [{ id: 'lab', name: 'Lab', destination: 'dev@lab' }] });
+  try {
+    const page = view.document.querySelector('main');
+    assert.equal(page.querySelector('h1').textContent, 'Connection');
+    assert.doesNotMatch(page.textContent, /In use/);
+    assert.equal(page.querySelectorAll('[data-action="use_computer"]').length, 1);
+    page.querySelector('[data-action="use_computer"]').click();
+    assert.deepEqual(view.actions.pop(), { action: 'use_computer', id: 'laptop' });
+    page.querySelector('[data-action="local_screen"]').click();
+    assert.deepEqual(view.actions.pop(), { action: 'check' });
+    view.window.back();
+    assert.equal(page.querySelector('h1').textContent, 'Connection');
+    view.window.back();
+    assert.match(page.querySelector('h1').textContent, /Where will youragents work/);
+    assert.deepEqual(view.actions, []);
+  } finally { view.close(); }
+});
+
 test('settings list every place, mark the one in use and switch to the one tapped', () => {
   const computers = [{ id: 'a'.repeat(64), name: 'Studio', current: true }, { id: 'b'.repeat(64), name: 'Laptop', current: false }];
   const view = setup({ initial: 'settings', remote: true, paired: true, computer: 'Studio', computers, connected: true });

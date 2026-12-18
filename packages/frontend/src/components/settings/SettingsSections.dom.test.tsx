@@ -432,6 +432,22 @@ it("renames locally by id, prevents blank names and restores the original", asyn
   expect(computers.use).not.toHaveBeenCalled();
 });
 
+it("explains that forgetting the active computer on an unready phone opens Connection", async () => {
+  const snapshot = { device: "phone" as const, computers: [{ ...studio, current: true }], thisDeviceReady: false };
+  const computers = { ...desktopComputers(), snapshot: () => snapshot };
+  useShell({ computers });
+  await mountSettings({ state: { activeTab: "remote", loading: false } });
+  await settle();
+
+  await click("Studio actions");
+  await click("Forget Studio");
+  const detail = dialog("Forget Studio?")?.textContent;
+  expect(detail).toContain("Connection");
+  expect(detail).not.toContain("Work moves");
+  await click("Forget");
+  expect(computers.forget).toHaveBeenCalledWith(studio.id);
+});
+
 it("forgets a paired computer only after saying what happens", async () => {
   const computers = desktopComputers([{ ...studio, current: true }]);
   useShell({ computers });

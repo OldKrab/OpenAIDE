@@ -84,18 +84,28 @@ final class ConnectionController extends ContextWrapper {
         switcher.request(store.inUseTarget(), target, operationId, reply);
     }
 
-    /** Forgets a paired computer; the one in use is left through the switch first, and forgotten only once it took effect. */
+    /** The workspace and setup page share the same choice of where Forget leads. */
     private void forget(String id, String operationId, ComputerSwitch.Reply reply) {
+        ConnectionStore store = new ConnectionStore(this);
         ComputerForget.Pairings pairings = new ComputerForget.Pairings() {
             @Override public String inUse() {
-                ConnectionStore store = new ConnectionStore(ConnectionController.this);
                 ConnectionStore.PairedServer selected = store.usesPaired() ? store.pairedServer() : null;
                 return selected == null ? null : selected.id;
             }
-            @Override public void forget(String forgotten) { new ConnectionStore(ConnectionController.this).forgetPaired(forgotten); }
+            @Override public boolean phoneReady() { return thisDeviceReady(ConnectionController.this, store); }
+            @Override public void forget(String forgotten) { store.forgetPaired(forgotten); }
+            @Override public void showConnection() {
+                RemoteNode.INSTANCE.disconnect();
+                // Let the WebView receive the reply before replacing it.
+                activity.getWindow().getDecorView().post(() -> { if (!isDestroyed()) changed(); });
+            }
         };
-        ComputerForget.INSTANCE.forget(id, operationId, pairings, switcher,
-            (outcome, fields) -> diagnostics.record("connection_computer_forgotten", outcome, 0, 0, fields), this::emit, reply);
+        String operation = ComputerSwitch.Companion.operationId(operationId);
+        long started = SystemClock.elapsedRealtime();
+        diagnostics.record("connection_computer_forgotten", "started", 1, 0, java.util.Map.of("operation_id", operation));
+        ComputerForget.INSTANCE.forget(id, operation, pairings, switcher,
+            (outcome, fields) -> diagnostics.record("connection_computer_forgotten", outcome, 1,
+                SystemClock.elapsedRealtime() - started, fields), this::emit, reply);
     }
 
     private void action(JSONObject message) throws Exception {
@@ -105,6 +115,13 @@ final class ConnectionController extends ContextWrapper {
         if (busy && !action.equals("close")) return;
         notice = "";
         sshNotice = "";
+        // With no workspace selected, null already names this phone. A normal
+        // switch to null would answer "unchanged" and strand setup on its last step.
+        if (action.equals("local") && !getSharedPreferences("connection", MODE_PRIVATE).getBoolean("configured", false)) {
+            new ConnectionStore(this).selectLocal();
+            changed();
+            return;
+        }
         // The setup page is where the phone lands when the computer in use cannot be reached,
         // so it switches through the same connect-first switch as the workspace (ADR-0070).
         if (SetupPagePolicy.switchesComputer(action)) { switchFromPage(message); return; }
@@ -339,6 +356,7 @@ final class ConnectionController extends ContextWrapper {
             SshComputers.Computer ssh = store.sshComputer();
             PowerManager power = getSystemService(PowerManager.class);
             JSONObject state = new JSONObject().put("initial", activity.getIntent().getStringExtra("screen"))
+                .put("configured", preferences.getBoolean("configured", false))
                 .put("connected", activity.getIntent().getBooleanExtra("connected", false))
                 .put("remote", store.usesPaired() || ssh != null).put("paired", !store.pairedServers().isEmpty())
                 .put("computer", ssh != null ? ssh.name : computer == null ? "" : computer.name)

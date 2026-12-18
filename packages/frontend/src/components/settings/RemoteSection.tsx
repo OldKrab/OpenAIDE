@@ -75,6 +75,9 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
   const remoteName = inUse ? computerName(inUse) : phoneSsh?.name;
   const device = computers.snapshot?.device === "phone" || phone ? "phone" : "computer";
   const here = `this ${device}`;
+  const afterForget = device === "phone" && computers.snapshot?.thisDeviceReady === false
+    ? " You’ll return to Connection to choose where to work."
+    : ` Work moves to ${here}.`;
   // The App Server names itself; a browser tab on another machine is not "this computer".
   const owner = inUse?.alias || devices?.serverName || remoteName || here;
   const relay = useRelaySettings({ active, intents: deviceIntents, devices, owner });
@@ -133,7 +136,7 @@ export function useRemoteSection({ active = false, deviceIntents, devices, phone
             confirmLabel="Forget"
             detail={dialog.computer.ssh
               ? `This ${device} forgets it.${dialog.computer.current ? ` Work moves to ${here}.` : ""} OpenAIDE keeps running there until you stop it or no app uses it.`
-              : `This ${device} stops connecting to it.${dialog.computer.current ? ` Work moves to ${here}.` : ""} It stays in that computer's device list until you remove it there.`}
+              : `This ${device} stops connecting to it.${dialog.computer.current ? afterForget : ""} It stays in that computer's device list until you remove it there.`}
             label={`Forget ${computerName(dialog.computer)}?`}
             onClose={close}
             onConfirm={() => computers.forget(dialog.computer.id)}

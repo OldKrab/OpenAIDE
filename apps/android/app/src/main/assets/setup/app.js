@@ -130,7 +130,12 @@ window.receive = (next) => {
   rememberCode();
   const first = !screen;
   state = next;
-  if (first) { screen = next.initial || 'settings'; firstRun = screen === 'welcome'; }
+  if (first) {
+    screen = next.initial || 'settings';
+    // After Forget there is no workspace behind Connection. Back leads to onboarding.
+    if (screen === 'settings' && next.configured === false) history.push('welcome');
+    firstRun = screen === 'welcome' || next.configured === false;
+  }
   render();
   if (first) enter(screen);
 };
@@ -163,13 +168,13 @@ function render() {
       + '</div>' + hint();
   } else if (screen === 'settings') {
     const remote = state.remote;
-    const computers = state.computers || [];
+    const computers = (state.computers || []).filter(computer => !computer.ssh);
     const ssh = state.sshComputers || [];
     // One list of places with the one in use marked; adding a computer is a separate act below it.
     // The page lists every place agents can work; it is not a page about the one in use.
     page.innerHTML = '<h1>Connection</h1>'
       + '<h2 class="label">Where agents work</h2><div class="group">'
-      + (remote ? row('phone', 'This phone', 'local_screen', '', 'Runs in Termux') : place('phone', 'This phone', 'Runs in Termux'))
+      + (remote || firstRun ? row('phone', 'This phone', 'local_screen', '', 'Runs in Termux') : place('phone', 'This phone', 'Runs in Termux'))
       + computers.map(computer => computer.current ? place('computer', escape(computer.name || 'Remote computer'), 'Remote computer')
         : computerRow(computer)).join('')
       + ssh.map(sshRow).join('')
@@ -179,7 +184,7 @@ function render() {
       + '</div><div class="group">'
       // A paired computer's Tasks only notify here; work on this phone or an SSH Computer
       // is also held by this phone in the background.
-      + (remote && !ssh.some(computer => computer.current)
+      + (firstRun ? '' : remote && !ssh.some(computer => computer.current)
         ? row('bell', 'Task notifications', 'background_screen', state.background ? 'On' : 'Off')
         : row('battery', 'Background work', 'background_screen', state.background ? 'On' : 'Off'))
       + row('wrench', 'Advanced', 'advanced_screen')

@@ -12,7 +12,8 @@ import org.junit.Test
 
 class ComputerForgetTest {
     /** A phone paired with two computers and using one, with a real switch over fake steps. */
-    private class Phone(var inUse: String? = "studio") {
+    private class Phone(var inUse: String? = "studio", val ready: Boolean = true) {
+        var storageFailure = false
         val paired = mutableListOf("studio", "laptop")
         val events: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
         val logged = mutableListOf<Pair<String, Map<String, String>>>()
@@ -43,7 +44,10 @@ class ComputerForgetTest {
 
         val pairings = object : ComputerForget.Pairings {
             override fun inUse() = inUse
+            override fun phoneReady() = ready
+            override fun showConnection() { events += "setup" }
             override fun forget(id: String) {
+                check(!storageFailure)
                 events += "forget $id"
                 paired -= id
             }
@@ -87,6 +91,24 @@ class ComputerForgetTest {
         assertTrue(phone.switchLogged.all { it.second["operation_id"] == "forget-1" })
     }
 
+    @Test fun forgettingOnAnUnconfiguredPhoneReturnsToSetupWithoutStartingTermux() {
+        val phone = Phone(ready = false)
+        phone.forget("studio")
+        assertEquals(listOf("forget studio", "reply forgotten", "setup"), phone.events)
+        assertEquals(listOf("laptop"), phone.paired)
+        assertTrue(phone.switchLogged.isEmpty())
+        assertEquals(listOf("setup" to mapOf("operation_id" to "forget-1")), phone.logged)
+    }
+
+    @Test fun aStorageFailureLeavesTheActiveComputerOpen() {
+        val phone = Phone(ready = false)
+        phone.storageFailure = true
+        phone.forget("studio")
+        assertEquals(listOf("reply OpenAIDE could not forget that computer. Try again."), phone.events)
+        assertEquals(listOf("studio", "laptop"), phone.paired)
+        assertEquals("store", phone.logged.single().second["error_class"])
+    }
+
     @Test fun aCancelKeepsThePairing() {
         val phone = Phone()
         phone.forget("studio")
@@ -106,7 +128,7 @@ class ComputerForgetTest {
         assertEquals(listOf("connect null", "reply Your local workspace could not start."), phone.events)
         assertEquals(listOf("studio", "laptop"), phone.paired)
         assertEquals("studio", phone.inUse)
-        assertTrue(phone.logged.isEmpty())
+        assertEquals("switch_failed", phone.logged.single().second["cause"])
         // An id unsafe to log is replaced, and the switch still logs under one id.
         val ids = phone.switchLogged.map { it.second.getValue("operation_id") }.toSet()
         assertEquals(1, ids.size)
