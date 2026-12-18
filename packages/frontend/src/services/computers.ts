@@ -57,7 +57,7 @@ export type ComputersCapability = {
   use(id: string | undefined, operationId?: string): Promise<ComputerSwitchResult>;
   /** Ends a switch that is still connecting; absent where a switch cannot be cancelled. */
   cancel?(): Promise<void>;
-  /** Forgetting the computer in use moves to this device first. */
+  /** Forgetting the computer in use returns to this device or to setup if it isn't ready. */
   forget(id: string): Promise<void>;
   /** An empty name restores the original. */
   rename?(id: string, name: string): Promise<void>;

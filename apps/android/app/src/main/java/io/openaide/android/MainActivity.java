@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -75,7 +74,6 @@ public final class MainActivity extends Activity {
         super.onCreate(savedState);
         backNavigation = new BackNavigation(this, () -> browser, this::backThroughHistory);
         camera = new CameraCapture(this);
-        SharedPreferences preferences = getSharedPreferences("connection", MODE_PRIVATE);
         connections = new ConnectionStore(this);
         try { profile = connections.load(); }
         catch (RuntimeException error) { profile = ConnectionProfile.local(); credentialsUnavailable = true; }
@@ -95,8 +93,14 @@ public final class MainActivity extends Activity {
         if (credentialsUnavailable) openSetup("welcome");
         else if (getIntent().getBooleanExtra("show_settings", false)) showSettings("remote");
         else if (getIntent().getBooleanExtra(AppUpdates.EXTRA_SHOW, false)) showSettings("general");
-        else if (preferences.getBoolean("configured", false) || checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED) requestConnection();
+        else if (shouldReconnect()) requestConnection();
         else openSetup("welcome");
+    }
+
+    /** Only installations predating the saved workspace choice infer it from Termux permission. */
+    private boolean shouldReconnect() {
+        return getSharedPreferences("connection", MODE_PRIVATE).getBoolean("configured",
+            checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED);
     }
 
     private void showConnection() {
@@ -178,9 +182,10 @@ public final class MainActivity extends Activity {
         profile = connections.load();
         credentialsUnavailable = false;
         showConnection();
-        // Forgetting the paired computer leaves no workspace to open until one is chosen.
+        connected = false;
+        // After Forget, keep the remaining choices visible without starting Termux.
         if (getSharedPreferences("connection", MODE_PRIVATE).getBoolean("configured", false)) requestConnection();
-        else openSetup("welcome");
+        else openSetup("settings");
     }
 
     /** Keeps work on this phone or an SSH Computer running, or a paired computer's Task notifications arriving, while the app is hidden. */
@@ -546,8 +551,7 @@ public final class MainActivity extends Activity {
         if (request == 5) {
             settingsOpen = false;
             if (result == RESULT_OK) changeConnection();
-            else if (browser == null && !credentialsUnavailable && (getSharedPreferences("connection", MODE_PRIVATE).getBoolean("configured", false)
-                || checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED)) requestConnection();
+            else if (browser == null && !credentialsUnavailable && shouldReconnect()) requestConnection();
             return;
         }
         if (request == FILE_REQUEST && fileCallback != null) {

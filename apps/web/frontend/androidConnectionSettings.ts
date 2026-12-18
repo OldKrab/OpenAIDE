@@ -23,7 +23,7 @@ type SwitchCommand =
   | { action: "rename_computer" | "remember_version"; id: string; value: string }
   | { action: "cancel_switch" };
 
-/** Forgetting the computer in use moves to this phone first, so it is answered like a switch. */
+/** Forgetting the computer in use can involve a switch, so it waits for the same answer. */
 const SWITCH_ACTIONS = new Set(["use_computer", "local", "cancel_switch", "forget_computer"]);
 /** Bounds a switch the phone never answers; the user can Cancel well before it. */
 const SWITCH_TIMEOUT_MS = 180_000;

@@ -36,7 +36,7 @@ final class SetupPagePolicy {
 
     /**
      * Switch commands are answered when the switch ends, not when they are accepted.
-     * Forgetting is one: forgetting the computer in use moves to this phone first.
+     * Forget can switch workspaces before removing the pairing.
      */
     private static final java.util.Set<String> SWITCH_ACTIONS = java.util.Set.of("use_computer", "use_ssh", "local", "cancel_switch", "forget_computer");
 

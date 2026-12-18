@@ -131,14 +131,18 @@ final class ConnectionStore {
 
     /**
      * Stops knowing a computer. Its trust in this phone ends when a client there removes it.
-     * Forgetting the selected one leaves this phone as the computer in use.
+     * Only direct removal of the active pairing clears the workspace choice.
+     * After a successful switch the remembered server may still match, but the phone is in use.
      */
     void forgetPaired(String id) {
         SharedPreferences.Editor edit = preferences.edit()
             .remove("alias." + id).remove("version." + id)
             .putString("servers", PairedServers.format(PairedServers.without(pairedServers(), id)));
         PairedServer selected = pairedServer();
-        if (selected != null && selected.id.equals(id)) edit.remove("server_id").remove("server_name").putBoolean("paired", false);
+        if (selected != null && selected.id.equals(id)) {
+            if (usesPaired()) edit.putBoolean("configured", false);
+            edit.remove("server_id").remove("server_name").putBoolean("paired", false);
+        }
         edit.remove(RELAY_PREFIX + id).remove(OWN_RELAY_PREFIX + id)
             .remove(LAST_CONNECTED_PREFIX + ConnectionFailure.computerKey(id)).apply();
     }
