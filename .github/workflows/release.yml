@@ -26,6 +26,12 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      # Every App Server build embeds this variable. A blank or malformed key compiles, but the
+      # released app then never updates its built-in Agents (ADR-0091).
+      - name: Require the Agent update verification key
+        env:
+          OPENAIDE_AGENT_PUBLIC_KEY: ${{ vars.OPENAIDE_AGENT_PUBLIC_KEY }}
+        run: node scripts/check-agent-update-key.mjs
       - run: npm ci
       - id: version
         name: Validate version and main ancestry
