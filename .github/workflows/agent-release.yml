@@ -74,7 +74,9 @@ jobs:
         run: |
           latest="$(gh release view --json tagName --jq .tagName)"
           unset GH_TOKEN
-          for version in $(printf '%s\n' "v$MINIMUM" "$latest" | sort -u); do
+          # Assigned first, so a failure here stops the step instead of testing nothing.
+          hosts="$(node scripts/agent-integration.mjs hosts "$AGENT" "$MINIMUM" "$latest")"
+          for version in $hosts; do
             [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|alpha|rc)\.[0-9]+)?$ ]]
             echo "$TESTED_MANIFEST  candidate/manifest.json" | sha256sum --check
             echo "$TESTED_SHA256  candidate/integration.json" | sha256sum --check

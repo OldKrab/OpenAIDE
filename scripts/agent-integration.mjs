@@ -112,6 +112,17 @@ async function plan(agent, minimum) {
   writeFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nrelease=${number}\n`, { flag: "a" });
 }
 
+/**
+ * App Server tags a candidate must pass: its declared minimum and the latest stable release.
+ * While the minimum is a prerelease, the latest stable release can be older. That App Server
+ * refuses the candidate by design, so testing it there could only fail.
+ */
+export function qualificationHosts(minimum, latestTag) {
+  const latest = latestTag?.replace(/^v/, "");
+  if (!semver.valid(minimum) || !semver.valid(latest)) throw new Error("Expected valid App Server versions");
+  return semver.gt(latest, minimum) ? [`v${minimum}`, `v${latest}`] : [`v${minimum}`];
+}
+
 export function promote(agent, dir, repository, env = process.env) {
   const key = createPrivateKey(env.AGENT_SIGNING_KEY);
   const publicBytes = Buffer.from(publicKey(key), "base64url").toString("base64");
@@ -142,7 +153,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     case "build": build(agent, args[0], args[1], Number(args[2]), dir); break;
     case "fixture": fixture(dir); break;
     case "test-fork": qualifyFork(agent, dir); break;
+    case "hosts": console.log(qualificationHosts(dir, args[0]).join("\n")); break;
     case "promote": promote(agent, dir, args[0]); break;
-    default: throw new Error("Expected plan, build, fixture, test-fork or promote");
+    default: throw new Error("Expected plan, build, fixture, test-fork, hosts or promote");
   }
 }
