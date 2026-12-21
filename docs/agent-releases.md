@@ -11,7 +11,7 @@
 5. Once that release is available, set the OpenAIDE Actions variable `AGENT_RELEASE_MINIMUMS` to a JSON object with keys `codex`, `claude-code` and `opencode`. Use the first updater-capable App Server version for each value, without a leading `v`. Leaving the variable unset disables publication. The values are OpenAIDE versions, independent of the vendor versions and the monotonically increasing per-Agent release numbers.
 6. Dispatch **Check stable Agent integrations** on `main`. Verify the three signed catalogs and the corresponding immutable assets. On the same App Server build, check that Agent Settings reports the staged version and a newly launched session sees the updated model choices.
 
-The App Server compares its stamped Cargo package version with each signed minimum using SemVer. A prerelease precedes the corresponding stable version. Raise an Agent's minimum only when a newer App Server is required. CI runs the candidate against the declared minimum and latest stable tags, once when they coincide. Each tag must contain the qualification harness. Keep the release assets and catalogs for older installations available.
+The App Server compares its stamped Cargo package version with each signed minimum using SemVer. A prerelease precedes the corresponding stable version. Raise an Agent's minimum only when a newer App Server is required. CI runs the candidate against the declared minimum and latest stable tags, once when they coincide. It skips a latest stable release older than the minimum, which happens while the minimum is a prerelease. Each tag must contain the qualification harness. Keep the release assets and catalogs for older installations available.
 
 ## Local qualification
 

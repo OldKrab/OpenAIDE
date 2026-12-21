@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { promote, publicKey, sha256 } from "./agent-integration.mjs";
+import { promote, publicKey, qualificationHosts, sha256 } from "./agent-integration.mjs";
 
 test("promotion binds the tested bytes and compatibility to one Agent and a continuous signed history", (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "agent-promotion-"));
@@ -44,4 +44,13 @@ test("promotion binds the tested bytes and compatibility to one Agent and a cont
   writeFileSync(catalog, JSON.stringify([first]));
   publish();
   assert.equal(JSON.parse(readFileSync(catalog)).length, 2);
+});
+
+test("qualifies on the latest stable App Server only when it can accept the candidate", () => {
+  assert.deepEqual(qualificationHosts("0.12.1-beta.1", "v0.12.0"), ["v0.12.1-beta.1"]);
+  assert.deepEqual(qualificationHosts("0.12.1-beta.1", "v0.12.1"), ["v0.12.1-beta.1", "v0.12.1"]);
+  assert.deepEqual(qualificationHosts("0.12.1", "v0.13.0"), ["v0.12.1", "v0.13.0"]);
+  assert.deepEqual(qualificationHosts("0.12.1", "v0.12.1"), ["v0.12.1"]);
+  // A failed release lookup must stop qualification rather than drop a host.
+  assert.throws(() => qualificationHosts("0.12.1", undefined), /valid App Server versions/);
 });
