@@ -261,5 +261,8 @@ fn a_build_without_a_verification_key_reports_that_updates_are_disabled() {
         .iter()
         .find(|entry| entry["event"] == "agent_updates_disabled")
         .expect("disabled updates must be diagnosable from the log");
-    assert_eq!(event["fields"]["error_kind"], "verification_key_unavailable");
+    assert_eq!(
+        event["fields"]["error_kind"],
+        "verification_key_unavailable"
+    );
 }
