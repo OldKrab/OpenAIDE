@@ -245,3 +245,24 @@ fn managed_opencode_launch_uses_the_locked_native_binary() {
     assert!(launch.lease.is_some());
     assert!(owner.is_provisioned(Runtime::OpenCode));
 }
+
+#[test]
+fn a_build_without_a_verification_key_reports_that_updates_are_disabled() {
+    let storage = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Provisioner::with_installer(
+        storage.path().into(),
+        Arc::new(RecordingInstaller::default()),
+    ));
+    let logs = crate::logging::capture_test_logs();
+    owner.schedule();
+    assert!(owner.statuses.updater().is_none());
+    let logs = logs.snapshot();
+    let event = logs
+        .iter()
+        .find(|entry| entry["event"] == "agent_updates_disabled")
+        .expect("disabled updates must be diagnosable from the log");
+    assert_eq!(
+        event["fields"]["error_kind"],
+        "verification_key_unavailable"
+    );
+}

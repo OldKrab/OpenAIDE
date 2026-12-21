@@ -78,7 +78,18 @@ fn observed<T>(
 
 impl Provisioner {
     pub(crate) fn schedule(self: &Arc<Self>) {
-        let Some(_) = self.releases else { return };
+        if self.releases.is_none() {
+            // Expected in developer builds. In a released app it explains why built-in
+            // Agents stay on their embedded baseline and Settings offers no check.
+            crate::logging::info(
+                "agent_updates_disabled",
+                json!({
+                    "operation": "agent/schedule_updates", "outcome": "disabled",
+                    "error_kind": "verification_key_unavailable",
+                }),
+            );
+            return;
+        }
         let weak = Arc::downgrade(self);
         self.statuses.register_updater(weak.clone());
         thread::spawn(move || {
