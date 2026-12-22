@@ -5,11 +5,11 @@
   "openaideAdapter": {
     "name": "@openaide/claude-agent-acp",
     "version": "1.11.0",
-    "commit": "65ddacbcccaf293a7fed22573055332357fe6800"
+    "commit": "1e63f1d88fbaf4e9f0b20eace4c1e27362a82c46"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.14.0",
-    "@anthropic-ai/claude-agent-sdk": "0.3.341",
+    "@anthropic-ai/claude-agent-sdk": "0.3.354",
     "diff": "9.0.0",
     "zod": "4.6.7"
   }
