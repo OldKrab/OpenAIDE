@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.1 - 2026-12-22
+
+### Agents
+- Built-in Codex, Claude Code and OpenCode now update on their own. OpenAIDE 0.12.0 included this feature, but updates were not switched on. OpenAIDE checks at startup and every six hours, and uses the new version the next time the Agent starts.
+- This release includes newer versions of Codex and Claude Code. Claude Code now lists Opus 5.6 and Sonnet 5.6.
+
+### Android
+- Forget the active computer without setting up Termux first.
+
 ## 0.12.0 - 2026-12-17
 
 ### Upgrading from 0.11.0
