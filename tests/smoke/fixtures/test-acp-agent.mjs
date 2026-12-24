@@ -274,6 +274,17 @@ async function runPrompt(message) {
     return;
   }
 
+  if (text.includes("smoke:phone-file-link")) {
+    for (let index = 0; index < 30; index++) {
+      textUpdate(sessionId, "agent_message_chunk",
+        `Section ${index}. ` + "A paragraph of chat history. ".repeat(18)
+          + (index === 27 ? "\n\n[Read instructions](README.md)" : ""),
+        `agent-${promptNumber}-${index}`);
+    }
+    respond(message.id, { stopReason: "end_turn", userMessageId: message.params.messageId });
+    session.activePrompts.delete(String(message.id));
+    return;
+  }
   if (text.includes("smoke:file-viewer-layout")) {
     const downloadPath = text.split("\n")
       .find((line) => line.startsWith("download-file:"))?.slice("download-file:".length);

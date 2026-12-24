@@ -458,7 +458,11 @@ body[data-input-modality="pointer"] button:focus-visible {
 /* Phone top bar: the Project files entry is an icon with a count. An open panel or the Project
    page has its own header, so the bar gives way to it. */
 @media (max-width: 760px) {
-  body[data-shell="web"] .web-workbench-shell:has(.task-work-stack[data-file-viewer="open"], .project-files-page) > .mobile-workbench-bar {
+  /* Keep the bar’s space underneath the overlay. Growing Chat can clamp a near-end offset. */
+  body[data-shell="web"] .web-workbench-shell:has(.task-work-stack[data-file-viewer="open"]) > .mobile-workbench-bar {
+    visibility: hidden;
+  }
+  body[data-shell="web"] .web-workbench-shell:has(.project-files-page) > .mobile-workbench-bar {
     display: none;
   }
   body[data-shell="web"] .mobile-workbench-bar .project-files-entry {
