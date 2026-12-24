@@ -91,7 +91,7 @@ test("opens a Chat file link beside Chat, keeps Plan on Chat, and returns from P
   if (await hidePlan.isVisible()) await hidePlan.click();
   await readme.click();
   await expect(fileViewer).toBeVisible();
-  // A phone shows one file at a time: File Tabs give way to the list behind "Files".
+  // A phone shows one file at a time: a direct link leads back to Chat.
   await expect(fileViewer.getByRole("tab", { name: "README.md" })).toBeHidden();
   await expect(fileViewer.getByRole("button", { name: "Show Markdown preview" })).toBeVisible();
   const overflow = await fileViewer.evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -127,8 +127,6 @@ test("opens a Chat file link beside Chat, keeps Plan on Chat, and returns from P
   await fileViewer.getByRole("button", { name: "Quote only", exact: true }).click();
   // The quote stays marked on its line, and the way back says a comment is waiting.
   await expect(fileViewer.getByRole("button", { name: "Quoted lines: add a comment or remove" })).toBeVisible();
-  await panel.getByRole("button", { name: "Files", exact: true }).first().click();
-  await page.screenshot({ path: path.join(shots, "phone-file-list.png") });
   await panel.getByRole("button", { name: "Chat · 1 comment", exact: true }).click();
   const composer = page.getByRole("textbox", { name: "Message" });
   await expect(composer).toBeVisible();
@@ -158,6 +156,53 @@ test("opens a Chat file link beside Chat, keeps Plan on Chat, and returns from P
   expect(gap.drawer.y - barBottom, `Plan started ${gap.drawer.y - barBottom}px below the bar`).toBeLessThan(16);
 });
 
+
+test("phone file link returns to the same reading position in one Back", async ({ page }) => {
+  test.skip(process.env.OPENAIDE_SMOKE_FRONTEND === "desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${harness.baseUrl}/new-task`);
+  const editor = page.getByRole("textbox", { name: "Message" });
+  await editor.fill("smoke:phone-file-link");
+  await page.getByLabel("Send message").click();
+  const link = page.getByRole("link", { name: "Read instructions" });
+  await expect(link).toBeVisible();
+  const list = page.locator(".message-list");
+  // Newly mounted rows can change the scroll range after a wheel gesture. Measure the
+  // visible link once its position has settled, independent of estimated row heights.
+  const position = () => link.evaluate(async el => {
+    let top = el.getBoundingClientRect().top;
+    for (let stable = 0; stable < 5;) {
+      await new Promise(requestAnimationFrame);
+      const next = el.getBoundingClientRect().top;
+      stable = next === top ? stable + 1 : 0;
+      top = next;
+    }
+    return top;
+  });
+  const distanceFromEnd = () => list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(distanceFromEnd).toBeLessThanOrEqual(2);
+
+  // First stay closer to the end than the height of the phone toolbar. Then read farther
+  // up, where losing measured heights of offscreen rows would put a different message here.
+  for (const amount of [40, 280]) {
+    const initial = await distanceFromEnd();
+    await list.hover();
+    await page.mouse.wheel(0, -amount);
+    await expect.poll(distanceFromEnd).toBeGreaterThan(initial + amount / 2);
+    await expect(link).toBeInViewport();
+    const before = await position();
+    await link.click();
+    await expect(page.getByRole("group", { name: "File Viewer" })).toBeVisible();
+    // Android sends this event for system Back. The toolbar path is covered with a quote above.
+    await page.evaluate(() => window.dispatchEvent(new Event("openaide:back", { cancelable: true })));
+    await expect(editor).toBeVisible();
+    await expect(link).toBeInViewport();
+    expect(await position()).toBeCloseTo(before, 0);
+  }
+  // A subsequent visit from the header should start at the list.
+  await page.getByRole("button", { name: /^Project files/ }).click();
+  await expect(page.getByRole("complementary", { name: "Files", exact: true })).toBeVisible();
+});
 
 test("downloads current binary bytes through a relative symlink link and retries missing files", async ({ page }) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "openaide-download-test-"));
@@ -498,6 +543,7 @@ test("reviews changes and files beside Chat, comments on lines, and browses a Pr
     await expect(panel.getByRole("complementary", { name: "Files", exact: true })).toBeHidden();
     await panel.locator(".project-files-back").click();
     await expect(panel.getByRole("complementary", { name: "Files", exact: true })).toBeVisible();
+    await page.screenshot({ path: path.join(shots, "phone-file-list.png") });
     await changesView.click();
     await expect(panel.getByRole("complementary", { name: "Changed files" })).toBeVisible();
     await page.screenshot({ path: path.join(shots, "project-phone-list.png") });

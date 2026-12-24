@@ -499,10 +499,9 @@
   }
 }
 
-/* Phone viewport: File Viewer uses the page. Container queries are off while the panel exists. */
+/* Overlay the phone reader. Chat stays measurable under visibility: hidden below so the
+   virtualizer never replaces measured row heights with zero while the reader is open. */
 @media (max-width: 760px) {
-  .task-work-stack[data-file-viewer="open"] > .task-work-stack-header,
-  .task-work-stack[data-file-viewer="open"] > .task-workbench,
   .task-work-stack[data-file-viewer="open"] .task-panel-splitter,
   .task-work-stack[data-file-viewer="collapsed"] > .task-panel {
     display: none;
@@ -523,8 +522,7 @@
   }
 
   .task-work-stack[data-file-viewer="open"] > .task-panel {
-    position: relative;
-    inset: auto;
+    position: fixed;
     width: 100%;
     border-left: 0;
     contain: none;

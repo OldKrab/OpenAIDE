@@ -141,7 +141,9 @@ export function ProjectFilesPanel({
   const [view, setView] = useState<View>(
     variant === "task" ? "changes" : "files",
   );
-  const [phonePage, setPhonePage] = useState<"list" | "reader">("list");
+  // A file opened directly from Chat has no intervening list in the phone's history.
+  const [phoneScreen, setPhoneScreen] = useState<"list" | "reader" | "chatReader">("list");
+  const phonePage = phoneScreen === "list" ? "list" : "reader";
   const [preferences, setPreferences] = useState(readFilePreferences);
   const [closedFolders, setClosedFolders] = useState(new Set<string>());
   const [folded, setFolded] = useState(new Set<string>());
@@ -171,11 +173,17 @@ export function ProjectFilesPanel({
   const home =
     variant === "task" ? workspace.taskWorkspace : workspace.id === "root";
 
-  useBackNavigation(
-    narrow && !collapsed && phonePage === "reader",
-    () => setPhonePage("list"),
-    110,
-  );
+  function goBack() {
+    const toList = phoneScreen === "reader";
+    console.info(`project_files_back screen=${phoneScreen} destination=${toList ? "list" : variant === "task" ? "chat" : "project"}`);
+    if (toList) setPhoneScreen("list");
+    else onClose();
+  }
+  useBackNavigation(narrow && !collapsed && phonePage === "reader", goBack, 110);
+  // Closing releases file handles. The header must reopen on the list.
+  useEffect(() => {
+    if (collapsed) setPhoneScreen("list");
+  }, [collapsed]);
   // Per-workspace view state must not leak into the workspace selected next.
   useEffect(() => {
     setClosedFolders(new Set());
@@ -183,7 +191,7 @@ export function ProjectFilesPanel({
     setExpanded(new Set());
     setRevealed(undefined);
     setShownDiff(undefined);
-    setPhonePage("list");
+    setPhoneScreen("list");
   }, [workspace.id]);
 
   function relative(path: string) {
@@ -225,9 +233,9 @@ export function ProjectFilesPanel({
       .filter((part) => part && part !== ".");
     return parts.includes("..") ? undefined : parts.join("/");
   }
-  function openFile(path: string, line?: number) {
+  function openFile(path: string, line?: number, fromChat = false) {
     setView("files");
-    setPhonePage("reader");
+    setPhoneScreen(fromChat && narrow ? "chatReader" : "reader");
     setRevealed(undefined);
     const existing = viewer.tabs.find(
       (tab) => relative(tab.displayPath) === path,
@@ -248,12 +256,12 @@ export function ProjectFilesPanel({
     if (path === undefined) return;
     viewer.closeTab(tab.handle);
     setView("files");
-    setPhonePage("list");
+    setPhoneScreen("list");
     setRevealed({ path, sequence: ++reveals.current });
   }
   function openChange(path: string) {
     setView("changes");
-    setPhonePage("reader");
+    setPhoneScreen("reader");
     setShownDiff(path);
     if (preferences.mode === "file") return;
     setFolded((old) => {
@@ -266,7 +274,7 @@ export function ProjectFilesPanel({
     );
   }
   useEffect(() => {
-    if (fileRequest) openFile(relative(fileRequest.path), fileRequest.line);
+    if (fileRequest) openFile(relative(fileRequest.path), fileRequest.line, true);
   }, [fileRequest?.sequence]);
   useEffect(() => {
     if (searchRequest) setPalette(searchRequest.mode);
@@ -326,12 +334,10 @@ export function ProjectFilesPanel({
     <button
       type="button"
       className="project-files-back"
-      onClick={() =>
-        phonePage === "reader" ? setPhonePage("list") : onClose()
-      }
+      onClick={goBack}
     >
       <ArrowLeft aria-hidden="true" size={16} />
-      {phonePage === "reader"
+      {phoneScreen === "reader"
         ? shown === "changes"
           ? "Changes"
           : "Files"
