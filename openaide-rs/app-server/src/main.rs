@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
+use openaide_app_server::app_server_client::launch_handoff::IncompatibleServerPolicy;
 use openaide_app_server::instance_env;
 use openaide_app_server::protocol_edge::stdio::{
     AcpHostRequestTransport, ProtocolEdgeStdioDispatcher,
@@ -62,7 +63,13 @@ fn main() {
             return;
         }
         Ok(APP_SERVER_HANDOFF_MODE) => {
-            run_protocol_edge_stdio(storage_root, ProtocolEdgeStartup::LocalHttpHandoff);
+            // A background reconnect must not reverse another window's upgrade.
+            let policy = if arguments.first().map(String::as_str) == Some("--recover") {
+                IncompatibleServerPolicy::Report
+            } else {
+                IncompatibleServerPolicy::Replace
+            };
+            run_protocol_edge_stdio(storage_root, ProtocolEdgeStartup::LocalHttpHandoff(policy));
             return;
         }
         Ok(SHELL_CONTROL_STDIO_MODE) => {
@@ -199,7 +206,7 @@ fn with_roots(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProtocolEdgeStartup {
     Plain,
-    LocalHttpHandoff,
+    LocalHttpHandoff(IncompatibleServerPolicy),
 }
 
 fn run_protocol_edge_stdio(storage_root: PathBuf, startup: ProtocolEdgeStartup) {
@@ -220,10 +227,15 @@ fn run_protocol_edge_stdio(storage_root: PathBuf, startup: ProtocolEdgeStartup) 
     };
     let launch_lock = match startup {
         ProtocolEdgeStartup::Plain => None,
-        ProtocolEdgeStartup::LocalHttpHandoff => {
-            match app_server_handoff::attach_or_launch(&state_root, &runtime_root) {
+        ProtocolEdgeStartup::LocalHttpHandoff(policy) => {
+            match app_server_handoff::attach_or_launch(&state_root, &runtime_root, policy) {
                 app_server_handoff::HandoffStart::Attached(connection) => {
                     log_startup_phase(&startup_started, "attached_existing");
+                    app_server_handoff::print_connection_or_exit(&connection);
+                    return;
+                }
+                app_server_handoff::HandoffStart::VersionConflict(connection) => {
+                    log_startup_phase(&startup_started, "recovery_version_conflict");
                     app_server_handoff::print_connection_or_exit(&connection);
                     return;
                 }
@@ -236,7 +248,7 @@ fn run_protocol_edge_stdio(storage_root: PathBuf, startup: ProtocolEdgeStartup) 
     };
     let host_request_transport = match startup {
         ProtocolEdgeStartup::Plain => AcpHostRequestTransport::Stdio,
-        ProtocolEdgeStartup::LocalHttpHandoff => AcpHostRequestTransport::Stdio,
+        ProtocolEdgeStartup::LocalHttpHandoff(_) => AcpHostRequestTransport::Stdio,
     };
     let mut dispatcher = match ProtocolEdgeStdioDispatcher::try_new_with_host_request_transport(
         state_root.clone(),
@@ -275,7 +287,7 @@ fn run_protocol_edge_stdio(storage_root: PathBuf, startup: ProtocolEdgeStartup) 
             }
         };
     log_startup_phase(&startup_started, "endpoint_published");
-    if startup == ProtocolEdgeStartup::LocalHttpHandoff {
+    if matches!(startup, ProtocolEdgeStartup::LocalHttpHandoff(_)) {
         app_server_handoff::print_connection_or_exit(
             &published_endpoint
                 .local_http_connection()
@@ -287,7 +299,7 @@ fn run_protocol_edge_stdio(storage_root: PathBuf, startup: ProtocolEdgeStartup) 
     let _launch_lock = launch_lock;
     match startup {
         ProtocolEdgeStartup::Plain => protocol_edge_process::run_stdio(dispatcher),
-        ProtocolEdgeStartup::LocalHttpHandoff => {
+        ProtocolEdgeStartup::LocalHttpHandoff(_) => {
             protocol_edge_process::run_local_http_handoff(dispatcher, || {
                 if let Err(error) = published_endpoint.shutdown_when_requested() {
                     openaide_app_server::logging::error(
