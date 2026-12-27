@@ -234,6 +234,7 @@ export function remappedTaskNavigationActions(context: StateSubscriptionMappingC
       tasks: mapped.tasks,
       sessions: mapped.sessions,
       groups: mapped.groups,
+      recentProjectIds: navigation.recentProjectIds,
       refreshing: mapped.refreshing,
       refreshError: mapped.refreshError,
       recoveryKind: mapped.recoveryKind,

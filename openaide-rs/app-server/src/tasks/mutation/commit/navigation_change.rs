@@ -14,6 +14,7 @@ pub(super) fn navigation_change(
 ) -> Option<Box<TaskRow>> {
     let changed = fields.summary
         || fields.lifecycle
+        || original.last_user_send_at != task.last_user_send_at
         || original.pinned != task.pinned
         || original.worktree_id != task.worktree_id
         || original.project_root != task.project_root

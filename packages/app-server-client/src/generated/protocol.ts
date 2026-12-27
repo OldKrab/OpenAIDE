@@ -1807,6 +1807,11 @@ revision: number,
  */
 groupOrder?: Array<ProjectId>,
 /**
+ * Tasks view Projects with accepted user messages, newest Send first. Omitted when
+ * unchanged. The New Task picker can skip unavailable Projects without losing its next choice.
+ */
+recentProjectIds?: Array<ProjectId>,
+/**
  * Groups removed from the view.
  */
 removedGroups: Array<ProjectId>,
@@ -2484,4 +2489,4 @@ export type TypedServerRequest<M extends ServerRequestMethod> = ServerRequestEnv
   method: M;
 };
 
-export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 7 };
+export const APP_SERVER_PROTOCOL_VERSION: ProtocolVersion = { major: 5, minor: 8 };

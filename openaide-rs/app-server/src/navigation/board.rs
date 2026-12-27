@@ -1,6 +1,6 @@
 //! Every Navigation row in memory, and where each one is shown.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use openaide_app_server_protocol::ids::{ProjectId, TaskId};
 use openaide_app_server_protocol::snapshot::{TaskNavigationEntry, TaskSummary};
@@ -18,6 +18,7 @@ use crate::storage::records::TaskRecord;
 pub struct TaskRow {
     summary: TaskSummary,
     project_label: String,
+    pub(super) last_send: Option<i128>,
     /// The Native Session this Task owns. Every Task owns its session, also an archived, a
     /// prepared or a deleted one, so archiving cannot bring the session back as a second row.
     session: Option<NativeSessionRef>,
@@ -25,6 +26,11 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
+    fn send(&self) -> Option<(&ProjectId, i128)> {
+        self.section?;
+        Some((&self.summary.project_id, self.last_send?))
+    }
+
     pub(crate) fn from_record(record: &TaskRecord) -> Self {
         Self::new(record, project_task_summary(record.clone()))
     }
@@ -43,6 +49,19 @@ impl TaskRow {
             None
         };
         Self {
+            // Older Tasks only retained text history. Never infer a Send from Agent activity.
+            last_send: record
+                .last_user_send_at
+                .as_deref()
+                .or_else(|| {
+                    record
+                        .composer_history
+                        .entries()
+                        .iter()
+                        .find(|entry| !entry.entry_id.starts_with("queued_message_"))
+                        .map(|entry| entry.accepted_at.as_str())
+                })
+                .and_then(crate::time::activity_millis),
             project_label: ProjectIdentity::from_workspace_root(
                 record
                     .project_root
@@ -68,6 +87,7 @@ impl TaskRow {
         section: Option<TaskNavigationSection>,
     ) -> Self {
         Self {
+            last_send: None,
             project_label: format!("{} label", summary.project_id.as_str()),
             summary,
             session,
@@ -148,6 +168,8 @@ pub(super) type SectionRows = HashMap<ProjectId, ProjectRows>;
 #[derive(Default)]
 pub(super) struct Board {
     tasks: HashMap<TaskId, TaskRow>,
+    // One entry per Open or Archived Task, independent of the visible history window.
+    sends: HashMap<ProjectId, BTreeSet<(i128, TaskId)>>,
     sessions: HashMap<NativeSessionRef, SessionRow>,
     owners: HashMap<NativeSessionRef, HashSet<TaskId>>,
     /// `None` shows every Agent's rows, for gateways built without an Agent registry.
@@ -256,13 +278,40 @@ impl Board {
         }
     }
 
+    pub(super) fn last_send(&self, project: &ProjectId) -> Option<i128> {
+        self.sends.get(project)?.last().map(|(at, _)| *at)
+    }
+
+    fn forget_send(&mut self, row: &TaskRow, touched: &mut Touched) {
+        if let Some((project, at)) = row.send() {
+            if let Some(sends) = self.sends.get_mut(project) {
+                sends.remove(&(at, row.summary.task_id.clone()));
+                if sends.is_empty() {
+                    self.sends.remove(project);
+                }
+            }
+            touched.add(project);
+        }
+    }
+
     fn set_task(&mut self, row: TaskRow, touched: &mut Touched) {
         let task_id = row.summary.task_id.clone();
         let session = row.session.clone();
-        let previous_session = self
-            .tasks
-            .insert(task_id.clone(), row)
-            .and_then(|previous| previous.session);
+        let previous = self.tasks.remove(&task_id);
+        if previous.as_ref().and_then(TaskRow::send) != row.send() {
+            if let Some(old) = &previous {
+                self.forget_send(old, touched);
+            }
+            if let Some((project, at)) = row.send() {
+                self.sends
+                    .entry(project.clone())
+                    .or_default()
+                    .insert((at, task_id.clone()));
+                touched.add(project);
+            }
+        }
+        let previous_session = previous.and_then(|previous| previous.session);
+        self.tasks.insert(task_id.clone(), row);
         self.place_task(&task_id, touched);
         if previous_session != session {
             self.move_ownership(&task_id, previous_session, session, touched);
@@ -273,6 +322,7 @@ impl Board {
         let Some(row) = self.tasks.remove(task_id) else {
             return;
         };
+        self.forget_send(&row, touched);
         self.place_task(task_id, touched);
         self.move_ownership(task_id, row.session, None, touched);
     }

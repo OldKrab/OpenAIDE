@@ -322,6 +322,7 @@ fn task_record(task_id: &str, workspace_root: &str, updated_at: &str) -> TaskRec
         updated_at: updated_at.to_string(),
         last_activity: updated_at.to_string(),
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_id: "agent-a".to_string(),

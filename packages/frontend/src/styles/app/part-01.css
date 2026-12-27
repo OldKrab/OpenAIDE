@@ -456,6 +456,13 @@ body[data-shell="desktop"] .task-header[data-desktop-window="macos"] > :not(.tas
   padding: 4px 7px;
 }
 
+.new-task-project-heading {
+  padding: 8px 7px 4px;
+  color: var(--oa-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .new-task-project-menu-toolbar strong {
   font-size: 12px;
   font-weight: 600;

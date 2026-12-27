@@ -476,6 +476,7 @@ function emptyNativeSessions(current?: NativeSessionsState): NativeSessionsState
   return {
     items: current?.items ?? [],
     groups: current?.groups ?? [],
+    recentProjectIds: current?.recentProjectIds,
     loading: false,
     loaded: current?.loaded ?? false,
   };

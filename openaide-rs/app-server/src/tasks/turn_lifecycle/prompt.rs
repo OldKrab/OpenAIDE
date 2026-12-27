@@ -94,6 +94,7 @@ impl TaskTurnLifecycle {
                     task.active_turn_started_at = Some(now.clone());
                     task.agent_session_id = Some(session.session_id.clone());
                     task.updated_at = now.clone();
+                    task.last_user_send_at = Some(now.clone());
                     task.last_activity = now;
                     Ok(TaskMutationResult::Changed)
                 });

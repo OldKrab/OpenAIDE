@@ -526,6 +526,9 @@ pub struct TaskRecord {
         skip_serializing_if = "TaskPermissionPolicy::is_ask_every_time"
     )]
     pub permission_policy: TaskPermissionPolicy,
+    /// Last accepted Send, including file-only messages. Agent activity and replay never update it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_send_at: Option<String>,
     /// Bounded accepted text recall kept separate from replaceable Native Session Chat.
     #[serde(default, skip_serializing_if = "ComposerHistory::is_empty")]
     pub composer_history: ComposerHistory,
@@ -626,6 +629,8 @@ impl<'de> Deserialize<'de> for TaskRecord {
             #[serde(default)]
             permission_policy: TaskPermissionPolicy,
             #[serde(default)]
+            last_user_send_at: Option<String>,
+            #[serde(default)]
             composer_history: ComposerHistory,
             #[serde(default)]
             message_queue: TaskMessageQueueRecord,
@@ -700,6 +705,7 @@ impl<'de> Deserialize<'de> for TaskRecord {
             updated_at: stored.updated_at,
             last_activity: stored.last_activity,
             permission_policy: stored.permission_policy,
+            last_user_send_at: stored.last_user_send_at,
             composer_history: stored.composer_history,
             message_queue: stored.message_queue,
             agent_id: stored.agent_id,

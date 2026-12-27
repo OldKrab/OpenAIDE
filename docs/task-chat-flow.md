@@ -142,6 +142,8 @@ Selection priority is:
 
 App Server returns the global defaults in the initialized client snapshot. Frontend adopts them only when it has no retained choice and validates them against the Project and Agent collections. The first successful Send for a New Task updates the state-root defaults to that Task's Project and Agent. Connected clients retain their own selections, and no separate preference request is involved. Protocol fields distinguish persisted defaults from deterministic collection fallbacks.
 
+The New Task Project picker keeps this selection independent of display order. **Recent** shows up to three available Projects by latest accepted User Send, including attachment-only messages and queued messages at delivery. Open and Archived Tasks count across worktrees. Agent activity and Native Session replay do not count. **Other projects** and then **Unavailable** follow in case-insensitive label order. The Tasks Navigation frame carries the visible Project identities with Sends in recency order when it changes, independently of sidebar group order and history limits. Older servers without this field show the alphabetical list with unavailable folders last.
+
 ## New Task Lifecycle
 
 ### Client initialization

@@ -24,6 +24,7 @@ pub(super) struct View {
     pub(super) params: NavigationViewParams,
     sent: HashMap<ProjectId, GroupSent>,
     group_order: Vec<ProjectId>,
+    recent_projects: Vec<ProjectId>,
     /// Whether the last diff split the groups into zones.
     zones: bool,
 }
@@ -62,6 +63,7 @@ impl View {
             params,
             sent: HashMap::new(),
             group_order: Vec::new(),
+            recent_projects: Vec::new(),
             zones: false,
         }
     }
@@ -74,6 +76,7 @@ impl View {
     pub(super) fn reset(&mut self) {
         self.sent.clear();
         self.group_order.clear();
+        self.recent_projects.clear();
     }
 
     /// The history limit this view applies to a Project. Discovery lists every shown Project
@@ -140,6 +143,7 @@ impl View {
         &mut self,
         rows: &HashMap<ProjectId, ProjectRows>,
         discovery: impl Fn(&ProjectId) -> ProjectDiscovery,
+        last_send: impl Fn(&ProjectId) -> Option<i128>,
         touched: &Touched,
         hold: Option<&Hold>,
     ) -> Option<NavigationFrame> {
@@ -242,7 +246,24 @@ impl View {
             self.sent.remove(removed);
         }
         let order_changed = self.group_order != group_order;
-        if groups.is_empty() && removed_groups.is_empty() && !order_changed {
+        // The picker follows user Sends, independently of sidebar activity and holds.
+        let mut recent_project_ids = None;
+        if tasks {
+            let mut recent: Vec<_> = group_order
+                .iter()
+                .filter_map(|id| Some((std::cmp::Reverse(last_send(id)?), id)))
+                .collect();
+            recent.sort_unstable();
+            if recent.iter().map(|(_, id)| *id).ne(&self.recent_projects) {
+                self.recent_projects = recent.into_iter().map(|(_, id)| id.clone()).collect();
+                recent_project_ids = Some(self.recent_projects.clone());
+            }
+        }
+        if groups.is_empty()
+            && removed_groups.is_empty()
+            && !order_changed
+            && recent_project_ids.is_none()
+        {
             return None;
         }
         let frame = NavigationFrame {
@@ -250,6 +271,7 @@ impl View {
             // The owner stamps the revision.
             revision: 0,
             group_order: order_changed.then(|| group_order.clone()),
+            recent_project_ids,
             removed_groups,
             groups,
         };

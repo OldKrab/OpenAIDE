@@ -131,6 +131,11 @@ pub struct NavigationFrame {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub group_order: Option<Vec<ProjectId>>,
+    /// Tasks view Projects with accepted user messages, newest Send first. Omitted when
+    /// unchanged. The New Task picker can skip unavailable Projects without losing its next choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recent_project_ids: Option<Vec<ProjectId>>,
     /// Groups removed from the view.
     #[serde(default)]
     pub removed_groups: Vec<ProjectId>,

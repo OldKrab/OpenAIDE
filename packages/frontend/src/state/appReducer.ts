@@ -51,6 +51,7 @@ type AppActionPayload =
       tasks: TaskSummary[];
       sessions: AgentListedSession[];
       groups: NavigationGroupState[];
+      recentProjectIds?: string[];
       refreshing: boolean;
       refreshError?: string;
       recoveryKind?: NativeSessionsState["recoveryKind"];
@@ -358,6 +359,7 @@ function reduceGlobalState(state: AppState, action: GlobalAction): AppState {
         ...(action.archived ? state.archivedNativeSessions : state.newTask.nativeSessions),
         items: action.sessions,
         groups: action.groups,
+        recentProjectIds: action.recentProjectIds,
         loaded: true,
         loading: action.refreshing,
         nextCursor: undefined,

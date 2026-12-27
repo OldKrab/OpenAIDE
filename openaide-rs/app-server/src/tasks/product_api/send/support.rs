@@ -20,6 +20,7 @@ impl TaskProductApi {
         attachments: Vec<crate::protocol::model::Attachment>,
         created_at: &str,
     ) -> Result<(), crate::protocol::errors::RuntimeError> {
+        ctx.task_mut().last_user_send_at = Some(created_at.to_string());
         ctx.append_chat_message(ChatMessage {
             cursor: String::new(),
             identity: identity.to_string(),
