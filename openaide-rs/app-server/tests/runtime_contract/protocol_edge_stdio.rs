@@ -215,6 +215,13 @@ fn app_server_handoff_user_can_create_new_task_and_send_first_prompt() {
     );
     assert_eq!(sent["task"]["task"]["hasMessages"], true);
 
+    // A fresh client must see both promoted defaults without restarting the server.
+    let next = post_local_http_initialize(endpoint_url, auth_token, "fresh-client");
+    assert_eq!(
+        next[0]["result"]["result"]["snapshot"]["global"]["newTaskDefaults"],
+        json!({ "agentId": PROCESS_TEST_AGENT_ID, "projectId": project_id })
+    );
+
     child.kill().expect("stop handoff runtime");
     let _ = child.wait();
 }

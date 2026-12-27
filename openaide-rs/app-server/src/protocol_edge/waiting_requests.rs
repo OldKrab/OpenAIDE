@@ -13,6 +13,8 @@ use serde_json::Value;
 use openaide_app_server_protocol::settings::{ResetTaskHistoryParams, ResetTaskHistoryResult};
 use openaide_app_server_protocol::support::SupportRecoverStuckSessionsParams;
 
+use crate::global_state::GlobalAreas;
+
 use super::off_lock::{Request, Step};
 use super::RpcGateway;
 
@@ -92,14 +94,36 @@ impl RpcGateway {
         let cancel = self.task_cancel.clone();
         let config = self.task_set_config_option.clone();
         Claim::Break(match request.method.as_str() {
-            TASK_SEND => self.outside(request, params, move |client, params| {
-                send.send_for_client(client, params)
-                    .map(|accepted| TaskSendResult {
-                        task: accepted.task,
-                        turn_id: accepted.turn_id,
-                        user_message_id: accepted.user_message_id,
-                    })
-            }),
+            TASK_SEND => {
+                // Keep the promotion decision internal while serializing the typed reply off-lock.
+                #[derive(serde::Serialize)]
+                #[serde(transparent)]
+                struct SendReply {
+                    result: TaskSendResult,
+                    #[serde(skip)]
+                    promoted_new_task: bool,
+                }
+                self.outside_then(
+                    request,
+                    params,
+                    move |client, params| {
+                        send.send_for_client(client, params)
+                            .map(|accepted| SendReply {
+                                result: TaskSendResult {
+                                    task: accepted.task,
+                                    turn_id: accepted.turn_id,
+                                    user_message_id: accepted.user_message_id,
+                                },
+                                promoted_new_task: accepted.promoted_new_task,
+                            })
+                    },
+                    |gateway, _, reply| {
+                        if reply.promoted_new_task {
+                            gateway.publish_global_state(GlobalAreas::NEW_TASK_DEFAULTS);
+                        }
+                    },
+                )
+            }
             TASK_QUEUE_APPEND => self.outside(request, params, move |client, params| {
                 send.queue_append_for_client(client, params)
                     .map(|task| TaskQueueAppendResult { task })

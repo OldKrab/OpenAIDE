@@ -12,14 +12,21 @@ pub(crate) struct CommittedSend {
     task_id: String,
     turn_id: TurnId,
     user_message_id: MessageId,
+    promoted_new_task: bool,
 }
 
 impl CommittedSend {
-    pub(super) fn new(task_id: String, turn_id: TurnId, user_message_id: MessageId) -> Self {
+    pub(super) fn new(
+        task_id: String,
+        turn_id: TurnId,
+        user_message_id: MessageId,
+        promoted_new_task: bool,
+    ) -> Self {
         Self {
             task_id,
             turn_id,
             user_message_id,
+            promoted_new_task,
         }
     }
 
@@ -41,6 +48,7 @@ impl CommittedSend {
     pub(super) fn accepted(&self, api: &TaskProductApi) -> Result<TaskSendAccepted, ProtocolError> {
         let snapshot = build_snapshot(&api.store, &self.task_id, 100).map_err(storage_error)?;
         Ok(TaskSendAccepted {
+            promoted_new_task: self.promoted_new_task,
             task: api.project_task_snapshot(snapshot)?,
             turn_id: self.turn_id.clone(),
             user_message_id: self.user_message_id.clone(),

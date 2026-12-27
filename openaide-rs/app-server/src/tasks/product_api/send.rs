@@ -274,13 +274,17 @@ impl TaskProductApi {
                         "agent_id": defaults.agent_id.as_ref().map(|id| id.as_str()),
                         "outcome": "error",
                         "duration_ms": defaults_write_started_at.elapsed().as_millis(),
-                        "error": error.to_string(),
+                        "error": error.reason(),
                     }),
                 ),
             }
         }
-        let committed_send =
-            CommittedSend::new(task_id.clone(), turn_id.clone(), user_message_id.clone());
+        let committed_send = CommittedSend::new(
+            task_id.clone(),
+            turn_id.clone(),
+            user_message_id.clone(),
+            promoted_new_task,
+        );
         // Materialize the authoritative acceptance response before ACP work can
         // contend with session/storage resources. The Turn is already durable,
         // so the background start is launched regardless of snapshot success.
@@ -403,6 +407,7 @@ impl TaskProductApi {
         let snapshot = crate::tasks::snapshot::build_snapshot(&self.store, &task_id, 100)
             .map_err(storage_error)?;
         let accepted = TaskSendAccepted {
+            promoted_new_task: false,
             task: self.project_task_snapshot(snapshot)?,
             turn_id: active_turn_id,
             user_message_id,
