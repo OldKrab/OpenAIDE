@@ -110,6 +110,7 @@ fn task_record(task_id: &str, title: &str, activity: &str) -> TaskRecord {
         updated_at: activity.to_string(),
         last_activity: activity.to_string(),
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_id: "agent-a".to_string(),

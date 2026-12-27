@@ -246,6 +246,7 @@ fn log_frame_published(client: &ClientInstanceId, frame: &NavigationFrame) {
             "section": format!("{:?}", frame.section),
             "revision": frame.revision,
             "group_count": frame.groups.len(),
+            "recent_project_count": frame.recent_project_ids.as_ref().map(Vec::len),
             "row_body_count": row_body_count,
             "order_len": order_len,
         }),

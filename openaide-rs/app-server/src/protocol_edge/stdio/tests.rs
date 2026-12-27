@@ -3265,6 +3265,7 @@ fn task_record(task_id: &str) -> TaskRecord {
         updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         last_activity: "2026-01-01T00:00:00.000Z".to_string(),
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_id: "codex".to_string(),

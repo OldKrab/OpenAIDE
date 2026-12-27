@@ -1203,6 +1203,7 @@ pub(super) fn task_record(task_id: &str) -> TaskRecord {
         updated_at: "1".to_string(),
         last_activity: "1".to_string(),
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_name: "Codex".to_string(),

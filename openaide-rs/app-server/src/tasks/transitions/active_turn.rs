@@ -324,6 +324,7 @@ fn accept_queued_turn(
             .as_deref()
             .unwrap_or(task.workspace_root.as_str()),
     );
+    task.last_user_send_at = Some(now.to_string());
     task.composer_history.record(
         crate::storage::composer_history::ComposerHistoryEntryRecord {
             entry_id: message_id.to_string(),

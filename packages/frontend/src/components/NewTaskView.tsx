@@ -15,6 +15,7 @@ import type { AppState, NewTaskState, TaskComposerInput } from "../state/store";
 import { AgentIcon } from "./AgentIcon";
 import { Composer } from "./Composer";
 import { composerAttachmentReadiness, composerAvailability, composerCanSubmit } from "./composerAvailability";
+import { NewTaskProjectChoices } from "./NewTaskProjectChoices";
 import { MenuButton, Selector } from "./ComposerPrimitives";
 import type { TaskFileBrowserCallbacks } from "./appControllerCallbackTypes";
 import { NewTaskStartingView } from "./NewTaskStartingView";
@@ -356,20 +357,12 @@ export function NewTaskView({
                   <strong>Projects</strong>
                   {onAddProject ? <button onClick={() => { setOpenContextMenu(undefined); onAddProject(); }} type="button"><FolderPlus size={13} />Add</button> : null}
                 </div>
-                {projectChoices.map((project) => (
-                  <MenuButton
-                    active={state.newTask.selection.projectId === project.projectId}
-                    description={project.available === false
-                      ? `Folder unavailable · ${project.workspaceRoot ?? "Path unavailable"}`
-                      : project.workspaceRoot}
-                    icon={project.available === false ? <FolderX size={13} /> : <FolderOpen size={13} />}
-                    key={project.projectId}
-                    label={project.label}
-                    onClick={() => selectContextAndClose(() => {
-                      intents.selectProject(project);
-                    })}
-                  />
-                ))}
+                <NewTaskProjectChoices
+                  projects={projectChoices}
+                  recentProjectIds={state.newTask.nativeSessions.recentProjectIds}
+                  selectedId={state.newTask.selection.projectId}
+                  onSelect={(project) => selectContextAndClose(() => intents.selectProject(project))}
+                />
             </PopupPanel>
           </div> : null}
           {selectedProject && isolationAvailable ? <div className="new-task-context-phrase">

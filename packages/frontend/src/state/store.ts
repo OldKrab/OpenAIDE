@@ -53,6 +53,8 @@ export type NativeSessionsState = {
   items: AgentListedSession[];
   /** The view's groups in the server's order; the Sidebar renders these without sorting. */
   groups: NavigationGroupState[];
+  /** New Task picker order for Projects with user Sends, independent of Sidebar order. */
+  recentProjectIds?: string[];
   loading: boolean;
   loaded: boolean;
   nextCursor?: string;

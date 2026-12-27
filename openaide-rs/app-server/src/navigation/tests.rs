@@ -680,3 +680,42 @@ fn one_change_stays_cheap_in_a_large_history() {
 }
 
 mod zones;
+
+#[test]
+fn picker_recency_uses_accepted_sends_across_hidden_and_archived_tasks() {
+    let mut h = harness();
+    let mut first = open(task("first", 1));
+    first.last_send = Some(20);
+    let mut other = task("second", 2);
+    other.project_id = "p2".into();
+    let mut second = archived(other);
+    second.last_send = Some(30);
+    h.apply(NavigationChange::Projects {
+        configured: vec![("p1".into(), "One".into()), ("p2".into(), "Two".into())],
+        removed: HashSet::new(),
+    });
+    h.apply(NavigationChange::Tasks(vec![
+        first.clone(),
+        second,
+        open(task("agent", 999)),
+    ]));
+    let baseline = subscribe(&mut h, params(1));
+    assert_eq!(
+        baseline.recent_project_ids,
+        Some(vec!["p2".into(), "p1".into()])
+    );
+    let activity = h.tasks(vec![task("agent", 1000)]);
+    assert!(activity[0].1.recent_project_ids.is_none());
+    first.last_send = Some(40);
+    let sent = h.apply(NavigationChange::Task(Box::new(first)));
+    assert_eq!(
+        sent[0].1.recent_project_ids,
+        Some(vec!["p1".into(), "p2".into()])
+    );
+    let purged = h.apply(NavigationChange::TaskPurged("first".into()));
+    assert_eq!(purged[0].1.recent_project_ids, Some(vec!["p2".into()]));
+    let mut filtered = params(1);
+    filtered.project_ids = Some(vec!["p1".into()]);
+    let (changed, _) = h.update(filtered);
+    assert_eq!(changed.recent_project_ids, Some(vec![]));
+}

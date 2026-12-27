@@ -30,6 +30,7 @@ export type NavigationReplica = {
   /** The revision of the last frame applied; a frame at or below it is stale. */
   revision: number;
   groups: NavigationGroupReplica[];
+  recentProjectIds?: ProjectId[];
 };
 
 /** A group's rows in the server's order. */
@@ -122,5 +123,13 @@ export function applyNavigationFrame(
       detail: { eventRevision: frame.revision, heldRevision: previous?.revision, missingGroupCount },
     };
   }
-  return { kind: "applied", navigation: { section: frame.section, revision: frame.revision, groups } };
+  return {
+    kind: "applied",
+    navigation: {
+      section: frame.section,
+      revision: frame.revision,
+      groups,
+      recentProjectIds: frame.recentProjectIds ?? previous?.recentProjectIds,
+    },
+  };
 }

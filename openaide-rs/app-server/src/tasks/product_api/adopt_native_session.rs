@@ -410,6 +410,7 @@ impl TaskProductApi {
             updated_at: now.to_string(),
             last_activity: last_activity.to_string(),
             permission_policy: Default::default(),
+            last_user_send_at: None,
             composer_history: Default::default(),
             message_queue: Default::default(),
             agent_name: self

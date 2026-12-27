@@ -32,6 +32,16 @@ describe("Navigation frame ingestion", () => {
     expect(navigation?.groups[1] && navigationGroupRows(navigation.groups[1]).map(rowTaskId)).toEqual(["b", "a"]);
   });
 
+  it("keeps picker recency across sidebar changes and accepts an explicit reset", () => {
+    const base = installNavigationReply({
+      frame: frame({ groupOrder: [one, two], groups: [group(one, []), group(two, [])], recentProjectIds: [two, one] }),
+    })!;
+    const next = applyNavigationFrame(base, frame({ revision: 2, groupOrder: [two, one] }));
+    expect(next.kind === "applied" && next.navigation.recentProjectIds).toEqual([two, one]);
+    const cleared = applyNavigationFrame(base, frame({ revision: 3, recentProjectIds: [] }));
+    expect(cleared.kind === "applied" && cleared.navigation.recentProjectIds).toEqual([]);
+  });
+
   it("carries unchanged rows over and replaces changed ones by the frame's order", () => {
     const base = installNavigationReply({
       frame: frame({ groupOrder: [one], groups: [group(one, ["a", "b"])] }),

@@ -7365,6 +7365,11 @@ fn send_accepts_a_file_only_message_and_forwards_the_original_path() {
     wait_until(|| agent.prompts.load(Ordering::SeqCst) == 1);
 
     let prompts = agent.prompt_attachments.lock().unwrap();
+    assert!(store
+        .read_task("task-existing")
+        .unwrap()
+        .last_user_send_at
+        .is_some());
     assert_eq!(prompts[0][0].kind, "file_reference");
     assert_eq!(
         prompts[0][0].path.as_deref(),
@@ -9879,6 +9884,7 @@ fn task_record(task_id: &str, workspace_root: &str) -> TaskRecord {
         updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         last_activity: "2026-01-01T00:00:00.000Z".to_string(),
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_id: "codex".to_string(),

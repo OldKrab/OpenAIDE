@@ -231,6 +231,7 @@ impl Navigation {
         let mut frame = self.views.get_mut(key)?.diff(
             board.section(key.1),
             |project_id| board.discovery(project_id),
+            |project_id| board.last_send(project_id),
             touched,
             hold,
         )?;

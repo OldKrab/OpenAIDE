@@ -156,6 +156,33 @@ describe("NewTaskView", () => {
     expect(onOpenWorkspaceFolder).toHaveBeenCalledOnce();
   });
 
+  it("shows three available recent Projects, alphabetical others and unavailable folders last", () => {
+    const state = createInitialState();
+    const selected = { projectId: "b", label: "Bravo" };
+    state.projects = [
+      { projectId: "off", label: "Absent", available: false },
+      selected,
+      { projectId: "z", label: "Zulu" },
+      { projectId: "a", label: "alpha" },
+      { projectId: "d", label: "Delta" },
+      { projectId: "c", label: "Charlie" },
+    ];
+    state.newTask.selection = selectionWithProject(state.newTask.selection, selected);
+    state.newTask.nativeSessions.recentProjectIds = ["off", "z", "gone", "c", "d", "b"];
+    const dispatch = vi.fn();
+    const tree = render(
+      <NewTaskView agents={[]} dispatch={dispatch} onSelectConfigOption={vi.fn()}
+        onSubmitTask={vi.fn()} state={state} submitShortcut="mod_enter" />,
+    );
+    act(() => buttonWithText(tree, "Bravo").props.onClick());
+    const choices = tree.root.findAllByType("button").filter((button) => button.props.role === "menuitemradio");
+    expect(choices.map((button) => nodeText(button.findByType("strong"))))
+      .toEqual(["Zulu", "Charlie", "Delta", "alpha", "Bravo", "Absent"]);
+    expect(choices.filter((button) => button.props["aria-checked"])).toEqual([choices[4]]);
+    act(() => choices[0]!.props.onClick());
+    expect(dispatch).toHaveBeenCalledWith({ type: "newTask:project", project: state.projects[2] });
+  });
+
   it("renders backend-provided project and agent choices in the context selectors", () => {
     const state = createInitialState();
     const project = { projectId: "project_1", label: "OpenAIDE" };

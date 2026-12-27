@@ -294,6 +294,7 @@ pub(super) fn task_record(task_id: &str, workspace: &str, activity: String) -> T
         updated_at: activity.clone(),
         last_activity: activity,
         permission_policy: Default::default(),
+        last_user_send_at: None,
         composer_history: Default::default(),
         message_queue: Default::default(),
         agent_id: "codex".to_string(),
