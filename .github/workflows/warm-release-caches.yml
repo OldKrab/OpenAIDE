@@ -55,7 +55,7 @@ jobs:
           targets: ${{ matrix.target || '' }}
 
       # A partial restore saves compilation work, but still needs a build for the new key.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.rust.outputs.cache-hit != 'true' && (matrix.server || matrix.family == 'package')
         with:
           node-version-file: .node-version
@@ -68,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes musl-tools
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         if: steps.rust.outputs.cache-hit != 'true' && matrix.target == 'aarch64-linux-android'
         with:
           distribution: temurin
@@ -77,7 +77,7 @@ jobs:
         if: steps.rust.outputs.cache-hit != 'true' && matrix.target == 'aarch64-linux-android'
         with:
           packages: platform-tools
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         if: steps.rust.outputs.cache-hit != 'true' && matrix.family == 'android-ssh'
         with:
           gradle-version: '8.13'
