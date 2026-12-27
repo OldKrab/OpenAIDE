@@ -120,7 +120,10 @@ describe("startAppServerStateSubscription", () => {
     const dispatch = vi.fn();
     let live: { projectId?: string; agentId?: string } = {};
     const context = {
-      agents: [{ agentId: "codex", label: "Codex", status: "connected" }] as never,
+      agents: [
+        { agentId: "codex", label: "Codex", status: "connected" },
+        { agentId: "claude-code", label: "Claude Code", status: "connected" },
+      ] as never,
       projects: [{ projectId: "project_1", label: "App", workspaceRoot: "/w/App", available: true }] as never,
     };
     startGlobalSyncSubscription({
@@ -136,7 +139,7 @@ describe("startAppServerStateSubscription", () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "projects", initialProjectId: "project_1" }));
 
     dispatch.mockClear();
-    live = { projectId: "project_1", agentId: "codex" };
+    live = { projectId: "project_1", agentId: "claude-code" };
     sync.emit({ newTaskDefaults: { projectId: "project_1", agentId: "codex" } } as never);
     expect(dispatch).not.toHaveBeenCalled();
   });

@@ -90,6 +90,8 @@ pub(crate) trait TaskStorageMaintenanceWorkflow: Send + Sync {
 
 #[derive(Debug)]
 pub(crate) struct TaskSendAccepted {
+    /// Only the first Send can change the defaults offered to new clients.
+    pub promoted_new_task: bool,
     pub task: TaskSnapshot,
     pub turn_id: TurnId,
     pub user_message_id: MessageId,
