@@ -15,6 +15,10 @@ const APP_SERVER_HEALTH_TIMEOUT_MS = 3_000;
 const APP_SERVER_HEALTH_FAILURE_THRESHOLD = 2;
 const SHELL_CONTROL_STDIO_PROTOCOL = "shell-control-stdio";
 
+// A different release owns this state root. Only the host may probe it for liveness.
+type VersionConflict = { kind: "versionConflict"; endpointUrl: string; authToken: string };
+type HandoffResult = WebviewAppServerConnection | VersionConflict;
+
 type RuntimeShutdownChild = Pick<ChildProcessWithoutNullStreams, "killed" | "kill" | "once" | "stdin">;
 
 export function requestRuntimeShutdown(
@@ -60,7 +64,7 @@ export class RuntimeProcess implements vscode.Disposable {
   private child: ChildProcessWithoutNullStreams | undefined;
   private readonly appServerChildren = new Set<ChildProcessWithoutNullStreams>();
   private appServerConnection: Promise<WebviewAppServerConnection> | undefined;
-  private currentAppServerConnection: WebviewAppServerConnection | undefined;
+  private currentAppServerConnection: HandoffResult | undefined;
   private appServerRecovery: Promise<void> | undefined;
   private appServerHealthTimer: NodeJS.Timeout | undefined;
   private appServerHealthCheckInFlight = false;
@@ -117,12 +121,16 @@ export class RuntimeProcess implements vscode.Disposable {
 
   async startAppServerConnection(): Promise<WebviewAppServerConnection> {
     if (this.disposed) throw new Error("Runtime process is disposed");
+    if (this.currentAppServerConnection?.kind === "versionConflict") {
+      throw new Error("Another version of OpenAIDE is running");
+    }
     if (this.currentAppServerConnection) return this.currentAppServerConnection;
     if (this.appServerConnection) return this.appServerConnection;
 
     const launch = this.launchAppServerConnection()
       .then((connection) => {
         if (this.disposed) throw new Error("Runtime process was disposed during App Server handoff");
+        if (connection.kind === "versionConflict") throw new Error("Unexpected version conflict on startup");
         this.currentAppServerConnection = connection;
         this.startAppServerHealthMonitor();
         return connection;
@@ -210,14 +218,14 @@ export class RuntimeProcess implements vscode.Disposable {
     };
   }
 
-  private async launchAppServerConnection(): Promise<WebviewAppServerConnection> {
+  private async launchAppServerConnection(recover = false): Promise<HandoffResult> {
     const command = this.resolveRuntimePath();
     const storageRoot = this.resolveStorageRoot();
     this.logger.info("starting app server handoff", {
       commandKind: command.kind,
       storageRootKind: storageRoot.kind,
     });
-    const child = spawn(command.path, [], {
+    const child = spawn(command.path, recover ? ["--recover"] : [], {
       detached: true,
       env: {
         ...process.env,
@@ -268,7 +276,7 @@ export class RuntimeProcess implements vscode.Disposable {
     const connection = this.currentAppServerConnection;
     if (
       !connection
-      || connection.kind !== "localHttp"
+      || connection.kind === "webProxy"
       || this.disposed
       || this.appServerHealthCheckInFlight
       || this.appServerRecovery
@@ -291,15 +299,25 @@ export class RuntimeProcess implements vscode.Disposable {
     }
   }
 
-  private async recoverAppServerConnection(previous: WebviewAppServerConnection) {
+  private async recoverAppServerConnection(previous: HandoffResult) {
     if (this.appServerRecovery || this.disposed) return this.appServerRecovery;
     this.logger.warn("app server endpoint unavailable; starting handoff recovery");
-    const recovery = this.launchAppServerConnection()
+    const recovery = this.launchAppServerConnection(true)
       .then((replacement) => {
         if (this.disposed) return;
-        this.currentAppServerConnection = replacement;
         this.appServerHealthFailures = 0;
-        if (sameAppServerConnection(previous, replacement)) {
+        this.currentAppServerConnection = replacement;
+        if (replacement.kind === "versionConflict") {
+          this.logger.warn("app server recovery paused for another version");
+          if (previous.kind !== "versionConflict") {
+            void vscode.window.showWarningMessage(
+              "Another VS Code window is running a different version of OpenAIDE. " +
+              "Reload outdated windows to reconnect, or wait for the other server to exit.",
+            );
+          }
+          return;
+        }
+        if (previous.kind !== "versionConflict" && sameAppServerConnection(previous, replacement)) {
           this.logger.info("app server handoff recovered the existing endpoint");
           return;
         }
@@ -317,13 +335,14 @@ export class RuntimeProcess implements vscode.Disposable {
   }
 }
 
-async function probeAppServer(connection: Extract<WebviewAppServerConnection, { kind: "localHttp" }>) {
+async function probeAppServer(connection: Exclude<HandoffResult, { kind: "webProxy" }>) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), APP_SERVER_HEALTH_TIMEOUT_MS);
   timeout.unref?.();
   try {
     const response = await fetch(connection.endpointUrl, {
       method: "POST",
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${connection.authToken}`,
         "Content-Type": "application/json",
@@ -396,14 +415,14 @@ function readFirstStdoutLine(child: ChildProcessWithoutNullStreams): Promise<str
   });
 }
 
-function parseAppServerConnection(line: string): WebviewAppServerConnection {
+function parseAppServerConnection(line: string): HandoffResult {
   const parsed = JSON.parse(line) as unknown;
   if (!parsed || typeof parsed !== "object") {
     throw new Error("OpenAIDE App Server handoff returned invalid connection info");
   }
   const record = parsed as Record<string, unknown>;
   if (
-    record.kind !== "localHttp" ||
+    (record.kind !== "localHttp" && record.kind !== "versionConflict") ||
     typeof record.endpointUrl !== "string" ||
     typeof record.authToken !== "string" ||
     record.authToken.length === 0 ||
@@ -412,7 +431,7 @@ function parseAppServerConnection(line: string): WebviewAppServerConnection {
     throw new Error("OpenAIDE App Server handoff returned invalid LocalHttp connection info");
   }
   return {
-    kind: "localHttp",
+    kind: record.kind,
     endpointUrl: record.endpointUrl,
     authToken: record.authToken,
   };

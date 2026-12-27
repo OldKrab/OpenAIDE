@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use openaide_app_server::app_server_client::launch_handoff::IncompatibleServerPolicy;
 use openaide_app_server::storage_runtime::StateRoot;
 
 use crate::app_server_handoff::{self, HandoffStart, ReportingHandoff};
@@ -67,10 +68,12 @@ fn running_from(handoff: Result<ReportingHandoff, &'static str>) -> Result<Found
 /// Joins the running App Server without starting one. One of another version
 /// is replaced, as when an App Shell of this version starts.
 fn attach(state_root: &StateRoot, runtime_root: &Path) -> Option<Connection> {
-    match app_server_handoff::attach_or_launch(state_root, runtime_root) {
+    let policy = IncompatibleServerPolicy::Replace;
+    match app_server_handoff::attach_or_launch(state_root, runtime_root, policy) {
         HandoffStart::Attached(connection) => Some(joined(&connection)),
         // Dropping the launch lock leaves starting to whoever asks for it.
         HandoffStart::LaunchHere(_lock) => None,
+        HandoffStart::VersionConflict(_) => unreachable!("only report mode returns a conflict"),
     }
 }
 

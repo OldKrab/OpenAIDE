@@ -17,6 +17,8 @@ use openaide_app_server_protocol::client::APP_SERVER_PROTOCOL_VERSION;
 
 pub enum HandoffStart {
     Attached(LocalHttpHandoffConnection),
+    /// A probe-only target for the recovering host, never a product connection.
+    VersionConflict(LocalHttpHandoffConnection),
     LaunchHere(RuntimeLock),
 }
 
@@ -69,12 +71,22 @@ pub enum ReportingHandoff {
     Incompatible(IncompatibleServer),
 }
 
-pub fn attach_or_launch(state_root: &StateRoot, runtime_root: &Path) -> HandoffStart {
+pub fn attach_or_launch(
+    state_root: &StateRoot,
+    runtime_root: &Path,
+    incompatible: IncompatibleServerPolicy,
+) -> HandoffStart {
     let runner = AttachOrLaunchRunner::new(
         EndpointRecordStore::new(runtime_root),
         launch_lock_path(runtime_root, state_root.fingerprint()),
     );
-    let handoff = AttachOrLaunchHandoff::new(runner, Default::default());
+    let handoff = AttachOrLaunchHandoff::new(
+        runner,
+        LaunchHandoffPolicy {
+            incompatible,
+            ..Default::default()
+        },
+    );
     let requirements = AttachOrLaunchRequirements {
         required_protocol_version: APP_SERVER_PROTOCOL_VERSION.to_string(),
         required_app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -93,9 +105,13 @@ pub fn attach_or_launch(state_root: &StateRoot, runtime_root: &Path) -> HandoffS
             }))
         }
         Ok(LaunchHandoffResult::LaunchNew { lock }) => HandoffStart::LaunchHere(lock),
-        Ok(LaunchHandoffResult::Incompatible { reason, .. }) => {
-            eprintln!("OpenAIDE App Server handoff left an incompatible server: {reason:?}");
-            std::process::exit(1);
+        Ok(LaunchHandoffResult::Incompatible { target, .. }) => {
+            let mut connection = connection_from_target(&target).unwrap_or_else(|| {
+                eprintln!("incompatible OpenAIDE App Server has no LocalHttp endpoint");
+                std::process::exit(1);
+            });
+            connection.kind = "versionConflict";
+            HandoffStart::VersionConflict(connection)
         }
         Ok(LaunchHandoffResult::Fail { reason }) => {
             eprintln!("OpenAIDE App Server handoff failed: {reason:?}");
